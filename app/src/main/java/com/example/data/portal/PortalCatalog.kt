@@ -31,7 +31,7 @@ enum class PortalSection(
     ),
     NAKAL(
         id = "nakal",
-        defaultUrl = "https://jamabandi.nic.in/land%20records/NakalRecord",
+        defaultUrl = "https://jamabandi.nic.in/land%20records/NakalRecord.aspx",
         recordType = RecordType.NAKAL,
         category = ServiceCategory.LAND_RECORDS,
         supportsNativeFetcher = true,

@@ -3,16 +3,26 @@ package com.example.data.portal
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionSpec
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.io.BufferedWriter
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.ProxySelector
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -47,6 +57,26 @@ private class SessionCookieJar : CookieJar {
         return result
     }
 
+    fun hasCookiesForHost(host: String): Boolean {
+        val normalized = host.lowercase()
+        return store[normalized]?.isNotEmpty() == true
+    }
+
+    fun cookieHeaderFor(url: String): String {
+        val parsed = runCatching { URL(url) }.getOrNull() ?: return ""
+        val host = parsed.host.lowercase()
+        return store[host]?.joinToString("; ") { "${it.name}=${it.value}" }.orEmpty()
+    }
+
+    fun saveRawSetCookies(url: String, setCookieHeaders: List<String>) {
+        val httpUrl = runCatching { HttpUrl.Builder().scheme(URL(url).protocol).host(URL(url).host).build() }
+            .getOrNull() ?: return
+        val parsed = setCookieHeaders.mapNotNull { Cookie.parse(httpUrl, it) }
+        if (parsed.isNotEmpty()) {
+            saveFromResponse(httpUrl, parsed)
+        }
+    }
+
     fun getAllCookiesForHost(host: String): List<Cookie> {
         val normalized = host.lowercase()
         return store[normalized]?.toList().orEmpty()
@@ -60,11 +90,26 @@ object AspNetPortalClient {
 
     private val cookieJar = SessionCookieJar()
 
+    // Prefer IPv4 addresses first to avoid IPv6 blackholes on mobile/emulator networks
+    private val ipv4FirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            return Dns.SYSTEM.lookup(hostname).sortedBy { addr ->
+                if (addr is Inet4Address) 0 else 1
+            }
+        }
+    }
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(cookieJar)
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .dns(ipv4FirstDns)
+            .proxySelector(ProxySelector.getDefault())
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -87,84 +132,187 @@ object AspNetPortalClient {
         }
     }
 
+    private fun executeGetWithFallback(url: String): Pair<String, String> {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Upgrade-Insecure-Requests", "1")
+            .build()
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                val html = response.body?.string() ?: error("Empty response from portal")
+                html to response.request.url.toString()
+            }
+        } catch (primaryErr: Exception) {
+            // Fallback to platform HttpURLConnection (uses system proxy / network stack)
+            executeHttpUrlConnectionGet(url, primaryErr)
+        }
+    }
+
+    private fun executeHttpUrlConnectionGet(url: String, primaryErr: Exception): Pair<String, String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 12_000
+                readTimeout = 20_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                val cookies = cookieJar.cookieHeaderFor(url)
+                if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+            }
+            val code = conn.responseCode
+            val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
+            cookieJar.saveRawSetCookies(conn.url.toString(), setCookies)
+            if (code !in 200..299) error("HTTP $code")
+            val html = conn.inputStream.bufferedReader().use { it.readText() }
+            html to conn.url.toString()
+        } catch (_: Exception) {
+            throw primaryErr
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun executePostWithFallback(
+        postUrl: String,
+        refererUrl: String,
+        formPairs: List<Pair<String, String>>
+    ): Pair<String, String> {
+        val formBuilder = FormBody.Builder()
+        formPairs.forEach { (k, v) -> formBuilder.add(k, v) }
+
+        val request = Request.Builder()
+            .url(postUrl)
+            .header("User-Agent", DESKTOP_USER_AGENT)
+            .header("Referer", refererUrl)
+            .header("Origin", extractOrigin(refererUrl))
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .post(formBuilder.build())
+            .build()
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                val html = response.body?.string() ?: error("Empty response from server")
+                html to response.request.url.toString()
+            }
+        } catch (primaryErr: Exception) {
+            var conn: HttpURLConnection? = null
+            try {
+                val encodedBody = formPairs.joinToString("&") { (k, v) ->
+                    "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+                }
+                conn = (URL(postUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    doOutput = true
+                    connectTimeout = 12_000
+                    readTimeout = 25_000
+                    requestMethod = "POST"
+                    setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+                    setRequestProperty("Referer", refererUrl)
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    val cookies = cookieJar.cookieHeaderFor(postUrl)
+                    if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+                }
+                BufferedWriter(OutputStreamWriter(conn.outputStream, "UTF-8")).use { writer ->
+                    writer.write(encodedBody)
+                }
+                val code = conn.responseCode
+                val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
+                cookieJar.saveRawSetCookies(conn.url.toString(), setCookies)
+                if (code !in 200..299) error("HTTP $code")
+                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                html to conn.url.toString()
+            } catch (_: Exception) {
+                throw primaryErr
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    private fun warmUpSessionIfNeeded(targetUrl: String) {
+        val host = runCatching { URL(targetUrl).host }.getOrNull() ?: return
+        if (!cookieJar.hasCookiesForHost(host) && !targetUrl.endsWith("Default.aspx", ignoreCase = true)) {
+            runCatching { executeGetWithFallback(PortalSection.PORTAL_HOME_URL) }
+        }
+    }
+
     suspend fun fetchLivePortalMenu(
         homeUrl: String = PortalSection.PORTAL_HOME_URL
     ): Result<List<DiscoveredMenuLink>> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder()
-                .url(homeUrl)
-                .header("User-Agent", DESKTOP_USER_AGENT)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .build()
+            val (html, finalUrl) = executeGetWithFallback(homeUrl)
+            val doc = Jsoup.parse(html, finalUrl)
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                val html = response.body?.string() ?: error("Empty response from portal")
-                val finalUrl = response.request.url.toString()
-                val doc = Jsoup.parse(html, finalUrl)
+            val seenUrls = linkedSetOf<String>()
+            val links = mutableListOf<DiscoveredMenuLink>()
 
-                val seenUrls = linkedSetOf<String>()
-                val links = mutableListOf<DiscoveredMenuLink>()
-
-                val anchors = doc.select("nav a[href], .navbar a[href], #menu a[href], .menu a[href], ul.nav a[href], header a[href], a[href]")
-                anchors.forEach { anchor ->
-                    val rawHref = anchor.attr("href").trim()
-                    val absUrl = anchor.absUrl("href").trim()
-                    val title = anchor.text().replace(Regex("\\s+"), " ").trim()
-                    if (title.length < 3 || title.length > 75) return@forEach
-                    if (rawHref.isBlank() ||
-                        rawHref == "#" ||
-                        rawHref.startsWith("javascript:", ignoreCase = true) ||
-                        rawHref.startsWith("mailto:", ignoreCase = true) ||
-                        rawHref.startsWith("tel:", ignoreCase = true)
-                    ) {
-                        return@forEach
-                    }
-                    if (!absUrl.startsWith("http", ignoreCase = true)) return@forEach
-                    val lowerUrl = absUrl.lowercase()
-                    if (!lowerUrl.contains("jamabandi.nic.in") &&
-                        !lowerUrl.contains("halris") &&
-                        !lowerUrl.contains("haris") &&
-                        !lowerUrl.contains("haryana.gov.in") &&
-                        !lowerUrl.contains("nic.in")
-                    ) {
-                        return@forEach
-                    }
-                    if (seenUrls.add(absUrl)) {
-                        val parentGroup = anchor.closest("li.dropdown, li.nav-item, div.dropdown")
-                            ?.selectFirst("> a, > button")
-                            ?.text()
-                            ?.trim()
-                            .orEmpty()
-                        links.add(
-                            DiscoveredMenuLink(
-                                title = title,
-                                url = absUrl,
-                                groupHint = if (parentGroup.equals(title, ignoreCase = true)) "" else parentGroup
-                            )
-                        )
-                    }
+            val anchors = doc.select("nav a[href], .navbar a[href], #menu a[href], .menu a[href], ul.nav a[href], header a[href], a[href]")
+            anchors.forEach { anchor ->
+                val rawHref = anchor.attr("href").trim()
+                val absUrl = anchor.absUrl("href").trim()
+                val title = anchor.text().replace(Regex("\\s+"), " ").trim()
+                if (title.length < 3 || title.length > 75) return@forEach
+                if (rawHref.isBlank() ||
+                    rawHref == "#" ||
+                    rawHref.startsWith("javascript:", ignoreCase = true) ||
+                    rawHref.startsWith("mailto:", ignoreCase = true) ||
+                    rawHref.startsWith("tel:", ignoreCase = true)
+                ) {
+                    return@forEach
                 }
-                links
+                if (!absUrl.startsWith("http", ignoreCase = true)) return@forEach
+                val lowerUrl = absUrl.lowercase()
+                if (!lowerUrl.contains("jamabandi.nic.in") &&
+                    !lowerUrl.contains("halris") &&
+                    !lowerUrl.contains("haris") &&
+                    !lowerUrl.contains("haryana.gov.in") &&
+                    !lowerUrl.contains("nic.in")
+                ) {
+                    return@forEach
+                }
+                if (seenUrls.add(absUrl)) {
+                    val parentGroup = anchor.closest("li.dropdown, li.nav-item, div.dropdown")
+                        ?.selectFirst("> a, > button")
+                        ?.text()
+                        ?.trim()
+                        .orEmpty()
+                    links.add(
+                        DiscoveredMenuLink(
+                            title = title,
+                            url = absUrl,
+                            groupHint = if (parentGroup.equals(title, ignoreCase = true)) "" else parentGroup
+                        )
+                    )
+                }
             }
+            links
         }
     }
 
     suspend fun loadFormPage(url: String): Result<NativePortalPage> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", DESKTOP_USER_AGENT)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                val html = response.body?.string() ?: error("Empty response from server")
-                val finalUrl = response.request.url.toString()
-                val doc = Jsoup.parse(html, finalUrl)
-                parseDocumentToPage(doc, finalUrl)
+            warmUpSessionIfNeeded(url)
+            val (html, finalUrl) = try {
+                executeGetWithFallback(url)
+            } catch (err: Exception) {
+                if (!url.endsWith(".aspx", ignoreCase = true) && err.message?.contains("HTTP 404") == true) {
+                    executeGetWithFallback("$url.aspx")
+                } else {
+                    throw err
+                }
             }
+            val doc = Jsoup.parse(html, finalUrl)
+            parseDocumentToPage(doc, finalUrl)
         }
     }
 
@@ -178,61 +326,52 @@ object AspNetPortalClient {
         submitButton: FormSubmitButton? = null
     ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
         runCatching {
-            val formBuilder = FormBody.Builder()
+            val formPairs = mutableListOf<Pair<String, String>>()
 
             // Carry all hidden ASP.NET state tokens (__VIEWSTATE, __EVENTVALIDATION, etc.)
             page.hiddenFields.forEach { (k, v) ->
                 when (k) {
-                    "__EVENTTARGET" -> formBuilder.add(k, eventTarget)
-                    "__EVENTARGUMENT" -> formBuilder.add(k, eventArgument)
-                    else -> formBuilder.add(k, v)
+                    "__EVENTTARGET" -> formPairs.add(k to eventTarget)
+                    "__EVENTARGUMENT" -> formPairs.add(k to eventArgument)
+                    else -> formPairs.add(k to v)
                 }
             }
             if (!page.hiddenFields.containsKey("__EVENTTARGET")) {
-                formBuilder.add("__EVENTTARGET", eventTarget)
+                formPairs.add("__EVENTTARGET" to eventTarget)
             }
             if (!page.hiddenFields.containsKey("__EVENTARGUMENT")) {
-                formBuilder.add("__EVENTARGUMENT", eventArgument)
+                formPairs.add("__EVENTARGUMENT" to eventArgument)
             }
 
             page.selectFields.forEach { select ->
                 val value = selectValues[select.name] ?: select.selectedValue
-                formBuilder.add(select.name, value)
+                formPairs.add(select.name to value)
             }
 
             page.radioGroups.forEach { group ->
                 val value = radioValues[group.name] ?: group.selectedValue
                 if (value.isNotBlank()) {
-                    formBuilder.add(group.name, value)
+                    formPairs.add(group.name to value)
                 }
             }
 
             page.textFields.forEach { field ->
                 val value = textValues[field.name] ?: field.value
-                formBuilder.add(field.name, value)
+                formPairs.add(field.name to value)
             }
 
             if (submitButton != null && !submitButton.isPostBackLink && submitButton.name.isNotBlank()) {
-                formBuilder.add(submitButton.name, submitButton.value)
+                formPairs.add(submitButton.name to submitButton.value)
             }
 
             val postUrl = page.formActionUrl.ifBlank { page.currentUrl }
-            val request = Request.Builder()
-                .url(postUrl)
-                .header("User-Agent", DESKTOP_USER_AGENT)
-                .header("Referer", page.currentUrl)
-                .header("Origin", extractOrigin(page.currentUrl))
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .post(formBuilder.build())
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                val html = response.body?.string() ?: error("Empty response from server")
-                val finalUrl = response.request.url.toString()
-                val doc = Jsoup.parse(html, finalUrl)
-                parseDocumentToPage(doc, finalUrl)
-            }
+            val (html, finalUrl) = executePostWithFallback(
+                postUrl = postUrl,
+                refererUrl = page.currentUrl,
+                formPairs = formPairs
+            )
+            val doc = Jsoup.parse(html, finalUrl)
+            parseDocumentToPage(doc, finalUrl)
         }
     }
 
@@ -430,7 +569,6 @@ object AspNetPortalClient {
         // 7. Result Tables (filtering out layout wrapper tables that contain form inputs)
         val parsedTables = mutableListOf<ParsedResultTable>()
         doc.select("table").forEach { table ->
-            // Skip tables that wrap inputs/selects or nested tables
             if (table.select("select, input[type=text], table").isNotEmpty()) return@forEach
             val rows = table.select("tr")
             if (rows.size < 2) return@forEach

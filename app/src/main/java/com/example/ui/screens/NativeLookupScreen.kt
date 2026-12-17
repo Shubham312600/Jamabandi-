@@ -293,7 +293,7 @@ fun NativeLookupScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = uiState.errorMessage,
+                                text = "${uiState.errorMessage}\n\nNote: jamabandi.nic.in (NIC Haryana) may block non-Indian cloud emulator IPs or require an Indian mobile/broadband connection. You can still test opening it in the Web Portal.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
