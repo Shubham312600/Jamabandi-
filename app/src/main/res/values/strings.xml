@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Jamabandi</string>
+    <string name="app_subtitle">Haryana Land Records Companion</string>
+    <string name="cd_hero_banner">Haryana agricultural land parcels and cadastral survey lines illustration</string>
+    <string name="cd_empty_vault">Archival land records folder illustration</string>
+    <string name="cd_nav_home">Home</string>
+    <string name="cd_nav_portal">Live Portal</string>
+    <string name="cd_nav_vault">Saved Vault</string>
+    <string name="cd_nav_guide">Land Guide</string>
+    <string name="share_record_chooser">Share Land Record PDF</string>
+</resources>

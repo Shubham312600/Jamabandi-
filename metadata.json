@@ -1,0 +1,6 @@
+{
+  "name": "Jamabandi",
+  "description": "Mobile companion for Haryana Jamabandi land records, Mutation status, Cadastral maps, and offline PDF vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
