@@ -113,6 +113,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val menuError by viewModel.menuError.collectAsStateWithLifecycle()
     val nativeLookupState by viewModel.nativeLookupState.collectAsStateWithLifecycle()
     val isCapturingPdf by viewModel.isCapturingPdf.collectAsStateWithLifecycle()
+    val captchaTokenState by viewModel.captchaTokenState.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
     var activePdfRecord by remember { mutableStateOf<SavedRecordEntity?>(null) }
@@ -228,6 +229,14 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     LaunchedEffect(webPortalEnabled, currentRoute) {
         if (!webPortalEnabled && currentRoute == ROUTE_PORTAL) {
             navigateToRoute(ROUTE_LOOKUP)
+        }
+    }
+
+    val resetTokensEverywhere: () -> Unit = {
+        portalWebView?.clearCache(false)
+        viewModel.resetSessionAndCaptchaToken(strings.sessionTokenResetToast)
+        if (currentRoute == ROUTE_PORTAL) {
+            portalWebView?.reload()
         }
     }
 
@@ -369,6 +378,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                             HomeScreen(
                                 strings = strings,
                                 webPortalEnabled = webPortalEnabled,
+                                captchaTokenState = captchaTokenState,
                                 presets = presets,
                                 recentRecords = allRecords,
                                 discoveredMenu = discoveredMenu,
@@ -388,6 +398,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 },
                                 onOpenStampCalculator = { showStampCalculator = true },
                                 onRefreshLiveMenu = viewModel::refreshLivePortalMenu,
+                                onResetSessionToken = resetTokensEverywhere,
                                 onAddPreset = viewModel::addPlotPreset,
                                 onDeletePreset = viewModel::deletePlotPreset,
                                 onOpenRecord = { activePdfRecord = it },
@@ -404,6 +415,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                             NativeLookupScreen(
                                 strings = strings,
                                 uiState = nativeLookupState,
+                                captchaTokenState = captchaTokenState,
                                 presets = presets,
                                 isExportingPdf = isCapturingPdf,
                                 onEnsureLoaded = viewModel::ensureNativeLookupLoaded,
@@ -419,7 +431,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 onSelectDropdownOption = viewModel::onNativeSelectChanged,
                                 onSelectRadioOption = viewModel::onNativeRadioChanged,
                                 onTextValueChanged = viewModel::onNativeTextChanged,
-                                onRefreshCaptcha = viewModel::refreshNativeCaptcha,
+                                onRefreshCaptcha = {
+                                    viewModel.refreshNativeCaptcha(strings.captchaTokenRefreshedToast)
+                                },
+                                onResetSessionToken = resetTokensEverywhere,
+                                onClearDropdownCache = viewModel::clearDropdownCacheAndReload,
                                 onSubmitForm = viewModel::submitNativeForm,
                                 onExportPdf = {
                                     viewModel.exportNativeTablesToPdf(
@@ -447,6 +463,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     strings = strings,
                                     language = language,
                                     portalCommand = portalCommand,
+                                    captchaTokenState = captchaTokenState,
                                     desktopViewport = desktopViewport,
                                     presets = presets,
                                     isCapturingPdf = isCapturingPdf,
@@ -456,6 +473,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     onSelectSection = { section ->
                                         viewModel.launchPortalSection(section)
                                     },
+                                    onCaptchaTokenRefreshed = { token ->
+                                        viewModel.notifyCaptchaTokenRefreshed(
+                                            token = token,
+                                            toastMessage = strings.captchaTokenRefreshedToast
+                                        )
+                                    },
+                                    onResetSessionToken = resetTokensEverywhere,
                                     onCapturePdf = { webView, title, type, district, tehsil, village, khewat, khasra, owner, sourceUrl ->
                                         viewModel.captureCurrentPageToPdf(
                                             context = context,
@@ -515,9 +539,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 language = language,
                                 desktopViewport = desktopViewport,
                                 webPortalEnabled = webPortalEnabled,
+                                captchaTokenState = captchaTokenState,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onToggleDesktopViewport = viewModel::setDesktopViewport,
-                                onToggleWebPortalEnabled = viewModel::setWebPortalEnabled
+                                onToggleWebPortalEnabled = viewModel::setWebPortalEnabled,
+                                onResetSessionToken = resetTokensEverywhere
                             )
                         }
                     }

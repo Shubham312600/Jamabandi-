@@ -4,9 +4,13 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.Cookie
@@ -17,11 +21,11 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.io.BufferedWriter
-import java.io.OutputStreamWriter
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -31,6 +35,11 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.random.Random
 
 private class SessionCookieJar : CookieJar {
     private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
@@ -64,8 +73,15 @@ private class SessionCookieJar : CookieJar {
     }
 
     fun hasCookiesForHost(host: String): Boolean {
+        val now = System.currentTimeMillis()
         val normalized = host.lowercase()
-        return store[normalized]?.isNotEmpty() == true
+        return store.entries.any { (storedHost, list) ->
+            (normalized == storedHost || normalized.endsWith(".$storedHost")) &&
+                synchronized(list) {
+                    list.removeAll { it.expiresAt <= now }
+                    list.isNotEmpty()
+                }
+        }
     }
 
     fun cookieHeaderFor(url: String): String {
@@ -87,6 +103,10 @@ private class SessionCookieJar : CookieJar {
         val normalized = host.lowercase()
         return store[normalized]?.toList().orEmpty()
     }
+
+    fun clearAll() {
+        store.clear()
+    }
 }
 
 object AspNetPortalClient {
@@ -96,6 +116,77 @@ object AspNetPortalClient {
 
     private val cookieJar = SessionCookieJar()
     private val sessionMutex = Mutex()
+    private val captchaTokenSeq = AtomicLong(0L)
+    private val captchaRefreshCount = AtomicInteger(0)
+
+    fun nextCaptchaToken(): String {
+        val seq = captchaTokenSeq.incrementAndGet()
+        val nonce = Random.nextInt(0x1000, 0xFFFF).toString(16).uppercase()
+        return "CAP-${seq.toString().padStart(4, '0')}-$nonce"
+    }
+
+    fun hasActiveSessionForPortal(): Boolean {
+        return cookieJar.hasCookiesForHost("jamabandi.nic.in")
+    }
+
+    fun currentCaptchaTokenState(token: String = nextCaptchaToken()): CaptchaTokenState {
+        return CaptchaTokenState(
+            token = token,
+            refreshCount = captchaRefreshCount.get(),
+            lastRefreshedAtMillis = System.currentTimeMillis(),
+            hasActiveSessionCookie = hasActiveSessionForPortal()
+        )
+    }
+
+    fun recordTokenRefresh(token: String = nextCaptchaToken()): CaptchaTokenState {
+        val count = captchaRefreshCount.incrementAndGet()
+        return CaptchaTokenState(
+            token = token,
+            refreshCount = count,
+            lastRefreshedAtMillis = System.currentTimeMillis(),
+            hasActiveSessionCookie = hasActiveSessionForPortal()
+        )
+    }
+
+    fun resetAllSessionAndCaptchaTokens(): CaptchaTokenState {
+        cookieJar.clearAll()
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies(null)
+            cm.flush()
+        }
+        val freshToken = nextCaptchaToken()
+        val count = captchaRefreshCount.incrementAndGet()
+        return CaptchaTokenState(
+            token = freshToken,
+            refreshCount = count,
+            lastRefreshedAtMillis = System.currentTimeMillis(),
+            hasActiveSessionCookie = false
+        )
+    }
+
+    fun isCaptchaRejectedNotice(notice: String?): Boolean {
+        if (notice.isNullOrBlank()) return false
+        val lower = notice.lowercase()
+        val mentionsCaptcha = lower.contains("captcha") ||
+            lower.contains("verification code") ||
+            lower.contains("security code")
+        if (!mentionsCaptcha) return false
+        val rejectionCues = listOf(
+            "invalid",
+            "incorrect",
+            "wrong",
+            "mismatch",
+            "not match",
+            "expired",
+            "failed",
+            "please enter",
+            "re-enter",
+            "retry",
+            "again"
+        )
+        return rejectionCues.any { lower.contains(it) }
+    }
 
     // Prefer IPv4 addresses first to avoid IPv6 blackholes on mobile/emulator networks
     private val ipv4FirstDns = object : Dns {
@@ -111,13 +202,14 @@ object AspNetPortalClient {
             .cookieJar(cookieJar)
             .dns(ipv4FirstDns)
             .proxySelector(ProxySelector.getDefault())
-            .protocols(listOf(Protocol.HTTP_1_1))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(2, 4, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(50, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -128,12 +220,13 @@ object AspNetPortalClient {
             .cookieJar(cookieJar)
             .dns(ipv4FirstDns)
             .proxySelector(ProxySelector.getDefault())
-            .protocols(listOf(Protocol.HTTP_1_1))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(1, 3, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(2, 20, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -156,60 +249,54 @@ object AspNetPortalClient {
         }
     }
 
-    private fun executeGetWithFallback(url: String): Pair<String, String> {
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!cont.isCancelled) {
+                    cont.resumeWithException(e)
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isCancelled) {
+                    response.close()
+                } else {
+                    cont.resume(response)
+                }
+            }
+        })
+    }
+
+    private suspend fun executeGetWithFallback(url: String): Pair<String, String> {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Connection", "close")
             .header("Upgrade-Insecure-Requests", "1")
             .build()
 
         var lastError: Exception? = null
-        repeat(2) {
+        for (attempt in 0..1) {
             try {
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).awaitResponse().use { response ->
                     if (!response.isSuccessful) error("HTTP ${response.code}")
                     val html = response.body?.string() ?: error("Empty response from portal")
                     return html to response.request.url.toString()
                 }
             } catch (e: Exception) {
                 lastError = e
+                if (attempt == 0) {
+                    client.connectionPool.evictAll()
+                    delay(200)
+                }
             }
         }
-        return executeHttpUrlConnectionGet(url, lastError ?: IllegalStateException("Network error"))
+        throw (lastError ?: IllegalStateException("Network error"))
     }
 
-    private fun executeHttpUrlConnectionGet(url: String, primaryErr: Exception): Pair<String, String> {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 10_000
-                readTimeout = 35_000
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
-                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                setRequestProperty("Connection", "close")
-                val cookies = cookieJar.cookieHeaderFor(url)
-                if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
-            }
-            val code = conn.responseCode
-            val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
-            cookieJar.saveRawSetCookies(conn.url.toString(), setCookies)
-            if (code !in 200..299) error("HTTP $code")
-            val html = conn.inputStream.bufferedReader().use { it.readText() }
-            html to conn.url.toString()
-        } catch (_: Exception) {
-            throw primaryErr
-        } finally {
-            conn?.disconnect()
-        }
-    }
-
-    private fun executePostWithFallback(
+    private suspend fun executePostWithFallback(
         postUrl: String,
         refererUrl: String,
         formPairs: List<Pair<String, String>>
@@ -225,55 +312,26 @@ object AspNetPortalClient {
             .header("Origin", extractOrigin(refererUrl))
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Connection", "close")
             .post(body)
             .build()
 
-        var primaryErr: Exception? = null
-        repeat(2) {
+        var lastError: Exception? = null
+        for (attempt in 0..1) {
             try {
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).awaitResponse().use { response ->
                     if (!response.isSuccessful) error("HTTP ${response.code}")
                     val html = response.body?.string() ?: error("Empty response from server")
                     return html to response.request.url.toString()
                 }
             } catch (e: Exception) {
-                primaryErr = e
+                lastError = e
+                if (attempt == 0) {
+                    client.connectionPool.evictAll()
+                    delay(200)
+                }
             }
         }
-
-        var conn: HttpURLConnection? = null
-        return try {
-            val encodedBody = formPairs.joinToString("&") { (k, v) ->
-                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
-            }
-            conn = (URL(postUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                doOutput = true
-                connectTimeout = 10_000
-                readTimeout = 45_000
-                requestMethod = "POST"
-                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
-                setRequestProperty("Referer", refererUrl)
-                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                setRequestProperty("Connection", "close")
-                val cookies = cookieJar.cookieHeaderFor(postUrl)
-                if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
-            }
-            BufferedWriter(OutputStreamWriter(conn.outputStream, "UTF-8")).use { writer ->
-                writer.write(encodedBody)
-            }
-            val code = conn.responseCode
-            val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
-            cookieJar.saveRawSetCookies(conn.url.toString(), setCookies)
-            if (code !in 200..299) error("HTTP $code")
-            val html = conn.inputStream.bufferedReader().use { it.readText() }
-            html to conn.url.toString()
-        } catch (_: Exception) {
-            throw (primaryErr ?: IllegalStateException("Server postback failed"))
-        } finally {
-            conn?.disconnect()
-        }
+        throw (lastError ?: IllegalStateException("Server postback failed"))
     }
 
     suspend fun fetchLivePortalMenu(
@@ -281,59 +339,63 @@ object AspNetPortalClient {
     ): Result<List<DiscoveredMenuLink>> = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             runCatching {
-            val (html, finalUrl) = executeGetWithFallback(homeUrl)
-            val doc = Jsoup.parse(html, finalUrl)
+                val (html, finalUrl) = executeGetWithFallback(homeUrl)
+                val doc = Jsoup.parse(html, finalUrl)
 
-            val seenUrls = linkedSetOf<String>()
-            val links = mutableListOf<DiscoveredMenuLink>()
+                val seenUrls = linkedSetOf<String>()
+                val links = mutableListOf<DiscoveredMenuLink>()
 
-            val anchors = doc.select("nav a[href], .navbar a[href], #menu a[href], .menu a[href], ul.nav a[href], header a[href], a[href]")
-            anchors.forEach { anchor ->
-                val rawHref = anchor.attr("href").trim()
-                val absUrl = anchor.absUrl("href").trim()
-                val title = anchor.text().replace(Regex("\\s+"), " ").trim()
-                if (title.length < 3 || title.length > 75) return@forEach
-                if (rawHref.isBlank() ||
-                    rawHref == "#" ||
-                    rawHref.startsWith("javascript:", ignoreCase = true) ||
-                    rawHref.startsWith("mailto:", ignoreCase = true) ||
-                    rawHref.startsWith("tel:", ignoreCase = true)
-                ) {
-                    return@forEach
-                }
-                if (!absUrl.startsWith("http", ignoreCase = true)) return@forEach
-                val lowerUrl = absUrl.lowercase()
-                if (!lowerUrl.contains("jamabandi.nic.in") &&
-                    !lowerUrl.contains("halris") &&
-                    !lowerUrl.contains("haris") &&
-                    !lowerUrl.contains("haryana.gov.in") &&
-                    !lowerUrl.contains("nic.in")
-                ) {
-                    return@forEach
-                }
-                if (seenUrls.add(absUrl)) {
-                    val parentGroup = anchor.closest("li.dropdown, li.nav-item, div.dropdown")
-                        ?.selectFirst("> a, > button")
-                        ?.text()
-                        ?.trim()
-                        .orEmpty()
-                    links.add(
-                        DiscoveredMenuLink(
-                            title = title,
-                            url = absUrl,
-                            groupHint = if (parentGroup.equals(title, ignoreCase = true)) "" else parentGroup
+                val anchors = doc.select("nav a[href], .navbar a[href], #menu a[href], .menu a[href], ul.nav a[href], header a[href], a[href]")
+                anchors.forEach { anchor ->
+                    val rawHref = anchor.attr("href").trim()
+                    val absUrl = anchor.absUrl("href").trim()
+                    val title = anchor.text().replace(Regex("\\s+"), " ").trim()
+                    if (title.length < 3 || title.length > 75) return@forEach
+                    if (rawHref.isBlank() ||
+                        rawHref == "#" ||
+                        rawHref.startsWith("javascript:", ignoreCase = true) ||
+                        rawHref.startsWith("mailto:", ignoreCase = true) ||
+                        rawHref.startsWith("tel:", ignoreCase = true)
+                    ) {
+                        return@forEach
+                    }
+                    if (!absUrl.startsWith("http", ignoreCase = true)) return@forEach
+                    val lowerUrl = absUrl.lowercase()
+                    if (!lowerUrl.contains("jamabandi.nic.in") &&
+                        !lowerUrl.contains("halris") &&
+                        !lowerUrl.contains("haris") &&
+                        !lowerUrl.contains("haryana.gov.in") &&
+                        !lowerUrl.contains("nic.in")
+                    ) {
+                        return@forEach
+                    }
+                    if (seenUrls.add(absUrl)) {
+                        val parentGroup = anchor.closest("li.dropdown, li.nav-item, div.dropdown")
+                            ?.selectFirst("> a, > button")
+                            ?.text()
+                            ?.trim()
+                            .orEmpty()
+                        links.add(
+                            DiscoveredMenuLink(
+                                title = title,
+                                url = absUrl,
+                                groupHint = if (parentGroup.equals(title, ignoreCase = true)) "" else parentGroup
+                            )
                         )
-                    )
+                    }
                 }
+                links
             }
-            links
-        }
         }
     }
 
-    suspend fun loadFormPage(url: String): Result<NativePortalPage> = withContext(Dispatchers.IO) {
+    suspend fun loadFormPage(
+        url: String,
+        fetchCaptchaImage: Boolean = true
+    ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             runCatching {
+                val startMs = System.currentTimeMillis()
                 val (html, finalUrl) = try {
                     executeGetWithFallback(url)
                 } catch (err: Exception) {
@@ -344,7 +406,15 @@ object AspNetPortalClient {
                     }
                 }
                 val doc = Jsoup.parse(html, finalUrl)
-                parseDocumentToPage(doc, finalUrl)
+                val token = nextCaptchaToken()
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                parseDocumentToPage(
+                    doc = doc,
+                    currentUrl = finalUrl,
+                    captchaToken = token,
+                    fetchCaptchaImage = fetchCaptchaImage,
+                    fetchDurationMs = elapsed
+                )
             }
         }
     }
@@ -356,10 +426,12 @@ object AspNetPortalClient {
         selectValues: Map<String, String>,
         radioValues: Map<String, String>,
         textValues: Map<String, String>,
-        submitButton: FormSubmitButton? = null
+        submitButton: FormSubmitButton? = null,
+        fetchCaptchaImage: Boolean = false
     ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             runCatching {
+                val startMs = System.currentTimeMillis()
                 val formPairs = mutableListOf<Pair<String, String>>()
 
                 // Carry all hidden ASP.NET state tokens (__VIEWSTATE, __EVENTVALIDATION, etc.)
@@ -405,26 +477,43 @@ object AspNetPortalClient {
                     formPairs = formPairs
                 )
                 val doc = Jsoup.parse(html, finalUrl)
-                parseDocumentToPage(doc, finalUrl)
+                val token = nextCaptchaToken()
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                parseDocumentToPage(
+                    doc = doc,
+                    currentUrl = finalUrl,
+                    captchaToken = token,
+                    fetchCaptchaImage = fetchCaptchaImage,
+                    fetchDurationMs = elapsed
+                )
             }
         }
     }
 
     suspend fun fetchImageBytesWithSession(
         imageUrl: String,
-        refererUrl: String
+        refererUrl: String,
+        refreshToken: String = nextCaptchaToken()
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             runCatching {
                 if (imageUrl.startsWith("data:image", ignoreCase = true)) {
                     decodeDataUriImage(imageUrl) ?: error("Invalid data URI captcha")
                 } else {
-                    val separator = if (imageUrl.contains("?")) "&" else "?"
-                    val bustedUrl = "$imageUrl${separator}_t=${System.currentTimeMillis()}"
+                    val bustedUrl = appendTokenQuery(imageUrl, refreshToken)
                     fetchImageBytesRaw(bustedUrl, refererUrl) ?: error("Empty or invalid captcha image")
                 }
             }
         }
+    }
+
+    private fun appendTokenQuery(rawUrl: String, token: String): String {
+        val cleaned = rawUrl
+            .replace(Regex("([?&])(_t|_tok)=[^&]*"), "$1")
+            .replace("?&", "?")
+            .trimEnd('?', '&')
+        val separator = if (cleaned.contains("?")) "&" else "?"
+        return "$cleaned${separator}_tok=${URLEncoder.encode(token, "UTF-8")}&_t=${System.currentTimeMillis()}"
     }
 
     private fun fetchImageBytesRaw(imageUrl: String, refererUrl: String): ByteArray? {
@@ -480,7 +569,13 @@ object AspNetPortalClient {
         }.getOrNull()
     }
 
-    private fun parseDocumentToPage(doc: Document, currentUrl: String): NativePortalPage {
+    private fun parseDocumentToPage(
+        doc: Document,
+        currentUrl: String,
+        captchaToken: String = nextCaptchaToken(),
+        fetchCaptchaImage: Boolean = true,
+        fetchDurationMs: Long = 0L
+    ): NativePortalPage {
         val pageTitle = doc.title().trim().ifBlank { "Jamabandi Haryana" }
         val form = doc.selectFirst("form")
         val formActionUrl = form?.absUrl("action")?.takeIf { it.isNotBlank() } ?: currentUrl
@@ -593,13 +688,15 @@ object AspNetPortalClient {
             )
         }
 
-        // 5. Submit buttons and __doPostBack action buttons
+        // 5. Detect CAPTCHA Refresh PostBack Control + Submit / Search Buttons
+        val captchaRefreshControl = detectCaptchaRefreshControl(doc)
         val submitButtons = mutableListOf<FormSubmitButton>()
         val seenButtons = hashSetOf<String>()
         doc.select("input[type=submit], button[type=submit]").forEach { btn ->
             val style = btn.attr("style").lowercase()
             if (style.contains("display:none") || style.contains("display: none")) return@forEach
             val name = btn.attr("name").trim()
+            if (captchaRefreshControl != null && name == captchaRefreshControl.first) return@forEach
             val value = btn.attr("value").ifBlank { btn.text() }.trim()
             val label = value.ifBlank { cleanIdentifierLabel(name) }
             if (label.isBlank()) return@forEach
@@ -614,6 +711,7 @@ object AspNetPortalClient {
             if (match != null) {
                 val target = match.groupValues[1]
                 val arg = match.groupValues[2]
+                if (captchaRefreshControl != null && target == captchaRefreshControl.first) return@forEach
                 val label = link.text().trim()
                 if (label.length in 2..40 &&
                     (label.contains("search", ignoreCase = true) ||
@@ -640,8 +738,14 @@ object AspNetPortalClient {
             }
         }
 
-        // 6. Live CAPTCHA image (broad selectors + proximity DOM lookup + inline base64 + dual fetch)
-        val captchaResolution = resolveCaptcha(doc, currentUrl, textFields)
+        // 6. Live CAPTCHA image (skipped on intermediate dropdown postbacks for speed)
+        val captchaResolution = resolveCaptcha(
+            doc = doc,
+            currentUrl = currentUrl,
+            textFields = textFields,
+            captchaToken = captchaToken,
+            fetchImageOverNetwork = fetchCaptchaImage
+        )
         val captchaImageUrl = captchaResolution.imageUrl
         val captchaBytes = captchaResolution.imageBytes
         val captchaTextPrompt = captchaResolution.textPrompt
@@ -727,10 +831,48 @@ object AspNetPortalClient {
             captchaImageBytes = captchaBytes,
             captchaImageUrl = captchaImageUrl,
             captchaTextPrompt = captchaTextPrompt,
+            captchaRefreshTarget = captchaRefreshControl?.first,
+            captchaRefreshArgument = captchaRefreshControl?.second.orEmpty(),
+            captchaRefreshToken = captchaToken,
+            fetchDurationMs = fetchDurationMs,
             tables = parsedTables,
             actionLinks = actionLinks,
             serverNotice = notice
         )
+    }
+
+    private fun detectCaptchaRefreshControl(doc: Document): Pair<String, String>? {
+        val candidates = doc.select(
+            "input[type=submit], input[type=image], button, a[href*=__doPostBack], img[onclick*=__doPostBack]"
+        )
+        for (el in candidates) {
+            val id = el.attr("id").lowercase()
+            val name = el.attr("name").trim()
+            val alt = el.attr("alt").lowercase()
+            val title = el.attr("title").lowercase()
+            val value = el.attr("value").lowercase()
+            val text = el.text().lowercase()
+            val src = el.attr("src").lowercase()
+            val onclick = el.attr("onclick")
+            val href = el.attr("href")
+
+            val descriptor = "$id ${name.lowercase()} $alt $title $value $text $src"
+            val looksLikeRefresh = descriptor.contains("refresh") ||
+                descriptor.contains("reload") ||
+                descriptor.contains("regen") ||
+                (descriptor.contains("cap") && (descriptor.contains("new") || descriptor.contains("img") || descriptor.contains("btn")))
+            if (!looksLikeRefresh) continue
+
+            val pbMatch = Regex("__doPostBack\\(\\s*'([^']*)'\\s*,\\s*'([^']*)'\\s*\\)")
+                .find("$href $onclick")
+            if (pbMatch != null) {
+                return pbMatch.groupValues[1] to pbMatch.groupValues[2]
+            }
+            if (name.isNotBlank()) {
+                return name to ""
+            }
+        }
+        return null
     }
 
     private data class CaptchaResolution(
@@ -742,7 +884,9 @@ object AspNetPortalClient {
     private fun resolveCaptcha(
         doc: Document,
         currentUrl: String,
-        textFields: List<FormTextField>
+        textFields: List<FormTextField>,
+        captchaToken: String,
+        fetchImageOverNetwork: Boolean = true
     ): CaptchaResolution {
         val candidateImgs = linkedSetOf<Element>()
 
@@ -803,8 +947,9 @@ object AspNetPortalClient {
                 continue
             }
             val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
-            if (absUrl.startsWith("http", ignoreCase = true)) {
-                val bytes = fetchImageBytesRaw(absUrl, currentUrl)
+            if (absUrl.startsWith("http", ignoreCase = true) && fetchImageOverNetwork) {
+                val tokenizedUrl = appendTokenQuery(absUrl, captchaToken)
+                val bytes = fetchImageBytesRaw(tokenizedUrl, currentUrl)
                 if (bytes != null) {
                     return CaptchaResolution(imageUrl = absUrl, imageBytes = bytes, textPrompt = null)
                 }

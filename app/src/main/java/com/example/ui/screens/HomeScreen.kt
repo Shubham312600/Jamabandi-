@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PlotPresetEntity
 import com.example.data.local.SavedRecordEntity
+import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.DiscoveredMenuLink
 import com.example.data.portal.PortalSection
 import com.example.data.portal.ServiceCategory
@@ -97,6 +98,7 @@ import java.util.Locale
 fun HomeScreen(
     strings: AppStrings,
     webPortalEnabled: Boolean,
+    captchaTokenState: CaptchaTokenState,
     presets: List<PlotPresetEntity>,
     recentRecords: List<SavedRecordEntity>,
     discoveredMenu: List<DiscoveredMenuLink>,
@@ -107,6 +109,7 @@ fun HomeScreen(
     onOpenPortalUrl: (String, PortalSection) -> Unit,
     onOpenStampCalculator: () -> Unit,
     onRefreshLiveMenu: () -> Unit,
+    onResetSessionToken: () -> Unit,
     onAddPreset: (String, String, String, String, String, String, String) -> Unit,
     onDeletePreset: (Long) -> Unit,
     onOpenRecord: (SavedRecordEntity) -> Unit,
@@ -300,6 +303,53 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Active Captcha & Session Token Status Strip
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(
+                            onClick = onResetSessionToken,
+                            modifier = Modifier.testTag("home_reset_token_button")
+                        ) {
+                            Text(
+                                text = strings.resetSessionTokenAction,
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
                 }

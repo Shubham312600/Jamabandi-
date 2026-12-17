@@ -1,11 +1,14 @@
 package com.example
 
+import com.example.data.portal.AspNetPortalClient
 import com.example.data.portal.DiscoveredMenuLink
 import com.example.data.portal.PortalSection
 import com.example.i18n.AppLanguage
 import com.example.i18n.stringsFor
 import com.example.ui.screens.calculateHaryanaRegFee
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,5 +56,43 @@ class ExampleUnitTest {
         assertTrue(en.glossaryTerms.size >= 8)
         assertEquals(en.glossaryTerms.size, hi.glossaryTerms.size)
         assertEquals(en.howToSteps.size, hi.howToSteps.size)
+    }
+
+    @Test
+    fun captchaRefreshTokenSystem_generatesUniqueTokensAndResetsCleanly() {
+        val first = AspNetPortalClient.nextCaptchaToken()
+        val second = AspNetPortalClient.nextCaptchaToken()
+
+        assertTrue(first.startsWith("CAP-"))
+        assertTrue(second.startsWith("CAP-"))
+        assertNotEquals(first, second)
+
+        val resetState = AspNetPortalClient.resetAllSessionAndCaptchaTokens()
+        assertTrue(resetState.token.startsWith("CAP-"))
+        assertNotEquals(second, resetState.token)
+        assertTrue(resetState.refreshCount >= 1)
+        assertFalse(resetState.hasActiveSessionCookie)
+    }
+
+    @Test
+    fun captchaRejectionDetector_identifiesInvalidCaptchaNotices() {
+        assertTrue(AspNetPortalClient.isCaptchaRejectedNotice("Invalid Captcha code, please try again."))
+        assertTrue(AspNetPortalClient.isCaptchaRejectedNotice("Verification code mismatch or expired"))
+        assertFalse(AspNetPortalClient.isCaptchaRejectedNotice("No records found for selected Khewat."))
+        assertFalse(AspNetPortalClient.isCaptchaRejectedNotice(null))
+    }
+
+    @Test
+    fun dropdownCacheSerializer_handlesPlaceholdersAndKeys() {
+        assertTrue(com.example.data.local.DropdownCacheSerializer.isPlaceholderValue("-1", "--Select--"))
+        assertTrue(com.example.data.local.DropdownCacheSerializer.isPlaceholderValue("0", "Select District"))
+        assertFalse(com.example.data.local.DropdownCacheSerializer.isPlaceholderValue("19", "Palwal"))
+
+        val key = com.example.data.local.DropdownCacheSerializer.buildCacheKey(
+            sectionId = "Nakal",
+            fieldName = "ctl00\$ddlTehsil",
+            parentSignature = "ctl00\$ddlDistrict=19"
+        )
+        assertEquals("nakal::ctl00\$ddltehsil::ctl00\$ddlDistrict=19", key)
     }
 }

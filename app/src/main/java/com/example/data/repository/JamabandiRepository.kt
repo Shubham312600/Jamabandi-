@@ -1,8 +1,11 @@
 package com.example.data.repository
 
+import com.example.data.local.DropdownCacheEntity
+import com.example.data.local.DropdownCacheSerializer
 import com.example.data.local.JamabandiDao
 import com.example.data.local.PlotPresetEntity
 import com.example.data.local.SavedRecordEntity
+import com.example.data.portal.FormSelectField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -28,4 +31,128 @@ class JamabandiRepository(private val dao: JamabandiDao) {
     suspend fun savePreset(preset: PlotPresetEntity): Long = dao.insertPreset(preset)
 
     suspend fun deletePreset(id: Long) = dao.deletePresetById(id)
+
+    suspend fun cachePageDropdowns(
+        sectionId: String,
+        selectFields: List<FormSelectField>,
+        selectedValues: Map<String, String>
+    ) {
+        if (selectFields.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val entries = mutableListOf<DropdownCacheEntity>()
+
+        for (index in selectFields.indices) {
+            val field = selectFields[index]
+            if (field.options.size <= 1) continue
+
+            val parentSig = buildParentSignature(selectFields, index, selectedValues) ?: continue
+            val key = DropdownCacheSerializer.buildCacheKey(sectionId, field.name, parentSig)
+            entries.add(
+                DropdownCacheEntity(
+                    cacheKey = key,
+                    sectionId = sectionId,
+                    fieldName = field.name,
+                    fieldLabel = field.label,
+                    parentSignature = parentSig,
+                    optionsJson = DropdownCacheSerializer.serializeOptions(field.options),
+                    selectedDefault = field.selectedValue,
+                    triggersPostBack = field.triggersPostBack,
+                    cachedAtMillis = now
+                )
+            )
+        }
+
+        if (entries.isNotEmpty()) {
+            dao.upsertDropdownCache(entries)
+        }
+    }
+
+    /**
+     * Merges cached child options into parsed selectFields whenever the server returns empty/single
+     * placeholder lists or when updating selections optimistically from local cache.
+     * Returns pair of (updatedFields, cacheHitCount).
+     */
+    suspend fun hydrateSelectFieldsFromCache(
+        sectionId: String,
+        selectFields: List<FormSelectField>,
+        selectedValues: Map<String, String>,
+        preferCacheWhenLarger: Boolean = false
+    ): Pair<List<FormSelectField>, Int> {
+        if (selectFields.isEmpty()) return selectFields to 0
+        val now = System.currentTimeMillis()
+        var hits = 0
+
+        val updated = selectFields.mapIndexed { index, field ->
+            val parentSig = buildParentSignature(selectFields, index, selectedValues)
+                ?: return@mapIndexed field
+            val key = DropdownCacheSerializer.buildCacheKey(sectionId, field.name, parentSig)
+            val cached = dao.getDropdownCache(key)
+            if (cached != null && (now - cached.cachedAtMillis) <= CACHE_TTL_MS) {
+                val cachedOptions = DropdownCacheSerializer.deserializeOptions(cached.optionsJson)
+                val shouldUseCache = cachedOptions.size > 1 &&
+                    (field.options.size <= 1 || (preferCacheWhenLarger && cachedOptions.size > field.options.size))
+                if (shouldUseCache) {
+                    hits++
+                    val preservedSelection = selectedValues[field.name]
+                        ?.takeIf { sel -> cachedOptions.any { it.value == sel } }
+                        ?: cached.selectedDefault
+                    return@mapIndexed field.copy(
+                        options = cachedOptions,
+                        selectedValue = preservedSelection
+                    )
+                }
+            }
+            field
+        }
+        return updated to hits
+    }
+
+    suspend fun getCachedBootstrapFields(sectionId: String): List<FormSelectField> {
+        val now = System.currentTimeMillis()
+        val cached = dao.getSectionDropdownCaches(sectionId)
+            .filter { (now - it.cachedAtMillis) <= CACHE_TTL_MS && it.parentSignature.isBlank() }
+        return cached.mapNotNull { entity ->
+            val opts = DropdownCacheSerializer.deserializeOptions(entity.optionsJson)
+            if (opts.size <= 1) return@mapNotNull null
+            FormSelectField(
+                name = entity.fieldName,
+                id = entity.fieldName,
+                label = entity.fieldLabel,
+                options = opts,
+                selectedValue = entity.selectedDefault,
+                triggersPostBack = entity.triggersPostBack
+            )
+        }
+    }
+
+    suspend fun clearDropdownCache(sectionId: String? = null) {
+        if (sectionId.isNullOrBlank()) {
+            dao.clearAllDropdownCache()
+        } else {
+            dao.clearSectionDropdownCache(sectionId)
+        }
+    }
+
+    private fun buildParentSignature(
+        selectFields: List<FormSelectField>,
+        targetIndex: Int,
+        selectedValues: Map<String, String>
+    ): String? {
+        if (targetIndex == 0) return ""
+        val parts = mutableListOf<String>()
+        for (i in 0 until targetIndex) {
+            val parent = selectFields[i]
+            val value = selectedValues[parent.name] ?: parent.selectedValue
+            val label = parent.options.firstOrNull { it.value == value }?.label.orEmpty()
+            if (DropdownCacheSerializer.isPlaceholderValue(value, label)) {
+                return null
+            }
+            parts.add("${parent.name}=$value")
+        }
+        return parts.joinToString("|")
+    }
+
+    companion object {
+        const val CACHE_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000L
+    }
 }

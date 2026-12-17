@@ -27,10 +27,13 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -43,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.PortalSection
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
@@ -53,9 +57,11 @@ fun GuideScreen(
     language: AppLanguage,
     desktopViewport: Boolean,
     webPortalEnabled: Boolean,
+    captchaTokenState: CaptchaTokenState,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleDesktopViewport: (Boolean) -> Unit,
     onToggleWebPortalEnabled: (Boolean) -> Unit,
+    onResetSessionToken: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -185,6 +191,41 @@ fun GuideScreen(
                                 onCheckedChange = onToggleWebPortalEnabled,
                                 modifier = Modifier.testTag("guide_web_portal_switch")
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.captchaTokenLabel,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "${captchaTokenState.token} • #${captchaTokenState.refreshCount}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onResetSessionToken,
+                                modifier = Modifier.testTag("guide_reset_token_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(strings.resetSessionTokenAction)
+                            }
                         }
                     }
                 }

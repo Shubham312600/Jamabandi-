@@ -28,4 +28,19 @@ interface JamabandiDao {
 
     @Query("DELETE FROM plot_presets WHERE id = :id")
     suspend fun deletePresetById(id: Long)
+
+    @Query("SELECT * FROM dropdown_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getDropdownCache(cacheKey: String): DropdownCacheEntity?
+
+    @Query("SELECT * FROM dropdown_cache WHERE sectionId = :sectionId ORDER BY cachedAtMillis DESC")
+    suspend fun getSectionDropdownCaches(sectionId: String): List<DropdownCacheEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDropdownCache(items: List<DropdownCacheEntity>)
+
+    @Query("DELETE FROM dropdown_cache WHERE sectionId = :sectionId")
+    suspend fun clearSectionDropdownCache(sectionId: String)
+
+    @Query("DELETE FROM dropdown_cache")
+    suspend fun clearAllDropdownCache()
 }

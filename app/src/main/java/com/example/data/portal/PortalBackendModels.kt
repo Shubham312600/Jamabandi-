@@ -78,7 +78,19 @@ data class NativePortalPage(
     val captchaImageBytes: ByteArray?,
     val captchaImageUrl: String?,
     val captchaTextPrompt: String? = null,
+    val captchaRefreshTarget: String? = null,
+    val captchaRefreshArgument: String = "",
+    val captchaRefreshToken: String = "",
+    val fetchDurationMs: Long = 0L,
+    val cachedDropdownCount: Int = 0,
     val tables: List<ParsedResultTable>,
     val actionLinks: List<ParsedActionLink>,
     val serverNotice: String?
+)
+
+data class CaptchaTokenState(
+    val token: String = "",
+    val refreshCount: Int = 0,
+    val lastRefreshedAtMillis: Long = 0L,
+    val hasActiveSessionCookie: Boolean = false
 )

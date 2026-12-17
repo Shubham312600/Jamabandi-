@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.PlotPresetEntity
+import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.FormRadioGroup
 import com.example.data.portal.FormRadioOption
 import com.example.data.portal.FormSelectField
@@ -84,6 +85,7 @@ import com.example.ui.NativeLookupUiState
 fun NativeLookupScreen(
     strings: AppStrings,
     uiState: NativeLookupUiState,
+    captchaTokenState: CaptchaTokenState,
     presets: List<PlotPresetEntity>,
     isExportingPdf: Boolean,
     onEnsureLoaded: () -> Unit,
@@ -93,6 +95,8 @@ fun NativeLookupScreen(
     onSelectRadioOption: (FormRadioGroup, FormRadioOption) -> Unit,
     onTextValueChanged: (String, String) -> Unit,
     onRefreshCaptcha: () -> Unit,
+    onResetSessionToken: () -> Unit,
+    onClearDropdownCache: () -> Unit,
     onSubmitForm: (FormSubmitButton) -> Unit,
     onExportPdf: () -> Unit,
     onOpenInWebView: (String, PortalSection) -> Unit,
@@ -297,9 +301,18 @@ fun NativeLookupScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Button(onClick = onReloadPage) {
                                     Text(strings.retryConnection)
+                                }
+                                OutlinedButton(
+                                    onClick = onResetSessionToken,
+                                    modifier = Modifier.testTag("lookup_error_reset_token_button")
+                                ) {
+                                    Text(strings.resetSessionTokenAction)
                                 }
                                 OutlinedButton(
                                     onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) }
@@ -307,6 +320,11 @@ fun NativeLookupScreen(
                                     Text(strings.lookupErrorFallbackCta)
                                 }
                             }
+                            Text(
+                                text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -315,40 +333,78 @@ fun NativeLookupScreen(
             // Live Parsed ASP.NET Form
             val page = uiState.page
             if (page != null) {
-                // Live Session Badge + Page Title
+                val activeToken = page.captchaRefreshToken.ifBlank { captchaTokenState.token }
+                val latencyLabel = if (page.fetchDurationMs > 0L) {
+                    val secs = page.fetchDurationMs / 1000.0
+                    String.format(java.util.Locale.US, "%.1fs", secs)
+                } else null
+                // Live Session Badge + Page Title + Captcha Token + Cache/Speed Pill
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = page.pageTitle,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Text(
-                                    text = page.currentUrl,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = page.pageTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("${strings.captchaTokenLabel}: $activeToken (#${captchaTokenState.refreshCount})")
+                                            if (latencyLabel != null) append(" • $latencyLabel")
+                                            if (page.cachedDropdownCount > 0) append(" • ${strings.lookupCachedBadge}")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = onClearDropdownCache,
+                                    modifier = Modifier.testTag("lookup_clear_cache_button")
+                                ) {
+                                    Text(
+                                        text = strings.lookupClearCacheAction,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                TextButton(
+                                    onClick = onResetSessionToken,
+                                    modifier = Modifier.testTag("lookup_reset_token_button")
+                                ) {
+                                    Text(
+                                        text = strings.resetSessionTokenAction,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             }
                         }
                     }
@@ -507,12 +563,30 @@ fun NativeLookupScreen(
                                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                         }
                                     }
+                                    val tokenDisplay = page.captchaRefreshToken.ifBlank { captchaTokenState.token }
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            text = strings.lookupCaptchaTitle,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = strings.lookupCaptchaTitle,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    text = tokenDisplay,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -555,7 +629,7 @@ fun NativeLookupScreen(
                                                     modifier = Modifier.weight(1f)
                                                 ) {
                                                     Text(
-                                                        text = "Captcha not received — tap Refresh or open Web Portal",
+                                                        text = "Captcha not received — tap Refresh or Reset Token",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)

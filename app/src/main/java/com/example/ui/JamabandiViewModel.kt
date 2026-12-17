@@ -10,6 +10,7 @@ import com.example.data.local.PlotPresetEntity
 import com.example.data.local.RecordType
 import com.example.data.local.SavedRecordEntity
 import com.example.data.portal.AspNetPortalClient
+import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.DiscoveredMenuLink
 import com.example.data.portal.FormRadioGroup
 import com.example.data.portal.FormRadioOption
@@ -21,6 +22,8 @@ import com.example.data.portal.PortalSection
 import com.example.data.preferences.PreferencesRepository
 import com.example.data.repository.JamabandiRepository
 import com.example.i18n.AppLanguage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -125,8 +128,13 @@ class JamabandiViewModel(
     private val _isCapturingPdf = MutableStateFlow(false)
     val isCapturingPdf: StateFlow<Boolean> = _isCapturingPdf.asStateFlow()
 
+    private val _captchaTokenState = MutableStateFlow(AspNetPortalClient.currentCaptchaTokenState())
+    val captchaTokenState: StateFlow<CaptchaTokenState> = _captchaTokenState.asStateFlow()
+
     private val _events = MutableSharedFlow<UiEvent>()
     val events = _events.asSharedFlow()
+
+    private var activeLookupJob: Job? = null
 
     fun refreshLivePortalMenu() {
         if (_isMenuLoading.value) return
@@ -183,14 +191,47 @@ class JamabandiViewModel(
 
     fun openNativeLookup(section: PortalSection, explicitUrl: String? = null) {
         val resolved = explicitUrl ?: section.resolveUrl(_discoveredMenu.value)
-        viewModelScope.launch {
+        activeLookupJob?.cancel()
+        activeLookupJob = viewModelScope.launch {
+            val cachedBootstrap = runCatching {
+                repository.getCachedBootstrapFields(section.id)
+            }.getOrDefault(emptyList())
+
+            val bootstrapPage = if (cachedBootstrap.isNotEmpty()) {
+                NativePortalPage(
+                    currentUrl = resolved,
+                    formActionUrl = resolved,
+                    pageTitle = "Jamabandi ${section.name}",
+                    hiddenFields = emptyMap(),
+                    selectFields = cachedBootstrap,
+                    radioGroups = emptyList(),
+                    textFields = emptyList(),
+                    submitButtons = emptyList(),
+                    captchaImageBytes = null,
+                    captchaImageUrl = null,
+                    cachedDropdownCount = cachedBootstrap.size,
+                    tables = emptyList(),
+                    actionLinks = emptyList(),
+                    serverNotice = null
+                )
+            } else {
+                null
+            }
+
             _nativeLookupState.value = NativeLookupUiState(
                 section = section,
                 targetUrl = resolved,
-                isLoading = true
+                isLoading = true,
+                page = bootstrapPage,
+                selectValues = bootstrapPage?.selectFields?.associate { it.name to it.selectedValue }.orEmpty()
             )
-            val result = AspNetPortalClient.loadFormPage(resolved)
-            applyPageResult(section, resolved, result)
+
+            try {
+                val result = AspNetPortalClient.loadFormPage(resolved, fetchCaptchaImage = true)
+                applyPageResult(section, resolved, result, fallbackBootstrap = bootstrapPage)
+            } catch (ce: CancellationException) {
+                throw ce
+            }
         }
     }
 
@@ -201,26 +242,73 @@ class JamabandiViewModel(
         }
     }
 
+    fun clearDropdownCacheAndReload() {
+        val current = _nativeLookupState.value
+        viewModelScope.launch {
+            repository.clearDropdownCache(current.section.id)
+            openNativeLookup(current.section, current.targetUrl)
+        }
+    }
+
     fun onNativeSelectChanged(field: FormSelectField, newValue: String) {
         val current = _nativeLookupState.value
+        val page = current.page
         val updatedSelects = current.selectValues.toMutableMap().apply {
             put(field.name, newValue)
+            if (page != null) {
+                val changedIdx = page.selectFields.indexOfFirst { it.name == field.name }
+                if (changedIdx >= 0) {
+                    for (i in (changedIdx + 1) until page.selectFields.size) {
+                        remove(page.selectFields[i].name)
+                    }
+                }
+            }
         }
         _nativeLookupState.update { it.copy(selectValues = updatedSelects) }
 
-        val page = current.page ?: return
-        if (field.triggersPostBack) {
-            viewModelScope.launch {
-                _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
-                val result = AspNetPortalClient.submitPostBack(
-                    page = page,
-                    eventTarget = field.name,
-                    eventArgument = "",
-                    selectValues = updatedSelects,
-                    radioValues = current.radioValues,
-                    textValues = current.textValues
+        if (page == null) return
+
+        activeLookupJob?.cancel()
+        activeLookupJob = viewModelScope.launch {
+            val (hydratedFields, cacheHits) = runCatching {
+                repository.hydrateSelectFieldsFromCache(
+                    sectionId = current.section.id,
+                    selectFields = page.selectFields,
+                    selectedValues = updatedSelects,
+                    preferCacheWhenLarger = true
                 )
-                applyPostBackResult(result)
+            }.getOrDefault(page.selectFields to 0)
+
+            if (cacheHits > 0) {
+                _nativeLookupState.update { state ->
+                    val currentPage = state.page ?: return@update state
+                    state.copy(
+                        page = currentPage.copy(
+                            selectFields = hydratedFields,
+                            cachedDropdownCount = cacheHits
+                        )
+                    )
+                }
+            }
+
+            if (field.triggersPostBack) {
+                val latestState = _nativeLookupState.value
+                val latestPage = latestState.page ?: page
+                _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
+                try {
+                    val result = AspNetPortalClient.submitPostBack(
+                        page = latestPage,
+                        eventTarget = field.name,
+                        eventArgument = "",
+                        selectValues = updatedSelects,
+                        radioValues = latestState.radioValues,
+                        textValues = latestState.textValues,
+                        fetchCaptchaImage = latestPage.captchaImageBytes == null
+                    )
+                    applyPostBackResult(result, previousPage = latestPage)
+                } catch (ce: CancellationException) {
+                    throw ce
+                }
             }
         }
     }
@@ -234,18 +322,24 @@ class JamabandiViewModel(
 
         val page = current.page ?: return
         if (option.triggersPostBack) {
-            viewModelScope.launch {
+            activeLookupJob?.cancel()
+            activeLookupJob = viewModelScope.launch {
                 _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
                 val target = option.postBackTarget.ifBlank { group.name }
-                val result = AspNetPortalClient.submitPostBack(
-                    page = page,
-                    eventTarget = target,
-                    eventArgument = "",
-                    selectValues = current.selectValues,
-                    radioValues = updatedRadios,
-                    textValues = current.textValues
-                )
-                applyPostBackResult(result)
+                try {
+                    val result = AspNetPortalClient.submitPostBack(
+                        page = page,
+                        eventTarget = target,
+                        eventArgument = "",
+                        selectValues = current.selectValues,
+                        radioValues = updatedRadios,
+                        textValues = current.textValues,
+                        fetchCaptchaImage = page.captchaImageBytes == null
+                    )
+                    applyPostBackResult(result, previousPage = page)
+                } catch (ce: CancellationException) {
+                    throw ce
+                }
             }
         }
     }
@@ -260,45 +354,140 @@ class JamabandiViewModel(
     fun submitNativeForm(button: FormSubmitButton) {
         val current = _nativeLookupState.value
         val page = current.page ?: return
-        viewModelScope.launch {
+        activeLookupJob?.cancel()
+        activeLookupJob = viewModelScope.launch {
             _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
-            val result = AspNetPortalClient.submitPostBack(
-                page = page,
-                eventTarget = if (button.isPostBackLink) button.postBackTarget else "",
-                eventArgument = if (button.isPostBackLink) button.postBackArgument else "",
-                selectValues = current.selectValues,
-                radioValues = current.radioValues,
-                textValues = current.textValues,
-                submitButton = button
-            )
-            applyPostBackResult(result)
+            try {
+                val result = AspNetPortalClient.submitPostBack(
+                    page = page,
+                    eventTarget = if (button.isPostBackLink) button.postBackTarget else "",
+                    eventArgument = if (button.isPostBackLink) button.postBackArgument else "",
+                    selectValues = current.selectValues,
+                    radioValues = current.radioValues,
+                    textValues = current.textValues,
+                    submitButton = button,
+                    fetchCaptchaImage = true
+                )
+                applyPostBackResult(result, previousPage = page)
+            } catch (ce: CancellationException) {
+                throw ce
+            }
         }
     }
 
-    fun refreshNativeCaptcha() {
+    fun refreshNativeCaptcha(toastMessage: String? = null) {
         val current = _nativeLookupState.value
         val page = current.page ?: return
+        val refreshTarget = page.captchaRefreshTarget
+        if (!refreshTarget.isNullOrBlank()) {
+            activeLookupJob?.cancel()
+            activeLookupJob = viewModelScope.launch {
+                _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
+                val cleanedTexts = current.textValues.toMutableMap().apply {
+                    page.textFields.filter { it.isCaptchaField }.forEach { put(it.name, "") }
+                }
+                try {
+                    val result = AspNetPortalClient.submitPostBack(
+                        page = page,
+                        eventTarget = refreshTarget,
+                        eventArgument = page.captchaRefreshArgument,
+                        selectValues = current.selectValues,
+                        radioValues = current.radioValues,
+                        textValues = cleanedTexts,
+                        fetchCaptchaImage = true
+                    )
+                    applyPostBackResult(result, previousPage = null, captchaRefreshedToast = toastMessage)
+                } catch (ce: CancellationException) {
+                    throw ce
+                }
+            }
+            return
+        }
+
         val captchaUrl = page.captchaImageUrl
         if (captchaUrl.isNullOrBlank() || captchaUrl.startsWith("data:", ignoreCase = true)) {
             openNativeLookup(current.section, page.currentUrl.ifBlank { current.targetUrl })
             return
         }
-        viewModelScope.launch {
+
+        activeLookupJob?.cancel()
+        activeLookupJob = viewModelScope.launch {
             _nativeLookupState.update { it.copy(isPostingBack = true) }
-            val bytesResult = AspNetPortalClient.fetchImageBytesWithSession(captchaUrl, page.currentUrl)
-            bytesResult.fold(
-                onSuccess = { bytes ->
-                    _nativeLookupState.update { state ->
-                        state.copy(
-                            isPostingBack = false,
-                            page = state.page?.copy(captchaImageBytes = bytes)
-                        )
+            val freshToken = AspNetPortalClient.nextCaptchaToken()
+            try {
+                val bytesResult = AspNetPortalClient.fetchImageBytesWithSession(
+                    imageUrl = captchaUrl,
+                    refererUrl = page.currentUrl,
+                    refreshToken = freshToken
+                )
+                bytesResult.fold(
+                    onSuccess = { bytes ->
+                        syncCaptchaTokenState(freshToken)
+                        _nativeLookupState.update { state ->
+                            val cleanedTexts = state.textValues.toMutableMap().apply {
+                                state.page?.textFields?.filter { it.isCaptchaField }?.forEach { put(it.name, "") }
+                            }
+                            state.copy(
+                                isPostingBack = false,
+                                textValues = cleanedTexts,
+                                page = state.page?.copy(
+                                    captchaImageBytes = bytes,
+                                    captchaRefreshToken = freshToken
+                                )
+                            )
+                        }
+                        if (!toastMessage.isNullOrBlank()) {
+                            _events.emit(UiEvent.ShowMessage("$toastMessage ($freshToken)"))
+                        }
+                    },
+                    onFailure = {
+                        openNativeLookup(current.section, page.currentUrl.ifBlank { current.targetUrl })
                     }
-                },
-                onFailure = {
-                    openNativeLookup(current.section, page.currentUrl.ifBlank { current.targetUrl })
-                }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            }
+        }
+    }
+
+    fun notifyCaptchaTokenRefreshed(token: String? = null, toastMessage: String) {
+        val resolved = token?.takeIf { it.isNotBlank() } ?: AspNetPortalClient.nextCaptchaToken()
+        val updated = AspNetPortalClient.recordTokenRefresh(resolved)
+        _captchaTokenState.value = updated
+        viewModelScope.launch {
+            _events.emit(UiEvent.ShowMessage("$toastMessage (${updated.token})"))
+        }
+    }
+
+    fun resetSessionAndCaptchaToken(toastMessage: String) {
+        activeLookupJob?.cancel()
+        val freshState = AspNetPortalClient.resetAllSessionAndCaptchaTokens()
+        _captchaTokenState.value = freshState
+        val current = _nativeLookupState.value
+        val shouldReload = current.page != null || current.errorMessage != null
+        _nativeLookupState.update { prev ->
+            prev.copy(
+                page = null,
+                selectValues = emptyMap(),
+                radioValues = emptyMap(),
+                textValues = emptyMap(),
+                errorMessage = null
             )
+        }
+        viewModelScope.launch {
+            _events.emit(UiEvent.ShowMessage("$toastMessage (${freshState.token})"))
+        }
+        if (shouldReload) {
+            openNativeLookup(current.section, current.targetUrl)
+        }
+    }
+
+    private fun syncCaptchaTokenState(token: String, incrementCount: Boolean = true) {
+        val resolved = token.ifBlank { AspNetPortalClient.nextCaptchaToken() }
+        _captchaTokenState.value = if (incrementCount) {
+            AspNetPortalClient.recordTokenRefresh(resolved)
+        } else {
+            AspNetPortalClient.currentCaptchaTokenState(resolved)
         }
     }
 
@@ -341,22 +530,37 @@ class JamabandiViewModel(
         }
     }
 
-    private fun applyPageResult(
+    private suspend fun applyPageResult(
         section: PortalSection,
         targetUrl: String,
-        result: Result<NativePortalPage>
+        result: Result<NativePortalPage>,
+        fallbackBootstrap: NativePortalPage? = null
     ) {
         result.fold(
-            onSuccess = { page ->
+            onSuccess = { rawPage ->
+                syncCaptchaTokenState(rawPage.captchaRefreshToken)
+                val initialSelects = rawPage.selectFields.associate { it.name to it.selectedValue }
+                runCatching {
+                    repository.cachePageDropdowns(section.id, rawPage.selectFields, initialSelects)
+                }
+                val (hydratedFields, cacheHits) = runCatching {
+                    repository.hydrateSelectFieldsFromCache(section.id, rawPage.selectFields, initialSelects)
+                }.getOrDefault(rawPage.selectFields to 0)
+                val finalPage = rawPage.copy(
+                    selectFields = hydratedFields,
+                    cachedDropdownCount = cacheHits
+                )
+                val finalSelects = finalPage.selectFields.associate { it.name to it.selectedValue }
+
                 _nativeLookupState.value = NativeLookupUiState(
                     section = section,
                     targetUrl = targetUrl,
                     isLoading = false,
                     isPostingBack = false,
-                    page = page,
-                    selectValues = page.selectFields.associate { it.name to it.selectedValue },
-                    radioValues = page.radioGroups.associate { it.name to it.selectedValue },
-                    textValues = page.textFields.associate { it.name to it.value },
+                    page = finalPage,
+                    selectValues = finalSelects,
+                    radioValues = finalPage.radioGroups.associate { it.name to it.selectedValue },
+                    textValues = finalPage.textFields.associate { it.name to it.value },
                     errorMessage = null
                 )
             },
@@ -366,29 +570,93 @@ class JamabandiViewModel(
                     targetUrl = targetUrl,
                     isLoading = false,
                     isPostingBack = false,
-                    page = null,
+                    page = fallbackBootstrap,
+                    selectValues = fallbackBootstrap?.selectFields?.associate { it.name to it.selectedValue }.orEmpty(),
                     errorMessage = formatPortalError(err, "Unable to connect to jamabandi.nic.in")
                 )
             }
         )
     }
 
-    private fun applyPostBackResult(result: Result<NativePortalPage>) {
+    private suspend fun applyPostBackResult(
+        result: Result<NativePortalPage>,
+        previousPage: NativePortalPage? = null,
+        captchaRefreshedToast: String? = null
+    ) {
         result.fold(
-            onSuccess = { updatedPage ->
+            onSuccess = { rawUpdated ->
+                val currentSectionId = _nativeLookupState.value.section.id
+                val prevSelects = _nativeLookupState.value.selectValues
+                val serverSelects = rawUpdated.selectFields.associate { field ->
+                    val fallbackPrev = prevSelects[field.name]
+                    val resolved = field.selectedValue.ifBlank {
+                        if (fallbackPrev != null && field.options.any { it.value == fallbackPrev }) {
+                            fallbackPrev
+                        } else {
+                            ""
+                        }
+                    }
+                    field.name to resolved
+                }
+
+                runCatching {
+                    repository.cachePageDropdowns(currentSectionId, rawUpdated.selectFields, serverSelects)
+                }
+                val (hydratedFields, cacheHits) = runCatching {
+                    repository.hydrateSelectFieldsFromCache(
+                        sectionId = currentSectionId,
+                        selectFields = rawUpdated.selectFields,
+                        selectedValues = serverSelects
+                    )
+                }.getOrDefault(rawUpdated.selectFields to 0)
+
+                val captchaRejected = AspNetPortalClient.isCaptchaRejectedNotice(rawUpdated.serverNotice)
+                val preservedBytes = when {
+                    rawUpdated.captchaImageBytes != null -> rawUpdated.captchaImageBytes
+                    !captchaRejected && previousPage?.captchaImageBytes != null -> previousPage.captchaImageBytes
+                    else -> null
+                }
+                val preservedToken = if (rawUpdated.captchaImageBytes == null && preservedBytes != null && previousPage != null) {
+                    previousPage.captchaRefreshToken
+                } else {
+                    rawUpdated.captchaRefreshToken
+                }
+                val preservedUrl = rawUpdated.captchaImageUrl ?: previousPage?.captchaImageUrl
+
+                val finalPage = rawUpdated.copy(
+                    selectFields = hydratedFields,
+                    captchaImageBytes = preservedBytes,
+                    captchaImageUrl = preservedUrl,
+                    captchaRefreshToken = preservedToken,
+                    cachedDropdownCount = cacheHits
+                )
+
+                syncCaptchaTokenState(finalPage.captchaRefreshToken, incrementCount = rawUpdated.captchaImageBytes != null)
+
                 _nativeLookupState.update { prev ->
                     prev.copy(
                         isLoading = false,
                         isPostingBack = false,
-                        page = updatedPage,
-                        selectValues = updatedPage.selectFields.associate { it.name to it.selectedValue },
-                        radioValues = updatedPage.radioGroups.associate { it.name to it.selectedValue },
-                        textValues = updatedPage.textFields.associate { field ->
-                            val existing = if (field.isCaptchaField) "" else prev.textValues[field.name]
+                        page = finalPage,
+                        selectValues = finalPage.selectFields.associate { it.name to it.selectedValue },
+                        radioValues = finalPage.radioGroups.associate { it.name to it.selectedValue },
+                        textValues = finalPage.textFields.associate { field ->
+                            val existing = if (field.isCaptchaField && captchaRejected) "" else prev.textValues[field.name]
                             field.name to (field.value.ifBlank { existing.orEmpty() })
                         },
                         errorMessage = null
                     )
+                }
+                if (!captchaRefreshedToast.isNullOrBlank()) {
+                    _events.emit(UiEvent.ShowMessage("$captchaRefreshedToast (${finalPage.captchaRefreshToken})"))
+                }
+                val imgUrl = finalPage.captchaImageUrl
+                if (captchaRejected &&
+                    finalPage.captchaImageBytes == null &&
+                    !imgUrl.isNullOrBlank() &&
+                    !imgUrl.startsWith("data:", ignoreCase = true)
+                ) {
+                    refreshNativeCaptcha()
                 }
             },
             onFailure = { err ->
@@ -406,9 +674,10 @@ class JamabandiViewModel(
     private fun formatPortalError(err: Throwable, fallback: String): String {
         val raw = err.message.orEmpty()
         return if (raw.contains("timeout", ignoreCase = true) ||
+            raw.contains("canceled", ignoreCase = true) ||
             err is java.net.SocketTimeoutException
         ) {
-            "jamabandi.nic.in took too long to respond. Please tap Reload or select the option again."
+            "jamabandi.nic.in did not respond within 15s (retried automatically). Cached options remain ready — tap Retry or Refresh Session Token."
         } else {
             raw.ifBlank { fallback }
         }

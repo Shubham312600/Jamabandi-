@@ -79,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.local.PlotPresetEntity
 import com.example.data.local.RecordType
+import com.example.data.portal.AspNetPortalClient
+import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.PortalPdfEngine
 import com.example.data.portal.PortalSection
 import com.example.i18n.AppLanguage
@@ -92,6 +94,7 @@ fun PortalScreen(
     strings: AppStrings,
     language: AppLanguage,
     portalCommand: PortalLoadCommand,
+    captchaTokenState: CaptchaTokenState,
     desktopViewport: Boolean,
     presets: List<PlotPresetEntity>,
     isCapturingPdf: Boolean,
@@ -99,6 +102,8 @@ fun PortalScreen(
     onMarkRequestHandled: (Long) -> Unit,
     onToggleDesktopViewport: (Boolean) -> Unit,
     onSelectSection: (PortalSection) -> Unit,
+    onCaptchaTokenRefreshed: (String) -> Unit,
+    onResetSessionToken: () -> Unit,
     onCapturePdf: (
         webView: WebView,
         title: String,
@@ -415,6 +420,29 @@ fun PortalScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AssistChip(
+                                onClick = {
+                                    val token = AspNetPortalClient.nextCaptchaToken()
+                                    refreshWebViewCaptcha(webView, token)
+                                    onCaptchaTokenRefreshed(token)
+                                },
+                                label = { Text(strings.portalRefreshCaptchaChip) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("portal_refresh_captcha_chip")
+                            )
+                            AssistChip(
+                                onClick = {
+                                    onResetSessionToken()
+                                },
+                                label = { Text(strings.resetSessionTokenAction) },
+                                modifier = Modifier.testTag("portal_reset_token_chip")
+                            )
+                            AssistChip(
                                 onClick = { onSelectSection(PortalSection.HOME) },
                                 label = { Text(strings.portalHomeShortcut) },
                                 leadingIcon = {
@@ -473,6 +501,13 @@ fun PortalScreen(
                                 }
                             )
                         }
+
+                        Text(
+                            text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        )
 
                         if (presets.isNotEmpty()) {
                             Row(
@@ -596,6 +631,41 @@ fun PortalScreen(
                 }
             }
         }
+    }
+}
+
+private fun refreshWebViewCaptcha(webView: WebView, token: String) {
+    val safeToken = token.replace("'", "")
+    val script = """
+        (function() {
+            var refreshBtn = document.querySelector("input[id*='refresh' i], input[name*='refresh' i], img[id*='refresh' i], img[alt*='refresh' i], a[id*='refresh' i], button[id*='refresh' i], a[onclick*='captcha' i], img[onclick*='captcha' i]");
+            if (refreshBtn) {
+                try { refreshBtn.click(); } catch (e) {}
+            }
+            var imgs = document.querySelectorAll("img");
+            for (var i = 0; i < imgs.length; i++) {
+                var img = imgs[i];
+                var meta = ((img.id || '') + ' ' + (img.src || '') + ' ' + (img.alt || '') + ' ' + (img.className || '')).toLowerCase();
+                if (meta.indexOf('captcha') !== -1 || meta.indexOf('cimage') !== -1 || meta.indexOf('verify') !== -1 || meta.indexOf('secimg') !== -1 || meta.indexOf('capimg') !== -1 || meta.indexOf('.ashx') !== -1) {
+                    if (img.src && img.src.indexOf('http') === 0) {
+                        var cleaned = img.src.replace(/([?&])(_tok|_t)=[^&]*/g, '${'$'}1').replace('?&', '?').replace(/[?&]${'$'}/, '');
+                        var sep = cleaned.indexOf('?') !== -1 ? '&' : '?';
+                        img.src = cleaned + sep + '_tok=$safeToken&_t=' + Date.now();
+                    }
+                }
+            }
+            var inputs = document.querySelectorAll("input[type='text'], input:not([type])");
+            for (var j = 0; j < inputs.length; j++) {
+                var inp = inputs[j];
+                var imeta = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+                if (imeta.indexOf('captcha') !== -1) {
+                    inp.value = '';
+                }
+            }
+        })();
+    """.trimIndent()
+    webView.post {
+        webView.evaluateJavascript(script, null)
     }
 }
 
