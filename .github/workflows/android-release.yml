@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (e.g. v1.1)'
+        description: 'Release tag (e.g. v1.1.1)'
         required: true
-        default: 'v1.1'
+        default: 'v1.1.1'
 
 permissions:
   contents: write
@@ -31,11 +31,24 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode debug keystore if needed
+      - name: Ensure debug keystore exists for signingConfig
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ ! -f debug.keystore ]; then
+            if [ -s debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
+          ls -lh debug.keystore
 
       - name: Run unit tests and assemble APK
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
@@ -43,8 +56,8 @@ jobs:
       - name: Publish to GitHub Releases (Full Release, Not Prerelease)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: Jamabandi Haryana ${{ github.event.inputs.tag_name || github.ref_name }}
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          name: Jamabandi Haryana ${{ inputs.tag_name || github.ref_name }}
           draft: false
           prerelease: false
           generate_release_notes: true
