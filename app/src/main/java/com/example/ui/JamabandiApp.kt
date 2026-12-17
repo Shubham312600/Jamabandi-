@@ -1,7 +1,9 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
@@ -99,6 +101,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
 
     val language by viewModel.language.collectAsStateWithLifecycle()
     val desktopViewport by viewModel.desktopViewport.collectAsStateWithLifecycle()
+    val webPortalEnabled by viewModel.webPortalEnabled.collectAsStateWithLifecycle()
     val allRecords by viewModel.allRecords.collectAsStateWithLifecycle()
     val filteredRecords by viewModel.filteredRecords.collectAsStateWithLifecycle()
     val presets by viewModel.plotPresets.collectAsStateWithLifecycle()
@@ -116,36 +119,39 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     var showStampCalculator by remember { mutableStateOf(false) }
     var lastLoadedRequestId by remember { mutableLongStateOf(0L) }
 
-    val portalWebView = remember {
-        WebView(context).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            val webViewRef = this
-            CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-                setAcceptThirdPartyCookies(webViewRef, true)
-            }
-            setBackgroundColor(AndroidColor.WHITE)
-            settings.apply {
-                javaScriptEnabled = true
-                javaScriptCanOpenWindowsAutomatically = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                builtInZoomControls = true
-                displayZoomControls = false
-                setSupportZoom(true)
-                useWideViewPort = desktopViewport
-                loadWithOverviewMode = desktopViewport
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    val portalWebView = remember(webPortalEnabled) {
+        if (!webPortalEnabled) {
+            null
+        } else {
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                val webViewRef = this
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(webViewRef, true)
+                }
+                setBackgroundColor(AndroidColor.WHITE)
+                settings.apply {
+                    javaScriptEnabled = true
+                    javaScriptCanOpenWindowsAutomatically = true
+                    domStorageEnabled = true
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                    setSupportZoom(true)
+                    useWideViewPort = desktopViewport
+                    loadWithOverviewMode = desktopViewport
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                }
             }
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(portalWebView) {
         onDispose {
-            portalWebView.destroy()
+            portalWebView?.destroy()
         }
     }
 
@@ -204,43 +210,78 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
 
-    val destinations = listOf(
-        NavDestination(
-            route = ROUTE_HOME,
-            label = strings.navHome,
-            selectedIcon = Icons.Filled.Home,
-            unselectedIcon = Icons.Outlined.Home,
-            tag = "nav_home"
-        ),
-        NavDestination(
-            route = ROUTE_LOOKUP,
-            label = strings.navLookup,
-            selectedIcon = Icons.Filled.ManageSearch,
-            unselectedIcon = Icons.Outlined.ManageSearch,
-            tag = "nav_lookup"
-        ),
-        NavDestination(
-            route = ROUTE_PORTAL,
-            label = strings.navPortal,
-            selectedIcon = Icons.Filled.Public,
-            unselectedIcon = Icons.Outlined.Public,
-            tag = "nav_portal"
-        ),
-        NavDestination(
-            route = ROUTE_VAULT,
-            label = strings.navVault,
-            selectedIcon = Icons.Filled.FolderCopy,
-            unselectedIcon = Icons.Outlined.FolderCopy,
-            tag = "nav_vault"
-        ),
-        NavDestination(
-            route = ROUTE_GUIDE,
-            label = strings.navGuide,
-            selectedIcon = Icons.AutoMirrored.Filled.MenuBook,
-            unselectedIcon = Icons.AutoMirrored.Outlined.MenuBook,
-            tag = "nav_guide"
-        )
-    )
+    val openPortalOrExternal: (PortalSection, String?) -> Unit = { section, explicitUrl ->
+        if (webPortalEnabled) {
+            viewModel.launchPortalSection(section, explicitUrl = explicitUrl)
+            navigateToRoute(ROUTE_PORTAL)
+        } else {
+            val targetUrl = explicitUrl ?: section.resolveUrl(discoveredMenu)
+            scope.launch {
+                snackbarHostState.showSnackbar(strings.webPortalDisabledToast)
+            }
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+            }
+        }
+    }
+
+    LaunchedEffect(webPortalEnabled, currentRoute) {
+        if (!webPortalEnabled && currentRoute == ROUTE_PORTAL) {
+            navigateToRoute(ROUTE_LOOKUP)
+        }
+    }
+
+    val destinations = remember(webPortalEnabled, strings) {
+        buildList {
+            add(
+                NavDestination(
+                    route = ROUTE_HOME,
+                    label = strings.navHome,
+                    selectedIcon = Icons.Filled.Home,
+                    unselectedIcon = Icons.Outlined.Home,
+                    tag = "nav_home"
+                )
+            )
+            add(
+                NavDestination(
+                    route = ROUTE_LOOKUP,
+                    label = strings.navLookup,
+                    selectedIcon = Icons.Filled.ManageSearch,
+                    unselectedIcon = Icons.Outlined.ManageSearch,
+                    tag = "nav_lookup"
+                )
+            )
+            if (webPortalEnabled) {
+                add(
+                    NavDestination(
+                        route = ROUTE_PORTAL,
+                        label = strings.navPortal,
+                        selectedIcon = Icons.Filled.Public,
+                        unselectedIcon = Icons.Outlined.Public,
+                        tag = "nav_portal"
+                    )
+                )
+            }
+            add(
+                NavDestination(
+                    route = ROUTE_VAULT,
+                    label = strings.navVault,
+                    selectedIcon = Icons.Filled.FolderCopy,
+                    unselectedIcon = Icons.Outlined.FolderCopy,
+                    tag = "nav_vault"
+                )
+            )
+            add(
+                NavDestination(
+                    route = ROUTE_GUIDE,
+                    label = strings.navGuide,
+                    selectedIcon = Icons.AutoMirrored.Filled.MenuBook,
+                    unselectedIcon = Icons.AutoMirrored.Outlined.MenuBook,
+                    tag = "nav_guide"
+                )
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -327,6 +368,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         composable(ROUTE_HOME) {
                             HomeScreen(
                                 strings = strings,
+                                webPortalEnabled = webPortalEnabled,
                                 presets = presets,
                                 recentRecords = allRecords,
                                 discoveredMenu = discoveredMenu,
@@ -338,13 +380,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                         viewModel.openNativeLookup(section)
                                         navigateToRoute(ROUTE_LOOKUP)
                                     } else {
-                                        viewModel.launchPortalSection(section)
-                                        navigateToRoute(ROUTE_PORTAL)
+                                        openPortalOrExternal(section, null)
                                     }
                                 },
                                 onOpenPortalUrl = { url, section ->
-                                    viewModel.launchPortalSection(section, explicitUrl = url)
-                                    navigateToRoute(ROUTE_PORTAL)
+                                    openPortalOrExternal(section, url)
                                 },
                                 onOpenStampCalculator = { showStampCalculator = true },
                                 onRefreshLiveMenu = viewModel::refreshLivePortalMenu,
@@ -389,8 +429,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     )
                                 },
                                 onOpenInWebView = { url, section ->
-                                    viewModel.launchPortalSection(section, explicitUrl = url)
-                                    navigateToRoute(ROUTE_PORTAL)
+                                    openPortalOrExternal(section, url)
                                 },
                                 onShowMessage = { msg ->
                                     scope.launch {
@@ -401,56 +440,59 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
 
                         composable(ROUTE_PORTAL) {
-                            PortalScreen(
-                                webView = portalWebView,
-                                strings = strings,
-                                language = language,
-                                portalCommand = portalCommand,
-                                desktopViewport = desktopViewport,
-                                presets = presets,
-                                isCapturingPdf = isCapturingPdf,
-                                lastLoadedRequestId = lastLoadedRequestId,
-                                onMarkRequestHandled = { lastLoadedRequestId = it },
-                                onToggleDesktopViewport = viewModel::setDesktopViewport,
-                                onSelectSection = { section ->
-                                    viewModel.launchPortalSection(section)
-                                },
-                                onCapturePdf = { webView, title, type, district, tehsil, village, khewat, khasra, owner, sourceUrl ->
-                                    viewModel.captureCurrentPageToPdf(
-                                        context = context,
-                                        webView = webView,
-                                        title = title,
-                                        recordType = type,
-                                        district = district,
-                                        tehsil = tehsil,
-                                        village = village,
-                                        khewat = khewat,
-                                        khasra = khasra,
-                                        owner = owner,
-                                        sourceUrl = sourceUrl,
-                                        successMessage = strings.savedSnapshotToast,
-                                        errorMessage = strings.saveErrorToast
-                                    )
-                                },
-                                onPortalDownload = { url, userAgent, contentDisposition, mimeType, section ->
-                                    viewModel.handlePortalFileDownload(
-                                        context = context,
-                                        url = url,
-                                        userAgent = userAgent,
-                                        contentDisposition = contentDisposition,
-                                        mimeType = mimeType,
-                                        section = section,
-                                        toastPrefix = strings.downloadedFromPortalToast,
-                                        errorToast = strings.saveErrorToast
-                                    )
-                                },
-                                onOpenVault = { navigateToRoute(ROUTE_VAULT) },
-                                onShowMessage = { msg ->
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(msg)
+                            val activeWebView = portalWebView
+                            if (webPortalEnabled && activeWebView != null) {
+                                PortalScreen(
+                                    webView = activeWebView,
+                                    strings = strings,
+                                    language = language,
+                                    portalCommand = portalCommand,
+                                    desktopViewport = desktopViewport,
+                                    presets = presets,
+                                    isCapturingPdf = isCapturingPdf,
+                                    lastLoadedRequestId = lastLoadedRequestId,
+                                    onMarkRequestHandled = { lastLoadedRequestId = it },
+                                    onToggleDesktopViewport = viewModel::setDesktopViewport,
+                                    onSelectSection = { section ->
+                                        viewModel.launchPortalSection(section)
+                                    },
+                                    onCapturePdf = { webView, title, type, district, tehsil, village, khewat, khasra, owner, sourceUrl ->
+                                        viewModel.captureCurrentPageToPdf(
+                                            context = context,
+                                            webView = webView,
+                                            title = title,
+                                            recordType = type,
+                                            district = district,
+                                            tehsil = tehsil,
+                                            village = village,
+                                            khewat = khewat,
+                                            khasra = khasra,
+                                            owner = owner,
+                                            sourceUrl = sourceUrl,
+                                            successMessage = strings.savedSnapshotToast,
+                                            errorMessage = strings.saveErrorToast
+                                        )
+                                    },
+                                    onPortalDownload = { url, userAgent, contentDisposition, mimeType, section ->
+                                        viewModel.handlePortalFileDownload(
+                                            context = context,
+                                            url = url,
+                                            userAgent = userAgent,
+                                            contentDisposition = contentDisposition,
+                                            mimeType = mimeType,
+                                            section = section,
+                                            toastPrefix = strings.downloadedFromPortalToast,
+                                            errorToast = strings.saveErrorToast
+                                        )
+                                    },
+                                    onOpenVault = { navigateToRoute(ROUTE_VAULT) },
+                                    onShowMessage = { msg ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(msg)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
 
                         composable(ROUTE_VAULT) {
@@ -472,8 +514,10 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 strings = strings,
                                 language = language,
                                 desktopViewport = desktopViewport,
+                                webPortalEnabled = webPortalEnabled,
                                 onSelectLanguage = viewModel::setLanguage,
-                                onToggleDesktopViewport = viewModel::setDesktopViewport
+                                onToggleDesktopViewport = viewModel::setDesktopViewport,
+                                onToggleWebPortalEnabled = viewModel::setWebPortalEnabled
                             )
                         }
                     }

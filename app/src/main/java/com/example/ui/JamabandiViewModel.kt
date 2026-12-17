@@ -66,6 +66,9 @@ class JamabandiViewModel(
     val desktopViewport: StateFlow<Boolean> = preferences.desktopViewportFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    val webPortalEnabled: StateFlow<Boolean> = preferences.webPortalEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
     val allRecords: StateFlow<List<SavedRecordEntity>> = repository.allRecords
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -125,10 +128,6 @@ class JamabandiViewModel(
     private val _events = MutableSharedFlow<UiEvent>()
     val events = _events.asSharedFlow()
 
-    init {
-        refreshLivePortalMenu()
-    }
-
     fun refreshLivePortalMenu() {
         if (_isMenuLoading.value) return
         viewModelScope.launch {
@@ -163,6 +162,12 @@ class JamabandiViewModel(
     fun setDesktopViewport(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setDesktopViewport(enabled)
+        }
+    }
+
+    fun setWebPortalEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setWebPortalEnabled(enabled)
         }
     }
 
@@ -362,7 +367,7 @@ class JamabandiViewModel(
                     isLoading = false,
                     isPostingBack = false,
                     page = null,
-                    errorMessage = err.message ?: "Unable to connect to jamabandi.nic.in"
+                    errorMessage = formatPortalError(err, "Unable to connect to jamabandi.nic.in")
                 )
             }
         )
@@ -391,11 +396,22 @@ class JamabandiViewModel(
                     prev.copy(
                         isLoading = false,
                         isPostingBack = false,
-                        errorMessage = err.message ?: "Server postback failed"
+                        errorMessage = formatPortalError(err, "Server postback failed")
                     )
                 }
             }
         )
+    }
+
+    private fun formatPortalError(err: Throwable, fallback: String): String {
+        val raw = err.message.orEmpty()
+        return if (raw.contains("timeout", ignoreCase = true) ||
+            err is java.net.SocketTimeoutException
+        ) {
+            "jamabandi.nic.in took too long to respond. Please tap Reload or select the option again."
+        } else {
+            raw.ifBlank { fallback }
+        }
     }
 
     fun updateSearchQuery(query: String) {

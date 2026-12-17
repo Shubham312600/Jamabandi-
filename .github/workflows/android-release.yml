@@ -73,7 +73,7 @@ jobs:
             TAG="${{ github.ref_name }}"
           else
             VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v${VER:-1.1.5}"
+            TAG="v${VER:-1.1.6}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Resolved release tag: ${TAG}"

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -51,8 +52,10 @@ fun GuideScreen(
     strings: AppStrings,
     language: AppLanguage,
     desktopViewport: Boolean,
+    webPortalEnabled: Boolean,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleDesktopViewport: (Boolean) -> Unit,
+    onToggleWebPortalEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -153,6 +156,34 @@ fun GuideScreen(
                                 checked = desktopViewport,
                                 onCheckedChange = onToggleDesktopViewport,
                                 modifier = Modifier.testTag("guide_desktop_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.webPortalSettingTitle,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = strings.webPortalSettingSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = webPortalEnabled,
+                                onCheckedChange = onToggleWebPortalEnabled,
+                                modifier = Modifier.testTag("guide_web_portal_switch")
                             )
                         }
                     }

@@ -4,7 +4,10 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -92,6 +95,7 @@ object AspNetPortalClient {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     private val cookieJar = SessionCookieJar()
+    private val sessionMutex = Mutex()
 
     // Prefer IPv4 addresses first to avoid IPv6 blackholes on mobile/emulator networks
     private val ipv4FirstDns = object : Dns {
@@ -109,10 +113,27 @@ object AspNetPortalClient {
             .proxySelector(ProxySelector.getDefault())
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+            .connectionPool(ConnectionPool(2, 4, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(50, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val imageClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(cookieJar)
+            .dns(ipv4FirstDns)
+            .proxySelector(ProxySelector.getDefault())
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+            .connectionPool(ConnectionPool(1, 3, TimeUnit.SECONDS))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -141,19 +162,23 @@ object AspNetPortalClient {
             .header("User-Agent", DESKTOP_USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Connection", "close")
             .header("Upgrade-Insecure-Requests", "1")
             .build()
 
-        return try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                val html = response.body?.string() ?: error("Empty response from portal")
-                html to response.request.url.toString()
+        var lastError: Exception? = null
+        repeat(2) {
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) error("HTTP ${response.code}")
+                    val html = response.body?.string() ?: error("Empty response from portal")
+                    return html to response.request.url.toString()
+                }
+            } catch (e: Exception) {
+                lastError = e
             }
-        } catch (primaryErr: Exception) {
-            // Fallback to platform HttpURLConnection (uses system proxy / network stack)
-            executeHttpUrlConnectionGet(url, primaryErr)
         }
+        return executeHttpUrlConnectionGet(url, lastError ?: IllegalStateException("Network error"))
     }
 
     private fun executeHttpUrlConnectionGet(url: String, primaryErr: Exception): Pair<String, String> {
@@ -161,12 +186,13 @@ object AspNetPortalClient {
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
-                connectTimeout = 12_000
-                readTimeout = 20_000
+                connectTimeout = 10_000
+                readTimeout = 35_000
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                setRequestProperty("Connection", "close")
                 val cookies = cookieJar.cookieHeaderFor(url)
                 if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
             }
@@ -190,6 +216,7 @@ object AspNetPortalClient {
     ): Pair<String, String> {
         val formBuilder = FormBody.Builder()
         formPairs.forEach { (k, v) -> formBuilder.add(k, v) }
+        val body = formBuilder.build()
 
         val request = Request.Builder()
             .url(postUrl)
@@ -198,61 +225,62 @@ object AspNetPortalClient {
             .header("Origin", extractOrigin(refererUrl))
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .post(formBuilder.build())
+            .header("Connection", "close")
+            .post(body)
             .build()
 
-        return try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                val html = response.body?.string() ?: error("Empty response from server")
-                html to response.request.url.toString()
-            }
-        } catch (primaryErr: Exception) {
-            var conn: HttpURLConnection? = null
+        var primaryErr: Exception? = null
+        repeat(2) {
             try {
-                val encodedBody = formPairs.joinToString("&") { (k, v) ->
-                    "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) error("HTTP ${response.code}")
+                    val html = response.body?.string() ?: error("Empty response from server")
+                    return html to response.request.url.toString()
                 }
-                conn = (URL(postUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    doOutput = true
-                    connectTimeout = 12_000
-                    readTimeout = 25_000
-                    requestMethod = "POST"
-                    setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
-                    setRequestProperty("Referer", refererUrl)
-                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                    val cookies = cookieJar.cookieHeaderFor(postUrl)
-                    if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
-                }
-                BufferedWriter(OutputStreamWriter(conn.outputStream, "UTF-8")).use { writer ->
-                    writer.write(encodedBody)
-                }
-                val code = conn.responseCode
-                val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
-                cookieJar.saveRawSetCookies(conn.url.toString(), setCookies)
-                if (code !in 200..299) error("HTTP $code")
-                val html = conn.inputStream.bufferedReader().use { it.readText() }
-                html to conn.url.toString()
-            } catch (_: Exception) {
-                throw primaryErr
-            } finally {
-                conn?.disconnect()
+            } catch (e: Exception) {
+                primaryErr = e
             }
         }
-    }
 
-    private fun warmUpSessionIfNeeded(targetUrl: String) {
-        val host = runCatching { URL(targetUrl).host }.getOrNull() ?: return
-        if (!cookieJar.hasCookiesForHost(host) && !targetUrl.endsWith("Default.aspx", ignoreCase = true)) {
-            runCatching { executeGetWithFallback(PortalSection.PORTAL_HOME_URL) }
+        var conn: HttpURLConnection? = null
+        return try {
+            val encodedBody = formPairs.joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+            }
+            conn = (URL(postUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                doOutput = true
+                connectTimeout = 10_000
+                readTimeout = 45_000
+                requestMethod = "POST"
+                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+                setRequestProperty("Referer", refererUrl)
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("Connection", "close")
+                val cookies = cookieJar.cookieHeaderFor(postUrl)
+                if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+            }
+            BufferedWriter(OutputStreamWriter(conn.outputStream, "UTF-8")).use { writer ->
+                writer.write(encodedBody)
+            }
+            val code = conn.responseCode
+            val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
+            cookieJar.saveRawSetCookies(conn.url.toString(), setCookies)
+            if (code !in 200..299) error("HTTP $code")
+            val html = conn.inputStream.bufferedReader().use { it.readText() }
+            html to conn.url.toString()
+        } catch (_: Exception) {
+            throw (primaryErr ?: IllegalStateException("Server postback failed"))
+        } finally {
+            conn?.disconnect()
         }
     }
 
     suspend fun fetchLivePortalMenu(
         homeUrl: String = PortalSection.PORTAL_HOME_URL
     ): Result<List<DiscoveredMenuLink>> = withContext(Dispatchers.IO) {
-        runCatching {
+        sessionMutex.withLock {
+            runCatching {
             val (html, finalUrl) = executeGetWithFallback(homeUrl)
             val doc = Jsoup.parse(html, finalUrl)
 
@@ -300,22 +328,24 @@ object AspNetPortalClient {
             }
             links
         }
+        }
     }
 
     suspend fun loadFormPage(url: String): Result<NativePortalPage> = withContext(Dispatchers.IO) {
-        runCatching {
-            warmUpSessionIfNeeded(url)
-            val (html, finalUrl) = try {
-                executeGetWithFallback(url)
-            } catch (err: Exception) {
-                if (!url.endsWith(".aspx", ignoreCase = true) && err.message?.contains("HTTP 404") == true) {
-                    executeGetWithFallback("$url.aspx")
-                } else {
-                    throw err
+        sessionMutex.withLock {
+            runCatching {
+                val (html, finalUrl) = try {
+                    executeGetWithFallback(url)
+                } catch (err: Exception) {
+                    if (!url.endsWith(".aspx", ignoreCase = true) && err.message?.contains("HTTP 404") == true) {
+                        executeGetWithFallback("$url.aspx")
+                    } else {
+                        throw err
+                    }
                 }
+                val doc = Jsoup.parse(html, finalUrl)
+                parseDocumentToPage(doc, finalUrl)
             }
-            val doc = Jsoup.parse(html, finalUrl)
-            parseDocumentToPage(doc, finalUrl)
         }
     }
 
@@ -328,53 +358,55 @@ object AspNetPortalClient {
         textValues: Map<String, String>,
         submitButton: FormSubmitButton? = null
     ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
-        runCatching {
-            val formPairs = mutableListOf<Pair<String, String>>()
+        sessionMutex.withLock {
+            runCatching {
+                val formPairs = mutableListOf<Pair<String, String>>()
 
-            // Carry all hidden ASP.NET state tokens (__VIEWSTATE, __EVENTVALIDATION, etc.)
-            page.hiddenFields.forEach { (k, v) ->
-                when (k) {
-                    "__EVENTTARGET" -> formPairs.add(k to eventTarget)
-                    "__EVENTARGUMENT" -> formPairs.add(k to eventArgument)
-                    else -> formPairs.add(k to v)
+                // Carry all hidden ASP.NET state tokens (__VIEWSTATE, __EVENTVALIDATION, etc.)
+                page.hiddenFields.forEach { (k, v) ->
+                    when (k) {
+                        "__EVENTTARGET" -> formPairs.add(k to eventTarget)
+                        "__EVENTARGUMENT" -> formPairs.add(k to eventArgument)
+                        else -> formPairs.add(k to v)
+                    }
                 }
-            }
-            if (!page.hiddenFields.containsKey("__EVENTTARGET")) {
-                formPairs.add("__EVENTTARGET" to eventTarget)
-            }
-            if (!page.hiddenFields.containsKey("__EVENTARGUMENT")) {
-                formPairs.add("__EVENTARGUMENT" to eventArgument)
-            }
-
-            page.selectFields.forEach { select ->
-                val value = selectValues[select.name] ?: select.selectedValue
-                formPairs.add(select.name to value)
-            }
-
-            page.radioGroups.forEach { group ->
-                val value = radioValues[group.name] ?: group.selectedValue
-                if (value.isNotBlank()) {
-                    formPairs.add(group.name to value)
+                if (!page.hiddenFields.containsKey("__EVENTTARGET")) {
+                    formPairs.add("__EVENTTARGET" to eventTarget)
                 }
-            }
+                if (!page.hiddenFields.containsKey("__EVENTARGUMENT")) {
+                    formPairs.add("__EVENTARGUMENT" to eventArgument)
+                }
 
-            page.textFields.forEach { field ->
-                val value = textValues[field.name] ?: field.value
-                formPairs.add(field.name to value)
-            }
+                page.selectFields.forEach { select ->
+                    val value = selectValues[select.name] ?: select.selectedValue
+                    formPairs.add(select.name to value)
+                }
 
-            if (submitButton != null && !submitButton.isPostBackLink && submitButton.name.isNotBlank()) {
-                formPairs.add(submitButton.name to submitButton.value)
-            }
+                page.radioGroups.forEach { group ->
+                    val value = radioValues[group.name] ?: group.selectedValue
+                    if (value.isNotBlank()) {
+                        formPairs.add(group.name to value)
+                    }
+                }
 
-            val postUrl = page.formActionUrl.ifBlank { page.currentUrl }
-            val (html, finalUrl) = executePostWithFallback(
-                postUrl = postUrl,
-                refererUrl = page.currentUrl,
-                formPairs = formPairs
-            )
-            val doc = Jsoup.parse(html, finalUrl)
-            parseDocumentToPage(doc, finalUrl)
+                page.textFields.forEach { field ->
+                    val value = textValues[field.name] ?: field.value
+                    formPairs.add(field.name to value)
+                }
+
+                if (submitButton != null && !submitButton.isPostBackLink && submitButton.name.isNotBlank()) {
+                    formPairs.add(submitButton.name to submitButton.value)
+                }
+
+                val postUrl = page.formActionUrl.ifBlank { page.currentUrl }
+                val (html, finalUrl) = executePostWithFallback(
+                    postUrl = postUrl,
+                    refererUrl = page.currentUrl,
+                    formPairs = formPairs
+                )
+                val doc = Jsoup.parse(html, finalUrl)
+                parseDocumentToPage(doc, finalUrl)
+            }
         }
     }
 
@@ -382,13 +414,15 @@ object AspNetPortalClient {
         imageUrl: String,
         refererUrl: String
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (imageUrl.startsWith("data:image", ignoreCase = true)) {
-                decodeDataUriImage(imageUrl) ?: error("Invalid data URI captcha")
-            } else {
-                val separator = if (imageUrl.contains("?")) "&" else "?"
-                val bustedUrl = "$imageUrl${separator}_t=${System.currentTimeMillis()}"
-                fetchImageBytesRaw(bustedUrl, refererUrl) ?: error("Empty or invalid captcha image")
+        sessionMutex.withLock {
+            runCatching {
+                if (imageUrl.startsWith("data:image", ignoreCase = true)) {
+                    decodeDataUriImage(imageUrl) ?: error("Invalid data URI captcha")
+                } else {
+                    val separator = if (imageUrl.contains("?")) "&" else "?"
+                    val bustedUrl = "$imageUrl${separator}_t=${System.currentTimeMillis()}"
+                    fetchImageBytesRaw(bustedUrl, refererUrl) ?: error("Empty or invalid captcha image")
+                }
             }
         }
     }
@@ -400,8 +434,9 @@ object AspNetPortalClient {
                 .header("User-Agent", DESKTOP_USER_AGENT)
                 .header("Referer", refererUrl)
                 .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .header("Connection", "close")
                 .build()
-            client.newCall(request).execute().use { response ->
+            imageClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@runCatching null
                 val bytes = response.body?.bytes() ?: return@runCatching null
                 if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
@@ -414,12 +449,13 @@ object AspNetPortalClient {
         return runCatching {
             conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
-                connectTimeout = 12_000
-                readTimeout = 20_000
+                connectTimeout = 6_000
+                readTimeout = 8_000
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
                 setRequestProperty("Referer", refererUrl)
                 setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                setRequestProperty("Connection", "close")
                 val cookies = cookieJar.cookieHeaderFor(imageUrl)
                 if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
             }
@@ -756,7 +792,7 @@ object AspNetPortalClient {
             }
         }
 
-        for (img in candidateImgs) {
+        for (img in candidateImgs.take(2)) {
             val rawSrc = img.attr("src").trim()
             if (rawSrc.isBlank()) continue
             if (rawSrc.startsWith("data:image", ignoreCase = true)) {

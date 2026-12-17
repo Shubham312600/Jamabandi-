@@ -96,6 +96,7 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     strings: AppStrings,
+    webPortalEnabled: Boolean,
     presets: List<PlotPresetEntity>,
     recentRecords: List<SavedRecordEntity>,
     discoveredMenu: List<DiscoveredMenuLink>,
@@ -277,23 +278,25 @@ fun HomeScreen(
                                             style = MaterialTheme.typography.labelLarge
                                         )
                                     }
-                                    OutlinedButton(
-                                        onClick = { onOpenPortalUrl(PortalSection.PORTAL_HOME_URL, PortalSection.HOME) },
-                                        modifier = Modifier.testTag("open_live_portal_button"),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Public,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = strings.openLivePortalCta,
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
+                                    if (webPortalEnabled) {
+                                        OutlinedButton(
+                                            onClick = { onOpenPortalUrl(PortalSection.PORTAL_HOME_URL, PortalSection.HOME) },
+                                            modifier = Modifier.testTag("open_live_portal_button"),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Public,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = strings.openLivePortalCta,
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        }
                                     }
                                 }
                             }
