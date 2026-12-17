@@ -1,10 +1,13 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -124,8 +127,10 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 setAcceptCookie(true)
                 setAcceptThirdPartyCookies(webViewRef, true)
             }
+            setBackgroundColor(AndroidColor.WHITE)
             settings.apply {
                 javaScriptEnabled = true
+                javaScriptCanOpenWindowsAutomatically = true
                 domStorageEnabled = true
                 databaseEnabled = true
                 builtInZoomControls = true
@@ -313,7 +318,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     NavHost(
                         navController = navController,
-                        startDestination = ROUTE_HOME
+                        startDestination = ROUTE_HOME,
+                        enterTransition = { EnterTransition.None },
+                        exitTransition = { ExitTransition.None },
+                        popEnterTransition = { EnterTransition.None },
+                        popExitTransition = { ExitTransition.None }
                     ) {
                         composable(ROUTE_HOME) {
                             HomeScreen(

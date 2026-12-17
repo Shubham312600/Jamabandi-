@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -14,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -133,12 +135,15 @@ fun PortalScreen(
     var showQuickTools by rememberSaveable { mutableStateOf(true) }
     var showSaveDialog by remember { mutableStateOf(false) }
 
+    var viewAttached by remember { mutableStateOf(false) }
+
     // Apply viewport setting updates cleanly
     LaunchedEffect(desktopViewport) {
         val changed = webView.settings.useWideViewPort != desktopViewport
         webView.settings.apply {
             useWideViewPort = desktopViewport
             loadWithOverviewMode = desktopViewport
+            javaScriptCanOpenWindowsAutomatically = true
             userAgentString = if (desktopViewport) {
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
             } else {
@@ -150,17 +155,24 @@ fun PortalScreen(
         }
     }
 
-    // Trigger navigation only on new explicit load requests or initial blank WebView
-    LaunchedEffect(portalCommand.requestId) {
+    // Trigger navigation only after WebView is attached to AndroidView
+    LaunchedEffect(viewAttached, portalCommand.requestId) {
+        if (!viewAttached) return@LaunchedEffect
         if (portalCommand.requestId != lastLoadedRequestId || webView.url == null) {
             onMarkRequestHandled(portalCommand.requestId)
             hasLoadError = false
-            webView.loadUrl(portalCommand.url)
+            webView.post {
+                webView.loadUrl(portalCommand.url)
+            }
         }
     }
 
-    // Configure WebView clients & download interception
+    // Configure WebView clients, lifecycle resume, & download interception
     DisposableEffect(webView, portalCommand.section) {
+        webView.onResume()
+        webView.resumeTimers()
+        webView.setBackgroundColor(AndroidColor.WHITE)
+
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(webView, true)
@@ -170,6 +182,9 @@ fun PortalScreen(
                 val uri = request.url
                 val host = uri.host?.lowercase().orEmpty()
                 val scheme = uri.scheme?.lowercase().orEmpty()
+                if (scheme == "about" || scheme == "data" || scheme == "blob") {
+                    return false
+                }
                 if (scheme == "http" || scheme == "https") {
                     if (host.endsWith("jamabandi.nic.in") ||
                         host.endsWith("nic.in") ||
@@ -225,7 +240,9 @@ fun PortalScreen(
             onPortalDownload(url, userAgent, contentDisposition, mimetype, portalCommand.section)
         }
 
-        onDispose { }
+        onDispose {
+            webView.onPause()
+        }
     }
 
     BackHandler(enabled = canGoBack) {
@@ -507,10 +524,20 @@ fun PortalScreen(
         }
 
         // Live WebView Content or Actionable Offline State
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+        ) {
             AndroidView(
                 factory = {
                     (webView.parent as? ViewGroup)?.removeView(webView)
+                    webView.layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    viewAttached = true
                     webView
                 },
                 modifier = Modifier

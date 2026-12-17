@@ -1,5 +1,7 @@
 package com.example.data.portal
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,6 +23,7 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ProxySelector
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -380,18 +383,65 @@ object AspNetPortalClient {
         refererUrl: String
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
-            val separator = if (imageUrl.contains("?")) "&" else "?"
-            val bustedUrl = "$imageUrl${separator}_t=${System.currentTimeMillis()}"
-            val request = Request.Builder()
-                .url(bustedUrl)
-                .header("User-Agent", DESKTOP_USER_AGENT)
-                .header("Referer", refererUrl)
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                response.body?.bytes() ?: error("Empty image")
+            if (imageUrl.startsWith("data:image", ignoreCase = true)) {
+                decodeDataUriImage(imageUrl) ?: error("Invalid data URI captcha")
+            } else {
+                val separator = if (imageUrl.contains("?")) "&" else "?"
+                val bustedUrl = "$imageUrl${separator}_t=${System.currentTimeMillis()}"
+                fetchImageBytesRaw(bustedUrl, refererUrl) ?: error("Empty or invalid captcha image")
             }
         }
+    }
+
+    private fun fetchImageBytesRaw(imageUrl: String, refererUrl: String): ByteArray? {
+        val okBytes = runCatching {
+            val request = Request.Builder()
+                .url(imageUrl)
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Referer", refererUrl)
+                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val bytes = response.body?.bytes() ?: return@runCatching null
+                if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
+            }
+        }.getOrNull()
+        if (okBytes != null) return okBytes
+
+        // Fallback to platform HttpURLConnection with synced session cookies
+        var conn: HttpURLConnection? = null
+        return runCatching {
+            conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 12_000
+                readTimeout = 20_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+                setRequestProperty("Referer", refererUrl)
+                setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                val cookies = cookieJar.cookieHeaderFor(imageUrl)
+                if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+            }
+            val code = conn!!.responseCode
+            val setCookies = conn!!.headerFields["Set-Cookie"].orEmpty()
+            cookieJar.saveRawSetCookies(conn!!.url.toString(), setCookies)
+            if (code !in 200..299) return@runCatching null
+            val bytes = conn!!.inputStream.use { it.readBytes() }
+            if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
+        }.also {
+            conn?.disconnect()
+        }.getOrNull()
+    }
+
+    private fun decodeDataUriImage(dataUri: String): ByteArray? {
+        val commaIdx = dataUri.indexOf(',')
+        if (commaIdx <= 0) return null
+        val payload = dataUri.substring(commaIdx + 1).trim()
+        return runCatching {
+            val bytes = Base64.decode(payload, Base64.DEFAULT)
+            if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
+        }.getOrNull()
     }
 
     private fun parseDocumentToPage(doc: Document, currentUrl: String): NativePortalPage {
@@ -446,8 +496,13 @@ object AspNetPortalClient {
             val id = radio.attr("id").trim()
             val value = radio.attr("value")
             val checked = radio.hasAttr("checked")
-            val triggersPostBack = radio.attr("onclick").contains("__doPostBack", ignoreCase = true) ||
-                radio.attr("onchange").contains("__doPostBack", ignoreCase = true)
+            val postBackSnippet = radio.attr("onclick") + " " + radio.attr("onchange")
+            val triggersPostBack = postBackSnippet.contains("__doPostBack", ignoreCase = true)
+            val postBackTarget = Regex("__doPostBack\\(\\s*'([^']*)'")
+                .find(postBackSnippet)
+                ?.groupValues
+                ?.getOrNull(1)
+                .orEmpty()
             val optionLabel = doc.selectFirst("label[for=$id]")?.text()?.trim()
                 ?.takeIf { it.isNotBlank() }
                 ?: radio.nextSibling()?.toString()?.replace(Regex("<[^>]+>"), "")?.trim()
@@ -458,7 +513,8 @@ object AspNetPortalClient {
                     value = value,
                     label = optionLabel,
                     checked = checked,
-                    triggersPostBack = triggersPostBack
+                    triggersPostBack = triggersPostBack,
+                    postBackTarget = postBackTarget
                 )
             )
             radioElements.putIfAbsent(name, radio)
@@ -548,23 +604,11 @@ object AspNetPortalClient {
             }
         }
 
-        // 6. Live CAPTCHA image
-        val captchaImgEl = doc.selectFirst(
-            "img[id*=captcha i], img[src*=captcha i], img[alt*=captcha i], img[src*=.ashx i]"
-        )
-        val captchaImageUrl = captchaImgEl?.absUrl("src")?.takeIf { it.isNotBlank() }
-        val captchaBytes = captchaImageUrl?.let { imgUrl ->
-            runCatching {
-                val req = Request.Builder()
-                    .url(imgUrl)
-                    .header("User-Agent", DESKTOP_USER_AGENT)
-                    .header("Referer", currentUrl)
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) resp.body?.bytes() else null
-                }
-            }.getOrNull()
-        }
+        // 6. Live CAPTCHA image (broad selectors + proximity DOM lookup + inline base64 + dual fetch)
+        val captchaResolution = resolveCaptcha(doc, currentUrl, textFields)
+        val captchaImageUrl = captchaResolution.imageUrl
+        val captchaBytes = captchaResolution.imageBytes
+        val captchaTextPrompt = captchaResolution.textPrompt
 
         // 7. Result Tables (filtering out layout wrapper tables that contain form inputs)
         val parsedTables = mutableListOf<ParsedResultTable>()
@@ -646,10 +690,122 @@ object AspNetPortalClient {
             submitButtons = submitButtons,
             captchaImageBytes = captchaBytes,
             captchaImageUrl = captchaImageUrl,
+            captchaTextPrompt = captchaTextPrompt,
             tables = parsedTables,
             actionLinks = actionLinks,
             serverNotice = notice
         )
+    }
+
+    private data class CaptchaResolution(
+        val imageUrl: String?,
+        val imageBytes: ByteArray?,
+        val textPrompt: String?
+    )
+
+    private fun resolveCaptcha(
+        doc: Document,
+        currentUrl: String,
+        textFields: List<FormTextField>
+    ): CaptchaResolution {
+        val candidateImgs = linkedSetOf<Element>()
+
+        // Strategy A: Explicit CAPTCHA image attributes / ASP.NET handler filenames
+        doc.select(
+            "img[id*=captcha i], img[src*=captcha i], img[alt*=captcha i], img[class*=captcha i], " +
+                "img[src*=cimage i], img[src*=verify i], img[src*=secimg i], img[src*=random i], " +
+                "img[src*=capimg i], img[src*=validate i], img[src*=code i], img[src*=.ashx i], " +
+                "img[src*=Image.aspx i], img[src*=img.aspx i], img[id*=imgCode i], img[id*=imgCap i]"
+        ).forEach { candidateImgs.add(it) }
+
+        // Strategy B: Proximity search from any detected captcha <input> field
+        val captchaInputs = textFields.filter { it.isCaptchaField }
+        captchaInputs.forEach { field ->
+            val inputEl = if (field.id.isNotBlank()) {
+                doc.getElementById(field.id)
+            } else {
+                doc.selectFirst("input[name='${field.name}']")
+            }
+            var parent = inputEl?.parent()
+            var depth = 0
+            while (parent != null && depth < 5) {
+                parent.select("img").forEach { img ->
+                    val src = img.attr("src").lowercase()
+                    val id = img.attr("id").lowercase()
+                    val alt = img.attr("alt").lowercase()
+                    val isDecoration = listOf(
+                        "logo", "nic", "gov", "header", "footer", "banner",
+                        "calendar", "refresh", "reload", "reset", "arrow", ".svg"
+                    ).any { token ->
+                        src.contains(token) || id.contains(token) || alt.contains(token)
+                    }
+                    if (!isDecoration) {
+                        candidateImgs.add(img)
+                    }
+                }
+                parent = parent.parent()
+                depth++
+            }
+        }
+
+        // Strategy C: Inline data:image base64 CAPTCHA images
+        doc.select("img[src^=data:image i]").forEach { img ->
+            val alt = img.attr("alt").lowercase()
+            if (!alt.contains("logo") && !alt.contains("refresh")) {
+                candidateImgs.add(img)
+            }
+        }
+
+        for (img in candidateImgs) {
+            val rawSrc = img.attr("src").trim()
+            if (rawSrc.isBlank()) continue
+            if (rawSrc.startsWith("data:image", ignoreCase = true)) {
+                val decoded = decodeDataUriImage(rawSrc)
+                if (decoded != null) {
+                    return CaptchaResolution(imageUrl = rawSrc, imageBytes = decoded, textPrompt = null)
+                }
+                continue
+            }
+            val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
+            if (absUrl.startsWith("http", ignoreCase = true)) {
+                val bytes = fetchImageBytesRaw(absUrl, currentUrl)
+                if (bytes != null) {
+                    return CaptchaResolution(imageUrl = absUrl, imageBytes = bytes, textPrompt = null)
+                }
+            }
+        }
+
+        // Fallback URL if an image candidate existed even when bytes failed
+        val fallbackUrl = candidateImgs.firstOrNull()?.let { img ->
+            val rawSrc = img.attr("src").trim()
+            if (rawSrc.startsWith("data:image", ignoreCase = true)) {
+                rawSrc
+            } else {
+                img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
+                    .takeIf { it.startsWith("http", ignoreCase = true) }
+            }
+        }
+
+        // Strategy D: Text/Math CAPTCHA inside span/label/div near captcha input
+        val textPrompt = doc.select(
+            "span[id*=captcha i], label[id*=captcha i], div[id*=captcha i], " +
+                "span[class*=captcha i], span[id*=lblCode i], span[id*=lblCap i]"
+        ).mapNotNull { el ->
+            el.text().replace(Regex("\\s+"), " ").trim()
+                .takeIf { it.length in 2..32 && !it.contains("enter captcha", ignoreCase = true) }
+        }.firstOrNull()
+
+        return CaptchaResolution(
+            imageUrl = fallbackUrl,
+            imageBytes = null,
+            textPrompt = textPrompt
+        )
+    }
+
+    private fun resolveRelativeUrl(baseUrl: String, relative: String): String {
+        return runCatching {
+            URI(baseUrl).resolve(relative).toString()
+        }.getOrDefault(relative)
     }
 
     private fun resolveFieldLabel(doc: Document, el: Element, id: String, name: String): String {

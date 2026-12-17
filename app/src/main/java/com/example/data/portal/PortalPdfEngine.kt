@@ -106,8 +106,7 @@ object PortalPdfEngine {
                 canvas.save()
                 canvas.scale(scaleFactor, scaleFactor)
                 val offsetY = pageIndex * sliceHeightInViewPx
-                canvas.translate(0f, -offsetY.toFloat())
-                webView.scrollTo(0, 0)
+                webView.scrollTo(0, offsetY)
                 webView.draw(canvas)
                 canvas.restore()
                 pdfDocument.finishPage(page)

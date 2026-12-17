@@ -462,22 +462,50 @@ fun NativeLookupScreen(
                                     }
                                 }
 
-                                // Live Captcha Image
-                                page.captchaImageBytes?.let { bytes ->
-                                    val bitmap = remember(bytes) {
-                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                // Non-CAPTCHA Text / Search Inputs
+                                val regularFields = page.textFields.filterNot { it.isCaptchaField }
+                                val captchaFields = page.textFields.filter { it.isCaptchaField }
+
+                                regularFields.forEach { textField ->
+                                    val currentVal = uiState.textValues[textField.name] ?: textField.value
+                                    OutlinedTextField(
+                                        value = currentVal,
+                                        onValueChange = { onTextValueChanged(textField.name, it) },
+                                        label = { Text(textField.label) },
+                                        placeholder = if (textField.placeholder.isNotBlank()) {
+                                            { Text(textField.placeholder) }
+                                        } else {
+                                            null
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                // Live Captcha Image / Fallback Section
+                                val hasCaptchaSection = page.captchaImageBytes != null ||
+                                    page.captchaImageUrl != null ||
+                                    !page.captchaTextPrompt.isNullOrBlank() ||
+                                    captchaFields.isNotEmpty()
+
+                                if (hasCaptchaSection) {
+                                    val bitmap = remember(page.captchaImageBytes) {
+                                        page.captchaImageBytes?.let { bytes ->
+                                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                        }
                                     }
-                                    if (bitmap != null) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = strings.lookupCaptchaTitle,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = strings.lookupCaptchaTitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            if (bitmap != null) {
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = Color.White,
@@ -488,47 +516,71 @@ fun NativeLookupScreen(
                                                         contentDescription = strings.lookupCaptchaTitle,
                                                         contentScale = ContentScale.Fit,
                                                         modifier = Modifier
-                                                            .height(48.dp)
-                                                            .widthIn(min = 120.dp, max = 200.dp)
+                                                            .height(54.dp)
+                                                            .widthIn(min = 130.dp, max = 220.dp)
                                                             .padding(4.dp)
                                                     )
                                                 }
-                                                TextButton(onClick = onRefreshCaptcha) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Refresh,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
+                                            } else if (!page.captchaTextPrompt.isNullOrBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                                ) {
+                                                    Text(
+                                                        text = page.captchaTextPrompt,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(strings.lookupCaptchaRefresh)
                                                 }
+                                            } else {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text(
+                                                        text = "Captcha not received — tap Refresh or open Web Portal",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                                    )
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = onRefreshCaptcha,
+                                                modifier = Modifier.testTag("lookup_refresh_captcha_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Refresh,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(strings.lookupCaptchaRefresh)
                                             }
                                         }
                                     }
                                 }
 
-                                // Text / Search / Captcha Inputs
-                                page.textFields.forEach { textField ->
+                                // CAPTCHA Input Fields directly under Captcha Image
+                                captchaFields.forEach { textField ->
                                     val currentVal = uiState.textValues[textField.name] ?: textField.value
                                     OutlinedTextField(
                                         value = currentVal,
                                         onValueChange = { onTextValueChanged(textField.name, it) },
-                                        label = {
-                                            Text(
-                                                if (textField.isCaptchaField) {
-                                                    strings.lookupCaptchaInputHint
-                                                } else {
-                                                    textField.label
-                                                }
-                                            )
-                                        },
+                                        label = { Text(strings.lookupCaptchaInputHint) },
                                         placeholder = if (textField.placeholder.isNotBlank()) {
                                             { Text(textField.placeholder) }
                                         } else {
                                             null
                                         },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("lookup_captcha_input")
                                     )
                                 }
 

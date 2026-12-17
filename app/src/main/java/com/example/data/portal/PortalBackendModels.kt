@@ -25,7 +25,8 @@ data class FormRadioOption(
     val value: String,
     val label: String,
     val checked: Boolean,
-    val triggersPostBack: Boolean
+    val triggersPostBack: Boolean,
+    val postBackTarget: String = ""
 )
 
 data class FormRadioGroup(
@@ -76,6 +77,7 @@ data class NativePortalPage(
     val submitButtons: List<FormSubmitButton>,
     val captchaImageBytes: ByteArray?,
     val captchaImageUrl: String?,
+    val captchaTextPrompt: String? = null,
     val tables: List<ParsedResultTable>,
     val actionLinks: List<ParsedActionLink>,
     val serverNotice: String?

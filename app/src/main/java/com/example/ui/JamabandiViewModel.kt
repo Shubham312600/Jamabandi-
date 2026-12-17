@@ -231,9 +231,10 @@ class JamabandiViewModel(
         if (option.triggersPostBack) {
             viewModelScope.launch {
                 _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
+                val target = option.postBackTarget.ifBlank { group.name }
                 val result = AspNetPortalClient.submitPostBack(
                     page = page,
-                    eventTarget = group.name,
+                    eventTarget = target,
                     eventArgument = "",
                     selectValues = current.selectValues,
                     radioValues = updatedRadios,
@@ -273,8 +274,8 @@ class JamabandiViewModel(
         val current = _nativeLookupState.value
         val page = current.page ?: return
         val captchaUrl = page.captchaImageUrl
-        if (captchaUrl.isNullOrBlank()) {
-            openNativeLookup(current.section, current.targetUrl)
+        if (captchaUrl.isNullOrBlank() || captchaUrl.startsWith("data:", ignoreCase = true)) {
+            openNativeLookup(current.section, page.currentUrl.ifBlank { current.targetUrl })
             return
         }
         viewModelScope.launch {
@@ -290,7 +291,7 @@ class JamabandiViewModel(
                     }
                 },
                 onFailure = {
-                    openNativeLookup(current.section, current.targetUrl)
+                    openNativeLookup(current.section, page.currentUrl.ifBlank { current.targetUrl })
                 }
             )
         }
