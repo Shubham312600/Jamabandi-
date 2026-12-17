@@ -86,6 +86,7 @@ fun NativeLookupScreen(
     strings: AppStrings,
     uiState: NativeLookupUiState,
     captchaTokenState: CaptchaTokenState,
+    syncTokenRemainingSeconds: Int?,
     presets: List<PlotPresetEntity>,
     isExportingPdf: Boolean,
     onEnsureLoaded: () -> Unit,
@@ -369,15 +370,21 @@ fun NativeLookupScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val countdownText = syncTokenRemainingSeconds?.let { rem ->
+                                        val m = rem / 60
+                                        val s = rem % 60
+                                        String.format(java.util.Locale.US, "%02d:%02d", m, s)
+                                    }
                                     Text(
                                         text = buildString {
                                             append("${strings.captchaTokenLabel}: $activeToken (#${captchaTokenState.refreshCount})")
+                                            if (countdownText != null) append(" • ${strings.syncTokenTimerNextPrefix}: $countdownText")
                                             if (latencyLabel != null) append(" • $latencyLabel")
                                             if (page.cachedDropdownCount > 0) append(" • ${strings.lookupCachedBadge}")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -838,6 +845,22 @@ private fun ParsedResultTableCard(
                 )
             }
 
+            val colCount = maxOf(table.headers.size, table.rows.maxOfOrNull { it.size } ?: 0)
+            val colWidths = remember(table.headers, table.rows) {
+                (0 until colCount).map { idx ->
+                    val headerText = table.headers.getOrNull(idx).orEmpty()
+                    val maxCellLen = maxOf(
+                        headerText.length,
+                        table.rows.maxOfOrNull { it.getOrNull(idx)?.length ?: 0 } ?: 0
+                    )
+                    when {
+                        maxCellLen <= 6 -> 68.dp
+                        maxCellLen <= 14 -> 112.dp
+                        else -> 168.dp
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -850,12 +873,12 @@ private fun ParsedResultTableCard(
                             .padding(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        table.headers.forEach { header ->
+                        (0 until colCount).forEach { idx ->
                             Text(
-                                text = header,
+                                text = table.headers.getOrNull(idx).orEmpty(),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.width(120.dp),
+                                modifier = Modifier.width(colWidths.getOrElse(idx) { 120.dp }),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -871,11 +894,11 @@ private fun ParsedResultTableCard(
                         modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        row.forEach { cell ->
+                        (0 until colCount).forEach { colIdx ->
                             Text(
-                                text = cell,
+                                text = row.getOrNull(colIdx).orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.width(120.dp)
+                                modifier = Modifier.width(colWidths.getOrElse(colIdx) { 120.dp })
                             )
                         }
                     }

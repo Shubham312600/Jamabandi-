@@ -111,18 +111,30 @@ class JamabandiRepository(private val dao: JamabandiDao) {
         val now = System.currentTimeMillis()
         val cached = dao.getSectionDropdownCaches(sectionId)
             .filter { (now - it.cachedAtMillis) <= CACHE_TTL_MS && it.parentSignature.isBlank() }
-        return cached.mapNotNull { entity ->
-            val opts = DropdownCacheSerializer.deserializeOptions(entity.optionsJson)
-            if (opts.size <= 1) return@mapNotNull null
-            FormSelectField(
-                name = entity.fieldName,
-                id = entity.fieldName,
-                label = entity.fieldLabel,
-                options = opts,
-                selectedValue = entity.selectedDefault,
-                triggersPostBack = entity.triggersPostBack
-            )
+        fun rankForField(name: String, label: String): Int {
+            val s = "$name $label".lowercase()
+            return when {
+                s.contains("dist") -> 0
+                s.contains("teh") -> 1
+                s.contains("vill") || s.contains("hadbast") -> 2
+                s.contains("year") || s.contains("jamabandi") -> 3
+                else -> 4
+            }
         }
+        return cached
+            .sortedBy { rankForField(it.fieldName, it.fieldLabel) }
+            .mapNotNull { entity ->
+                val opts = DropdownCacheSerializer.deserializeOptions(entity.optionsJson)
+                if (opts.size <= 1) return@mapNotNull null
+                FormSelectField(
+                    name = entity.fieldName,
+                    id = entity.fieldName,
+                    label = entity.fieldLabel,
+                    options = opts,
+                    selectedValue = entity.selectedDefault,
+                    triggersPostBack = entity.triggersPostBack
+                )
+            }
     }
 
     suspend fun clearDropdownCache(sectionId: String? = null) {

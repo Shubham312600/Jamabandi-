@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -78,6 +80,16 @@ fun PdfReaderScreen(
     var isLoading by remember(record.localFilePath) { mutableStateOf(true) }
     var loadError by remember(record.localFilePath) { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    DisposableEffect(pages) {
+        val currentPages = pages
+        onDispose {
+            currentPages.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+    }
 
     BackHandler {
         onClose()
@@ -105,9 +117,10 @@ fun PdfReaderScreen(
                         for (index in 0 until total) {
                             renderer.openPage(index).use { page ->
                                 val targetWidth = 1240
-                                val targetHeight = ((page.height.toFloat() / page.width.toFloat()) * targetWidth)
+                                val safePageWidth = page.width.coerceAtLeast(1)
+                                val targetHeight = ((page.height.toFloat() / safePageWidth.toFloat()) * targetWidth)
                                     .toInt()
-                                    .coerceAtLeast(1)
+                                    .coerceIn(1, 3600)
                                 val bitmap = Bitmap.createBitmap(
                                     targetWidth,
                                     targetHeight,
@@ -138,8 +151,17 @@ fun PdfReaderScreen(
         isLoading = false
     }
 
-    val transformState = rememberTransformableState { zoomChange, _, _ ->
-        zoomScale = (zoomScale * zoomChange).coerceIn(1f, 2.8f)
+    val transformState = rememberTransformableState { zoomChange, offsetChange, _ ->
+        val nextScale = (zoomScale * zoomChange).coerceIn(1f, 2.8f)
+        zoomScale = nextScale
+        panOffset = if (nextScale <= 1.01f) {
+            Offset.Zero
+        } else {
+            Offset(
+                x = (panOffset.x + offsetChange.x).coerceIn(-600f, 600f),
+                y = (panOffset.y + offsetChange.y).coerceIn(-400f, 400f)
+            )
+        }
     }
 
     Scaffold(
@@ -179,7 +201,11 @@ fun PdfReaderScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { zoomScale = (zoomScale - 0.35f).coerceAtLeast(1f) }
+                        onClick = {
+                            val next = (zoomScale - 0.35f).coerceAtLeast(1f)
+                            zoomScale = next
+                            if (next <= 1.01f) panOffset = Offset.Zero
+                        }
                     ) {
                         Icon(
                             imageVector = Icons.Filled.ZoomOut,
@@ -263,7 +289,9 @@ fun PdfReaderScreen(
                             .fillMaxSize()
                             .graphicsLayer(
                                 scaleX = zoomScale,
-                                scaleY = zoomScale
+                                scaleY = zoomScale,
+                                translationX = panOffset.x,
+                                translationY = panOffset.y
                             ),
                         contentPadding = PaddingValues(14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)

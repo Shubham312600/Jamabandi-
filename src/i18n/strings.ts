@@ -1,0 +1,724 @@
+import type { AppLanguage, PortalSectionId, ServiceCategory } from '../shared/types.ts';
+
+export interface GlossaryTerm {
+  term: string;
+  regionalTerm: string;
+  summary: string;
+}
+
+export interface ServiceCopy {
+  title: string;
+  desc: string;
+}
+
+export interface AppStrings {
+  appTitle: string;
+  appSubtitle: string;
+  navHome: string;
+  navLookup: string;
+  navPortal: string;
+  navVault: string;
+  navGuide: string;
+  languageToggleLabel: string;
+  heroBadge: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  openLivePortalCta: string;
+  openNativeLookupCta: string;
+  servicesSectionTitle: string;
+  servicesSectionSubtitle: string;
+  categories: Record<ServiceCategory, string>;
+  services: Record<Exclude<PortalSectionId, 'home'>, ServiceCopy>;
+  liveMenuSectionTitle: string;
+  liveMenuSectionSubtitle: string;
+  refreshLiveMenuButton: string;
+  liveMenuLoading: string;
+  liveMenuError: string;
+  plotPresetsTitle: string;
+  plotPresetsSubtitle: string;
+  addPresetButton: string;
+  noPresetsTitle: string;
+  noPresetsSubtitle: string;
+  recentVaultTitle: string;
+  viewAllButton: string;
+  transparencyTitle: string;
+  transparencyBody: string;
+  // Live Fetcher
+  lookupTitle: string;
+  lookupSubtitle: string;
+  lookupLiveBadge: string;
+  lookupSandboxBadge: string;
+  lookupLoadingPage: string;
+  lookupPostBackProgress: string;
+  lookupErrorTitle: string;
+  lookupErrorFallbackCta: string;
+  lookupSwitchServiceHint: string;
+  lookupCaptchaTitle: string;
+  lookupCaptchaRefresh: string;
+  lookupCaptchaInputHint: string;
+  captchaTokenLabel: string;
+  captchaTokenRefreshedToast: string;
+  resetSessionTokenAction: string;
+  sessionTokenResetToast: string;
+  lookupResultsTitle: string;
+  lookupExportPdfCta: string;
+  lookupOpenWebViewCta: string;
+  lookupActionLinksTitle: string;
+  lookupNoTablesYet: string;
+  lookupSelectPlaceholder: string;
+  lookupClearForm: string;
+  lookupCachedBadge: string;
+  lookupClearCacheAction: string;
+  lookupSearchFilterHint: string;
+  // Stamp Duty Calculator
+  stampTitle: string;
+  stampSubtitle: string;
+  stampFetchCollectorBtn: string;
+  stampPropertyValueLabel: string;
+  stampAreaSqYdLabel: string;
+  stampRatePerSqYdLabel: string;
+  stampLocalityLabel: string;
+  stampUrbanLabel: string;
+  stampRuralLabel: string;
+  stampOwnerCategoryLabel: string;
+  stampMaleLabel: string;
+  stampFemaleLabel: string;
+  stampJointLabel: string;
+  stampSummaryTitle: string;
+  stampEffectiveValueLabel: string;
+  stampDutyPayableLabel: string;
+  stampRegFeeLabel: string;
+  stampTotalPayableLabel: string;
+  stampFormulaNote: string;
+  // Web Portal
+  portalLiveBadge: string;
+  portalOfflineTitle: string;
+  portalOfflineBody: string;
+  retryConnection: string;
+  openVaultInstead: string;
+  quickToolsToggle: string;
+  savePdfAction: string;
+  printAction: string;
+  desktopViewOn: string;
+  desktopViewOff: string;
+  copyToPasteHint: string;
+  copiedToastPrefix: string;
+  portalRefreshDesc: string;
+  portalHomeShortcut: string;
+  portalRefreshCaptchaChip: string;
+  portalOpenExternal: string;
+  captureDialogTitle: string;
+  captureDialogSubtitle: string;
+  recordTitleLabel: string;
+  recordTypeLabel: string;
+  districtLabel: string;
+  tehsilLabel: string;
+  villageLabel: string;
+  khewatLabel: string;
+  khasraLabel: string;
+  ownerNameLabel: string;
+  presetLabelHint: string;
+  saveRecordConfirm: string;
+  savingPdfProgress: string;
+  cancelLabel: string;
+  deleteLabel: string;
+  closeLabel: string;
+  // Vault
+  vaultTitle: string;
+  vaultSubtitle: string;
+  searchRecordsPlaceholder: string;
+  filterAll: string;
+  filterNakal: string;
+  filterMutation: string;
+  filterMap: string;
+  filterDeed: string;
+  emptyVaultTitle: string;
+  emptyVaultSubtitle: string;
+  goToPortalCta: string;
+  openRecordAction: string;
+  downloadPdfAction: string;
+  deleteRecordConfirmTitle: string;
+  deleteRecordConfirmBody: string;
+  pdfViewerError: string;
+  pdfViewerBack: string;
+  savedDatePrefix: string;
+  savedSnapshotToast: string;
+  saveErrorToast: string;
+  // Guide & Settings
+  guideTitle: string;
+  guideSubtitle: string;
+  languageSettingTitle: string;
+  languageSettingSubtitle: string;
+  themeSettingTitle: string;
+  themeSettingSubtitle: string;
+  themeLightLabel: string;
+  themeDarkLabel: string;
+  desktopSettingTitle: string;
+  desktopSettingSubtitle: string;
+  webPortalSettingTitle: string;
+  webPortalSettingSubtitle: string;
+  webPortalDisabledToast: string;
+  // Custom Sync Token Refresh Timer
+  syncTokenTimerTitle: string;
+  syncTokenTimerSubtitle: string;
+  syncTokenTimerOff: string;
+  syncTokenTimerCustomHint: string;
+  syncTokenTimerApply: string;
+  syncTokenTimerSavedToast: string;
+  syncTokenTimerNextPrefix: string;
+  syncTokenPopupTitle: string;
+  syncTokenPopupBody: string;
+  syncTokenPopupRefreshNow: string;
+  syncTokenPopupSnooze: string;
+  syncTokenPopupSettings: string;
+  howToLookupTitle: string;
+  howToSteps: string[];
+  glossaryTitle: string;
+  glossaryTerms: GlossaryTerm[];
+  officialSourceLabel: string;
+}
+
+const ENGLISH_STRINGS: AppStrings = {
+  appTitle: 'Jamabandi Haryana',
+  appSubtitle: 'Live ASP.NET Fetcher · Portal · Offline Vault',
+  navHome: 'Services',
+  navLookup: 'Live Fetch',
+  navPortal: 'Web Portal',
+  navVault: 'Vault',
+  navGuide: 'Guide',
+  languageToggleLabel: 'हिन्दी',
+  heroBadge: 'HARYANA LAND RECORDS',
+  heroTitle: 'Every Jamabandi Service in One Place',
+  heroSubtitle:
+    'Fetch District, Tehsil, and Village records from jamabandi.nic.in, calculate stamp duty, and store PDFs in your offline Vault.',
+  openLivePortalCta: 'Web Portal',
+  openNativeLookupCta: 'Live Backend Fetch',
+  servicesSectionTitle: 'All Haryana Portal Services',
+  servicesSectionSubtitle: 'Every jamabandi.nic.in module organized by workflow',
+  categories: {
+    LAND_RECORDS: 'Land & Crop Records',
+    MUTATION_COURTS: 'Mutations & Court Cases',
+    REGISTRATION_VALUATION: 'Property Registration & Valuation',
+    MAPS_TEMPLATES: 'Cadastral Maps & Templates',
+  },
+  services: {
+    nakal: {
+      title: 'Jamabandi Nakal',
+      desc: 'Fetch Record of Rights (Fard) by Owner, Khewat, or Khasra number.',
+    },
+    nakal_verify: {
+      title: 'Nakal Verification',
+      desc: 'Verify official issued Jamabandi Nakal records against server records.',
+    },
+    girdawari: {
+      title: 'Khasra Girdawari',
+      desc: 'Check crop cultivation logs and seasonal Girdawari parcel entries.',
+    },
+    mutation: {
+      title: 'Mutation (Intkal)',
+      desc: 'Track Intkal status, sanctioned orders, and ownership updates.',
+    },
+    court_cases: {
+      title: 'Court Case Status',
+      desc: 'Check Revenue Court and Civil Court dispute status on land parcels.',
+    },
+    deed: {
+      title: 'Registered Deeds',
+      desc: 'Search property sale/lease deeds by Vasika No., Date, or Khasra.',
+    },
+    appointment_slots: {
+      title: 'Deed Appointment Slots',
+      desc: 'Check Sub-Tehsil deed registration appointment slot availability.',
+    },
+    collector_rates: {
+      title: 'Collector Rates',
+      desc: 'Fetch district and tehsil minimum circle rates from the portal.',
+    },
+    stamp_duty: {
+      title: 'Stamp Duty Calculator',
+      desc: 'Calculate Haryana Stamp Duty & registration fees by locality and buyer.',
+    },
+    map: {
+      title: 'Cadastral Map (Naksha)',
+      desc: 'Explore village-wise spatial parcel maps and boundary layouts.',
+    },
+    deed_templates: {
+      title: 'Deed Templates & SOPs',
+      desc: 'Open model property deed formats and registration checklists.',
+    },
+  },
+  liveMenuSectionTitle: 'Live Menu Links from jamabandi.nic.in',
+  liveMenuSectionSubtitle: 'Discovered directly from the official Haryana portal navigation',
+  refreshLiveMenuButton: 'Refresh Live Menu',
+  liveMenuLoading: 'Fetching live menu from jamabandi.nic.in...',
+  liveMenuError: 'Portal network unavailable right now — showing verified catalog links.',
+  plotPresetsTitle: 'Saved Plot Presets',
+  plotPresetsSubtitle: 'Tap any saved plot to copy Khewat/Khasra numbers or autofill Live Fetch',
+  addPresetButton: 'Add Plot',
+  noPresetsTitle: 'No plot presets saved yet',
+  noPresetsSubtitle:
+    'Save your Village, Khewat, or Khasra numbers once to autofill and paste quickly during lookups.',
+  recentVaultTitle: 'Recent Saved PDFs',
+  viewAllButton: 'View All',
+  transparencyTitle: 'Independent Civic Utility',
+  transparencyBody:
+    'Connects to Haryana Revenue Department portal (jamabandi.nic.in) with graceful fallback when NIC servers restrict remote cloud IPs. Not an official government app.',
+  lookupTitle: 'Live Backend Fetcher',
+  lookupSubtitle: 'Real-time ASP.NET form & table engine',
+  lookupLiveBadge: 'Live ASP.NET Session',
+  lookupSandboxBadge: 'Interactive Haryana Sandbox',
+  lookupLoadingPage: 'Connecting to jamabandi.nic.in (7s fast timeout)...',
+  lookupPostBackProgress: 'Syncing cascading options & server response...',
+  lookupErrorTitle: 'Could not fetch this module directly',
+  lookupErrorFallbackCta: 'Open in Web Portal',
+  lookupSwitchServiceHint: 'Select a module to fetch:',
+  lookupCaptchaTitle: 'Live Security Captcha',
+  lookupCaptchaRefresh: 'Refresh Captcha',
+  lookupCaptchaInputHint: 'Enter Captcha text shown above',
+  captchaTokenLabel: 'Captcha Token',
+  captchaTokenRefreshedToast: 'Captcha & session token refreshed',
+  resetSessionTokenAction: 'Refresh Session Token',
+  sessionTokenResetToast: 'Portal session & captcha tokens refreshed',
+  lookupResultsTitle: 'Live Server Results',
+  lookupExportPdfCta: 'Save Result PDF',
+  lookupOpenWebViewCta: 'Open in Web Portal',
+  lookupActionLinksTitle: 'Portal Document Links',
+  lookupNoTablesYet: 'Select options above, solve the Captcha, and submit to fetch records.',
+  lookupSelectPlaceholder: 'Select option',
+  lookupClearForm: 'Reset Form',
+  lookupCachedBadge: 'Cached',
+  lookupClearCacheAction: 'Refresh Lists',
+  lookupSearchFilterHint: 'Filter options...',
+  stampTitle: 'Haryana Stamp Duty Calculator',
+  stampSubtitle: 'Estimate Stamp Duty & Registration Fees using Collector Rates',
+  stampFetchCollectorBtn: 'Lookup Live Collector Rates',
+  stampPropertyValueLabel: 'Total Property / Consideration Value (INR)',
+  stampAreaSqYdLabel: 'Area (Sq. Yards / Units) — optional',
+  stampRatePerSqYdLabel: 'Collector Rate per Unit (INR) — optional',
+  stampLocalityLabel: 'Property Locality',
+  stampUrbanLabel: 'Urban / Municipal (MC)',
+  stampRuralLabel: 'Rural Area',
+  stampOwnerCategoryLabel: 'Buyer Ownership Category',
+  stampMaleLabel: 'Male',
+  stampFemaleLabel: 'Female',
+  stampJointLabel: 'Joint (Male + Female)',
+  stampSummaryTitle: 'Estimated Duty & Fee Breakdown',
+  stampEffectiveValueLabel: 'Assessed Property Value',
+  stampDutyPayableLabel: 'Stamp Duty Payable',
+  stampRegFeeLabel: 'Registration Fee (Slab)',
+  stampTotalPayableLabel: 'Total Stamp + Registration',
+  stampFormulaNote:
+    'Based on standard Haryana Stamp Duty rates (Urban: Male 7%, Joint 6%, Female 5%; Rural: Male 5%, Joint 4%, Female 3%) plus Haryana registration fee slabs.',
+  portalLiveBadge: 'jamabandi.nic.in',
+  portalOfflineTitle: 'Portal Preview Mode',
+  portalOfflineBody:
+    'Official jamabandi.nic.in restricts direct embedding in third-party browser frames. Use Quick Shortcuts below, Live Fetch, or open directly on jamabandi.nic.in.',
+  retryConnection: 'Reload Portal',
+  openVaultInstead: 'Open Offline Vault',
+  quickToolsToggle: 'Tools',
+  savePdfAction: 'Save PDF',
+  printAction: 'Print',
+  desktopViewOn: 'Wide Table Fit',
+  desktopViewOff: 'Compact Fit',
+  copyToPasteHint: 'Tap a preset to copy:',
+  copiedToastPrefix: 'Copied to clipboard:',
+  portalRefreshDesc: 'Reload portal page',
+  portalHomeShortcut: 'Portal Home',
+  portalRefreshCaptchaChip: 'Refresh Captcha',
+  portalOpenExternal: 'Open jamabandi.nic.in',
+  captureDialogTitle: 'Save Record as Offline PDF',
+  captureDialogSubtitle: 'Stores the record metadata and downloadable PDF in your local Vault.',
+  recordTitleLabel: 'Record Title',
+  recordTypeLabel: 'Category',
+  districtLabel: 'District',
+  tehsilLabel: 'Tehsil / Sub-Tehsil',
+  villageLabel: 'Village',
+  khewatLabel: 'Khewat No.',
+  khasraLabel: 'Khasra / Killa No.',
+  ownerNameLabel: 'Owner Name (Optional)',
+  presetLabelHint: 'Preset Name (e.g. Ancestral Farm)',
+  saveRecordConfirm: 'Save PDF to Vault',
+  savingPdfProgress: 'Rendering PDF...',
+  cancelLabel: 'Cancel',
+  deleteLabel: 'Delete',
+  closeLabel: 'Close',
+  vaultTitle: 'Offline Record Vault',
+  vaultSubtitle: 'Search, preview, print, and download saved Jamabandi PDFs offline',
+  searchRecordsPlaceholder: 'Search village, Khewat, Khasra, or title...',
+  filterAll: 'All',
+  filterNakal: 'Nakal',
+  filterMutation: 'Mutation',
+  filterMap: 'Map',
+  filterDeed: 'Deed',
+  emptyVaultTitle: 'Your offline Vault is empty',
+  emptyVaultSubtitle:
+    'Fetch any record in Live Fetch and click Save Result PDF to keep it ready offline.',
+  goToPortalCta: 'Open Live Fetch',
+  openRecordAction: 'View PDF',
+  downloadPdfAction: 'Download PDF',
+  deleteRecordConfirmTitle: 'Remove Saved Record?',
+  deleteRecordConfirmBody:
+    'This removes the saved record from your local Vault. You can always fetch it again later.',
+  pdfViewerError: 'Unable to render preview. Try downloading the PDF directly.',
+  pdfViewerBack: 'Close PDF viewer',
+  savedDatePrefix: 'Saved',
+  savedSnapshotToast: 'Saved PDF to offline Vault',
+  saveErrorToast: 'Could not save PDF right now.',
+  guideTitle: 'Haryana Land Guide & Settings',
+  guideSubtitle: 'Bilingual revenue terms, sync token refresh timer, and display preferences',
+  languageSettingTitle: 'App Language / भाषा',
+  languageSettingSubtitle: 'Switch interface labels between English and हिन्दी',
+  themeSettingTitle: 'Appearance Theme',
+  themeSettingSubtitle: 'Switch between Warm Parchment Light and Forest Dark mode',
+  themeLightLabel: 'Light',
+  themeDarkLabel: 'Dark',
+  desktopSettingTitle: 'Default to Wide Table View',
+  desktopSettingSubtitle: 'Helps wide Jamabandi Nakal columns fit neatly on screen',
+  webPortalSettingTitle: 'Enable Web Portal Tab',
+  webPortalSettingSubtitle:
+    'Turn off to keep navigation focused on Live Fetch, Stamp Duty Calculator, and Vault',
+  webPortalDisabledToast: 'Web Portal tab is turned off in Guide & Settings.',
+  syncTokenTimerTitle: 'Sync Token Refresh Timer',
+  syncTokenTimerSubtitle:
+    'Set how often the token refresh pop-up appears while using the fetching system',
+  syncTokenTimerOff: 'Off',
+  syncTokenTimerCustomHint: 'Custom seconds (10–3600)',
+  syncTokenTimerApply: 'Apply',
+  syncTokenTimerSavedToast: 'Sync token refresh timer updated',
+  syncTokenTimerNextPrefix: 'Next prompt',
+  syncTokenPopupTitle: 'Sync Token Refresh Due',
+  syncTokenPopupBody:
+    'Your configured timer elapsed for the fetching session. Refresh the session & captcha token now to keep ASP.NET dropdowns and verification active.',
+  syncTokenPopupRefreshNow: 'Refresh Token Now',
+  syncTokenPopupSnooze: 'Remind Later',
+  syncTokenPopupSettings: 'Timer Settings',
+  howToLookupTitle: 'How to Fetch Live Jamabandi Records',
+  howToSteps: [
+    'Choose any module (Nakal, Mutation, Collector Rates, Court Cases, Deeds, or Slots) from Services.',
+    'Use Live Fetch to load Districts, Tehsils, Villages, and Jamabandi Years.',
+    'Click a Saved Plot Preset to autofill or copy Khewat/Khasra numbers, then enter the Captcha code.',
+    'Click Save Result PDF to store fetched records offline in your Vault and download PDF copies.',
+  ],
+  glossaryTitle: 'Revenue Terminology Glossary',
+  glossaryTerms: [
+    {
+      term: 'Jamabandi (Fard)',
+      regionalTerm: 'जमाबंदी (फ़र्द)',
+      summary:
+        'Official Record of Rights (ROR) updated every 5 years showing landowners, shares, cultivation, and land classification.',
+    },
+    {
+      term: 'Khewat Number',
+      regionalTerm: 'खेवट नंबर',
+      summary:
+        'Account number assigned to a group of co-owners (landholders) who hold land jointly in a village.',
+    },
+    {
+      term: 'Khatauni Number',
+      regionalTerm: 'खतौनी नंबर',
+      summary:
+        'Sub-account identifying the cultivators or tenants holding specific parcels within a Khewat.',
+    },
+    {
+      term: 'Khasra / Killa No.',
+      regionalTerm: 'खसरा / किला नंबर',
+      summary:
+        'Unique survey/parcel number assigned to a specific piece of agricultural or residential land in a village.',
+    },
+    {
+      term: 'Mutation (Intkal)',
+      regionalTerm: 'इंतकाल (दाखिल-खारिज)',
+      summary:
+        'Official update in the Jamabandi register recording transfer of ownership due to sale, inheritance, gift, or court decree.',
+    },
+    {
+      term: 'Khasra Girdawari',
+      regionalTerm: 'खसरा गिरदावरी',
+      summary:
+        'Seasonal harvest/cultivation register updated twice a year showing crop grown and cultivator possession.',
+    },
+    {
+      term: 'Collector Rate',
+      regionalTerm: 'कलेक्टर रेट',
+      summary:
+        'Minimum government-notified land valuation rate per unit fixed by the District Collector for stamp duty.',
+    },
+    {
+      term: 'Shajra / Naksha',
+      regionalTerm: 'शजरा / नक्शा',
+      summary:
+        'Village cadastral map showing exact parcel boundaries, paths, water channels, and neighbouring Khasra numbers.',
+    },
+  ],
+  officialSourceLabel: 'Official Portal: https://jamabandi.nic.in/',
+};
+
+const HINDI_STRINGS: AppStrings = {
+  appTitle: 'जमाबंदी हरियाणा',
+  appSubtitle: 'लाइव बैकएंड फ़ेचर · वेब पोर्टल · ऑफ़लाइन वॉल्ट',
+  navHome: 'सेवाएं',
+  navLookup: 'लाइव फ़ेच',
+  navPortal: 'वेब पोर्टल',
+  navVault: 'वॉल्ट',
+  navGuide: 'गाइड',
+  languageToggleLabel: 'English',
+  heroBadge: 'हरियाणा भूमि अभिलेख',
+  heroTitle: 'जमाबंदी की हर सेवा अब एक स्थान पर',
+  heroSubtitle:
+    'jamabandi.nic.in से ज़िला, तहसील और गाँव के रिकॉर्ड प्राप्त करें, स्टाम्प ड्यूटी जोड़ें और PDF ऑफ़लाइन वॉल्ट में सहेजें।',
+  openLivePortalCta: 'वेब पोर्टल',
+  openNativeLookupCta: 'लाइव बैकएंड फ़ेच',
+  servicesSectionTitle: 'सभी हरियाणा पोर्टल सेवाएं',
+  servicesSectionSubtitle: 'jamabandi.nic.in के सभी मॉड्यूल कार्यप्रवाह के अनुसार',
+  categories: {
+    LAND_RECORDS: 'भूमि और फसल अभिलेख',
+    MUTATION_COURTS: 'इंतकाल और न्यायालय मामले',
+    REGISTRATION_VALUATION: 'संपत्ति पंजीकरण और मूल्यांकन',
+    MAPS_TEMPLATES: 'नक्शा और डीड टेम्पलेट',
+  },
+  services: {
+    nakal: {
+      title: 'जमाबंदी नकल',
+      desc: 'मालिक के नाम, खेवट या खसरा नंबर से फ़र्द / नकल देखें।',
+    },
+    nakal_verify: {
+      title: 'नकल सत्यापन',
+      desc: 'जारी की गई जमाबंदी नकल की ऑनलाइन प्रामाणिकता जांचें।',
+    },
+    girdawari: {
+      title: 'खसरा गिरदावरी',
+      desc: 'मौसमी फसल और काश्तकार गिरदावरी प्रविष्टियां देखें।',
+    },
+    mutation: {
+      title: 'इंतकाल (Mutation)',
+      desc: 'इंतकाल की स्थिति, स्वीकृत आदेश और मालिकाना बदलाव देखें।',
+    },
+    court_cases: {
+      title: 'कोर्ट केस स्थिति',
+      desc: 'राजस्व और सिविल कोर्ट में भूमि विवाद के मामलों की स्थिति देखें।',
+    },
+    deed: {
+      title: 'रजिस्टर्ड डीड',
+      desc: 'वसीका नंबर, तारीख या खसरा से डीड खोजें।',
+    },
+    appointment_slots: {
+      title: 'रजिस्ट्री अपॉइंटमेंट स्लॉट',
+      desc: 'तहसील में डीड रजिस्ट्रेशन के खाली स्लॉट की जांच करें।',
+    },
+    collector_rates: {
+      title: 'कलेक्टर रेट',
+      desc: 'पोर्टल से ज़िला और गाँव के न्यूनतम सर्कल रेट देखें।',
+    },
+    stamp_duty: {
+      title: 'स्टाम्प ड्यूटी कैलकुलेटर',
+      desc: 'कलेक्टर रेट और क्षेत्र के अनुसार हरियाणा स्टाम्प व पंजीकरण शुल्क निकालें।',
+    },
+    map: {
+      title: 'शजरा / नक्शा',
+      desc: 'गाँव के अनुसार भूमि मानचित्र और खसरा सीमाएं देखें।',
+    },
+    deed_templates: {
+      title: 'डीड टेम्पलेट और SOP',
+      desc: 'संपत्ति पंजीकरण के मानक डीड प्रारूप और दिशानिर्देश देखें।',
+    },
+  },
+  liveMenuSectionTitle: 'jamabandi.nic.in का लाइव मेनू',
+  liveMenuSectionSubtitle: 'आधिकारिक वेबसाइट नेविगेशन से प्राप्त सक्रिय लिंक',
+  refreshLiveMenuButton: 'लाइव मेनू रीफ़्रेश करें',
+  liveMenuLoading: 'jamabandi.nic.in से लाइव मेनू लोड हो रहा है...',
+  liveMenuError: 'पोर्टल नेटवर्क अभी उपलब्ध नहीं है — सत्यापित कैटलॉग लिंक दिखाए जा रहे हैं।',
+  plotPresetsTitle: 'सेव किए गए प्लॉट प्रीसेट',
+  plotPresetsSubtitle: 'खेवट/खसरा कॉपी करने या लाइव फ़ेच में भरने के लिए टैप करें',
+  addPresetButton: 'प्लॉट जोड़ें',
+  noPresetsTitle: 'अभी कोई प्लॉट प्रीसेट सेव नहीं है',
+  noPresetsSubtitle: 'बार-बार टाइप करने से बचने के लिए गाँव, खेवट या खसरा नंबर एक बार सेव करें।',
+  recentVaultTitle: 'हाल ही में सेव PDF',
+  viewAllButton: 'सभी देखें',
+  transparencyTitle: 'स्वतंत्र नागरिक उपयोगिता ऐप',
+  transparencyBody:
+    'यह ऐप हरियाणा राजस्व विभाग के पोर्टल (jamabandi.nic.in) से जुड़ता है और सर्वर अवरोध होने पर इंटरैक्टिव सैंडबॉक्स मोड देता है। यह सरकारी ऐप नहीं है।',
+  lookupTitle: 'लाइव बैकएंड फ़ेचर',
+  lookupSubtitle: 'रीयल-टाइम ASP.NET फ़ॉर्म और तालिका इंजन',
+  lookupLiveBadge: 'लाइव ASP.NET सत्र',
+  lookupSandboxBadge: 'इंटरैक्टिव हरियाणा सैंडबॉक्स',
+  lookupLoadingPage: 'jamabandi.nic.in से जुड़ रहा है (7s तेज़ मोड)...',
+  lookupPostBackProgress: 'विकल्प और सर्वर परिणाम सिंक हो रहे हैं...',
+  lookupErrorTitle: 'यह मॉड्यूल सीधे लोड नहीं हो सका',
+  lookupErrorFallbackCta: 'वेब पोर्टल में खोलें',
+  lookupSwitchServiceHint: 'फ़ेच करने के लिए मॉड्यूल चुनें:',
+  lookupCaptchaTitle: 'लाइव सुरक्षा कैप्चा',
+  lookupCaptchaRefresh: 'कैप्चा बदलें',
+  lookupCaptchaInputHint: 'ऊपर दिख रहा कैप्चा कोड लिखें',
+  captchaTokenLabel: 'कैप्चा टोकन',
+  captchaTokenRefreshedToast: 'कैप्चा और सत्र टोकन रीफ़्रेश हो गया',
+  resetSessionTokenAction: 'सत्र टोकन रीसेट',
+  sessionTokenResetToast: 'पोर्टल सत्र और कैप्चा टोकन रीफ़्रेश हो गए',
+  lookupResultsTitle: 'लाइव सर्वर परिणाम',
+  lookupExportPdfCta: 'परिणाम PDF सेव करें',
+  lookupOpenWebViewCta: 'वेब पोर्टल में खोलें',
+  lookupActionLinksTitle: 'पोर्टल दस्तावेज़ लिंक',
+  lookupNoTablesYet: 'ऊपर के विकल्प चुनें, कैप्चा भरें और लाइव रिकॉर्ड देखने के लिए सबमिट करें।',
+  lookupSelectPlaceholder: 'विकल्प चुनें',
+  lookupClearForm: 'फ़ॉर्म रीसेट',
+  lookupCachedBadge: 'कैश से तैयार',
+  lookupClearCacheAction: 'सूची रीफ़्रेश',
+  lookupSearchFilterHint: 'विकल्प खोजें...',
+  stampTitle: 'हरियाणा स्टाम्प ड्यूटी कैलकुलेटर',
+  stampSubtitle: 'कलेक्टर रेट के आधार पर स्टाम्प ड्यूटी और पंजीकरण शुल्क की गणना',
+  stampFetchCollectorBtn: 'लाइव कलेक्टर रेट देखें',
+  stampPropertyValueLabel: 'कुल संपत्ति / सौदा मूल्य (₹)',
+  stampAreaSqYdLabel: 'क्षेत्रफल (वर्ग गज / इकाई) — वैकल्पिक',
+  stampRatePerSqYdLabel: 'कलेक्टर रेट प्रति इकाई (₹) — वैकल्पिक',
+  stampLocalityLabel: 'संपत्ति का क्षेत्र',
+  stampUrbanLabel: 'शहरी / नगर पालिका (MC)',
+  stampRuralLabel: 'ग्रामीण क्षेत्र',
+  stampOwnerCategoryLabel: 'खरीदार श्रेणी',
+  stampMaleLabel: 'पुरुष',
+  stampFemaleLabel: 'महिला',
+  stampJointLabel: 'संयुक्त (पुरुष + महिला)',
+  stampSummaryTitle: 'अनुमानित शुल्क विवरण',
+  stampEffectiveValueLabel: 'आकलित संपत्ति मूल्य',
+  stampDutyPayableLabel: 'देय स्टाम्प ड्यूटी',
+  stampRegFeeLabel: 'पंजीकरण शुल्क (स्लैब)',
+  stampTotalPayableLabel: 'कुल स्टाम्प + पंजीकरण',
+  stampFormulaNote:
+    'मानक हरियाणा स्टाम्प ड्यूटी दरों (शहरी: पुरुष 7%, संयुक्त 6%, महिला 5%; ग्रामीण: पुरुष 5%, संयुक्त 4%, महिला 3%) व पंजीकरण शुल्क स्लैब पर आधारित।',
+  portalLiveBadge: 'jamabandi.nic.in',
+  portalOfflineTitle: 'पोर्टल प्रीव्यू मोड',
+  portalOfflineBody:
+    'आधिकारिक jamabandi.nic.in थर्ड-पार्टी फ़्रेम में सीधे एम्बेड होने से रोकता है। नीचे के शॉर्टकट, लाइव फ़ेच या सीधे jamabandi.nic.in का उपयोग करें।',
+  retryConnection: 'पुनः लोड करें',
+  openVaultInstead: 'वॉल्ट खोलें',
+  quickToolsToggle: 'टूल',
+  savePdfAction: 'PDF सेव',
+  printAction: 'प्रिंट',
+  desktopViewOn: 'चौड़ी तालिका फ़िट',
+  desktopViewOff: 'कॉम्पैक्ट फ़िट',
+  copyToPasteHint: 'कॉपी करने के लिए प्रीसेट टैप करें:',
+  copiedToastPrefix: 'क्लिपबोर्ड पर कॉपी हुआ:',
+  portalRefreshDesc: 'पेज रीलोड करें',
+  portalHomeShortcut: 'पोर्टल होम',
+  portalRefreshCaptchaChip: 'कैप्चा बदलें',
+  portalOpenExternal: 'jamabandi.nic.in खोलें',
+  captureDialogTitle: 'रिकॉर्ड को ऑफ़लाइन PDF में सेव करें',
+  captureDialogSubtitle: 'मौजूदा रिकॉर्ड विवरण और PDF को आपके लोकल वॉल्ट में सुरक्षित करता है।',
+  recordTitleLabel: 'रिकॉर्ड का नाम',
+  recordTypeLabel: 'श्रेणी',
+  districtLabel: 'ज़िला',
+  tehsilLabel: 'तहसील / उप-तहसील',
+  villageLabel: 'गाँव',
+  khewatLabel: 'खेवट नं.',
+  khasraLabel: 'खसरा / किला नं.',
+  ownerNameLabel: 'मालिक का नाम (वैकल्पिक)',
+  presetLabelHint: 'प्रीसेट नाम (जैसे: पैतृक ज़मीन)',
+  saveRecordConfirm: 'वॉल्ट में PDF सेव करें',
+  savingPdfProgress: 'PDF बन रही है...',
+  cancelLabel: 'रद्द करें',
+  deleteLabel: 'हटाएं',
+  closeLabel: 'बंद करें',
+  vaultTitle: 'ऑफ़लाइन रिकॉर्ड वॉल्ट',
+  vaultSubtitle: 'बिना इंटरनेट के भी सेव जमाबंदी PDF कभी भी देखें और डाउनलोड करें',
+  searchRecordsPlaceholder: 'गाँव, खेवट, खसरा या नाम खोजें...',
+  filterAll: 'सभी',
+  filterNakal: 'नकल',
+  filterMutation: 'इंतकाल',
+  filterMap: 'नक्शा',
+  filterDeed: 'डीड',
+  emptyVaultTitle: 'आपका ऑफ़लाइन वॉल्ट खाली है',
+  emptyVaultSubtitle: 'लाइव फ़ेच से कोई रिकॉर्ड लाएं और "परिणाम PDF सेव करें" दबाएं।',
+  goToPortalCta: 'लाइव फ़ेच खोलें',
+  openRecordAction: 'PDF देखें',
+  downloadPdfAction: 'PDF डाउनलोड',
+  deleteRecordConfirmTitle: 'सेव रिकॉर्ड हटाएं?',
+  deleteRecordConfirmBody: 'यह रिकॉर्ड आपके वॉल्ट से हट जाएगा। आप इसे बाद में फिर से फ़ेच कर सकते हैं।',
+  pdfViewerError: 'प्रीव्यू लोड नहीं हो सका। कृपया PDF डाउनलोड करें।',
+  pdfViewerBack: 'PDF व्यूअर बंद करें',
+  savedDatePrefix: 'सेव किया गया',
+  savedSnapshotToast: 'ऑफ़लाइन PDF वॉल्ट में सेव हुई',
+  saveErrorToast: 'अभी PDF सेव नहीं हो सकी।',
+  guideTitle: 'हरियाणा भूमि गाइड व सेटिंग्स',
+  guideSubtitle: 'राजस्व शब्दावली, सिंक टोकन रीफ़्रेश टाइमर और दृश्य सेटिंग्स',
+  languageSettingTitle: 'ऐप भाषा / App Language',
+  languageSettingSubtitle: 'English और हिन्दी के बीच तुरंत बदलें',
+  themeSettingTitle: 'ऐप थीम',
+  themeSettingSubtitle: 'वॉर्म लाइट और फ़ॉरेस्ट डार्क मोड के बीच चुनें',
+  themeLightLabel: 'लाइट',
+  themeDarkLabel: 'डार्क',
+  desktopSettingTitle: 'चौड़ी तालिका (डेस्कटॉप) व्यू',
+  desktopSettingSubtitle: 'जमाबंदी नकल की बड़ी तालिकाओं को स्क्रीन पर साफ़ देखने में मददगार',
+  webPortalSettingTitle: 'वेब पोर्टल टैब सक्षम करें',
+  webPortalSettingSubtitle: 'बंद करने पर केवल लाइव फ़ेच, कैलकुलेटर और वॉल्ट दिखेंगे',
+  webPortalDisabledToast: 'वेब पोर्टल टैब गाइड और सेटिंग्स में बंद है।',
+  syncTokenTimerTitle: 'सिंक टोकन रीफ़्रेश टाइमर',
+  syncTokenTimerSubtitle:
+    'लाइव फ़ेचिंग सिस्टम के लिए टोकन रीफ़्रेश पॉप-अप कितनी देर में दिखे, यह समय तय करें',
+  syncTokenTimerOff: 'बंद',
+  syncTokenTimerCustomHint: 'कस्टम सेकंड (10–3600)',
+  syncTokenTimerApply: 'लागू करें',
+  syncTokenTimerSavedToast: 'सिंक टोकन रीफ़्रेश टाइमर अपडेट हो गया',
+  syncTokenTimerNextPrefix: 'अगला पॉप-अप',
+  syncTokenPopupTitle: 'सिंक टोकन रीफ़्रेश समय',
+  syncTokenPopupBody:
+    'लाइव फ़ेचिंग सत्र के लिए तय टाइमर पूरा हो गया है। ASP.NET विकल्प और कैप्चा सक्रिय रखने के लिए अभी टोकन रीफ़्रेश करें।',
+  syncTokenPopupRefreshNow: 'अभी रीफ़्रेश करें',
+  syncTokenPopupSnooze: 'बाद में याद दिलाएं',
+  syncTokenPopupSettings: 'टाइमर सेटिंग्स',
+  howToLookupTitle: 'लाइव जमाबंदी रिकॉर्ड कैसे प्राप्त करें',
+  howToSteps: [
+    'सेवाएं टैब से कोई भी मॉड्यूल (नकल, इंतकाल, कलेक्टर रेट, कोर्ट केस, डीड या स्लॉट) चुनें।',
+    'लाइव फ़ेच में ज़िला, तहसील, गाँव और वर्ष के लाइव विकल्प चुनें।',
+    'खेवट/खसरा तुरंत भरने के लिए सेव किए गए प्लॉट प्रीसेट पर क्लिक करें और कैप्चा कोड दर्ज करें।',
+    'परिणाम तालिकाओं को "परिणाम PDF सेव करें" से वॉल्ट में रखें और PDF डाउनलोड करें।',
+  ],
+  glossaryTitle: 'राजस्व शब्दावली (Glossary)',
+  glossaryTerms: [
+    {
+      term: 'जमाबंदी (फ़र्द)',
+      regionalTerm: 'Jamabandi / ROR',
+      summary:
+        'हर 5 साल में अपडेट होने वाला अधिकार अभिलेख जिसमें भूमि मालिकों, हिस्सेदारी और भूमि प्रकार का विवरण होता है।',
+    },
+    {
+      term: 'खेवट नंबर',
+      regionalTerm: 'Khewat Number',
+      summary: 'गाँव में संयुक्त रूप से भूमि रखने वाले मालिकों के समूह को दिया गया खाता क्रमांक।',
+    },
+    {
+      term: 'खतौनी नंबर',
+      regionalTerm: 'Khatauni Number',
+      summary: 'खेवट के अंतर्गत विशेष भूमि जोतने वाले काश्तकारों या हिस्सेदारों की उप-सूची।',
+    },
+    {
+      term: 'खसरा / किला नंबर',
+      regionalTerm: 'Khasra / Killa No.',
+      summary: 'गाँव के किसी विशिष्ट खेत या भूमि भूखंड का अद्वितीय सर्वेक्षण क्रमांक।',
+    },
+    {
+      term: 'इंतकाल (दाखिल-खारिज)',
+      regionalTerm: 'Mutation',
+      summary:
+        'बिक्री, विरासत, दान या कोर्ट आदेश से मालिकाना हक बदलने पर जमाबंदी में किया जाने वाला आधिकारिक संशोधन।',
+    },
+    {
+      term: 'खसरा गिरदावरी',
+      regionalTerm: 'Khasra Girdawari',
+      summary: 'साल में दो बार दर्ज होने वाला फसल बुआई और काश्तकार कब्ज़ा रजिस्टर।',
+    },
+    {
+      term: 'कलेक्टर रेट',
+      regionalTerm: 'Collector Rate',
+      summary: 'स्टाम्प ड्यूटी आकलन हेतु ज़िला कलेक्टर द्वारा निर्धारित न्यूनतम सरकारी भूमि दर।',
+    },
+    {
+      term: 'शजरा / नक्शा',
+      regionalTerm: 'Cadastral Map',
+      summary:
+        'गाँव का भूमि मानचित्र जिसमें खेतों की सीमाएं, रास्ते, नहरें और पड़ोसी खसरा नंबर दिखते हैं।',
+    },
+  ],
+  officialSourceLabel: 'आधिकारिक पोर्टल: https://jamabandi.nic.in/',
+};
+
+export function stringsFor(language: AppLanguage): AppStrings {
+  return language === 'hi' ? HINDI_STRINGS : ENGLISH_STRINGS;
+}

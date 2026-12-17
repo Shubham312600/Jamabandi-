@@ -24,6 +24,7 @@ import com.example.data.repository.JamabandiRepository
 import com.example.i18n.AppLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface UiEvent {
@@ -71,6 +73,9 @@ class JamabandiViewModel(
 
     val webPortalEnabled: StateFlow<Boolean> = preferences.webPortalEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val syncTokenRefreshSeconds: StateFlow<Int> = preferences.syncTokenRefreshSecondsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 120)
 
     val allRecords: StateFlow<List<SavedRecordEntity>> = repository.allRecords
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -131,10 +136,39 @@ class JamabandiViewModel(
     private val _captchaTokenState = MutableStateFlow(AspNetPortalClient.currentCaptchaTokenState())
     val captchaTokenState: StateFlow<CaptchaTokenState> = _captchaTokenState.asStateFlow()
 
+    private val _showTokenRefreshPrompt = MutableStateFlow(false)
+    val showTokenRefreshPrompt: StateFlow<Boolean> = _showTokenRefreshPrompt.asStateFlow()
+
+    private val _syncTokenRemainingSeconds = MutableStateFlow<Int?>(null)
+    val syncTokenRemainingSeconds: StateFlow<Int?> = _syncTokenRemainingSeconds.asStateFlow()
+
+    private val _isFetcherScreenActive = MutableStateFlow(false)
+    private var timerAnchorMillis: Long = System.currentTimeMillis()
+
     private val _events = MutableSharedFlow<UiEvent>()
     val events = _events.asSharedFlow()
 
     private var activeLookupJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val intervalSec = syncTokenRefreshSeconds.value
+                if (intervalSec <= 0 || !_isFetcherScreenActive.value) {
+                    _syncTokenRemainingSeconds.value = if (intervalSec > 0) intervalSec else null
+                    continue
+                }
+                val elapsedSec = ((System.currentTimeMillis() - timerAnchorMillis) / 1000L).toInt().coerceAtLeast(0)
+                val remaining = (intervalSec - elapsedSec).coerceAtLeast(0)
+                _syncTokenRemainingSeconds.value = remaining
+                val state = _nativeLookupState.value
+                if (remaining == 0 && !_showTokenRefreshPrompt.value && !state.isLoading && !state.isPostingBack) {
+                    _showTokenRefreshPrompt.value = true
+                }
+            }
+        }
+    }
 
     fun refreshLivePortalMenu() {
         if (_isMenuLoading.value) return
@@ -177,6 +211,34 @@ class JamabandiViewModel(
         viewModelScope.launch {
             preferences.setWebPortalEnabled(enabled)
         }
+    }
+
+    fun setSyncTokenRefreshSeconds(seconds: Int) {
+        timerAnchorMillis = System.currentTimeMillis()
+        _showTokenRefreshPrompt.value = false
+        viewModelScope.launch {
+            preferences.setSyncTokenRefreshSeconds(seconds)
+        }
+    }
+
+    fun setFetcherScreenActive(active: Boolean) {
+        val wasActive = _isFetcherScreenActive.value
+        _isFetcherScreenActive.value = active
+        if (active && !wasActive) {
+            val interval = syncTokenRefreshSeconds.value
+            val elapsed = ((System.currentTimeMillis() - timerAnchorMillis) / 1000L).toInt()
+            if (interval > 0 && elapsed >= interval) {
+                // Avoid firing immediately on tab switch if user wasn't even on the screen; reset anchor cleanly
+                timerAnchorMillis = System.currentTimeMillis()
+            }
+        } else if (!active) {
+            _showTokenRefreshPrompt.value = false
+        }
+    }
+
+    fun snoozeTokenRefreshPrompt() {
+        timerAnchorMillis = System.currentTimeMillis()
+        _showTokenRefreshPrompt.value = false
     }
 
     fun launchPortalSection(section: PortalSection, explicitUrl: String? = null) {
@@ -269,6 +331,7 @@ class JamabandiViewModel(
         if (page == null) return
 
         activeLookupJob?.cancel()
+        _nativeLookupState.update { it.copy(isPostingBack = false) }
         activeLookupJob = viewModelScope.launch {
             val (hydratedFields, cacheHits) = runCatching {
                 repository.hydrateSelectFieldsFromCache(
@@ -307,6 +370,7 @@ class JamabandiViewModel(
                     )
                     applyPostBackResult(result, previousPage = latestPage)
                 } catch (ce: CancellationException) {
+                    _nativeLookupState.update { it.copy(isPostingBack = false) }
                     throw ce
                 }
             }
@@ -396,8 +460,9 @@ class JamabandiViewModel(
                         textValues = cleanedTexts,
                         fetchCaptchaImage = true
                     )
-                    applyPostBackResult(result, previousPage = null, captchaRefreshedToast = toastMessage)
+                    applyPostBackResult(result, previousPage = page, captchaRefreshedToast = toastMessage)
                 } catch (ce: CancellationException) {
+                    _nativeLookupState.update { it.copy(isPostingBack = false) }
                     throw ce
                 }
             }
@@ -454,6 +519,8 @@ class JamabandiViewModel(
         val resolved = token?.takeIf { it.isNotBlank() } ?: AspNetPortalClient.nextCaptchaToken()
         val updated = AspNetPortalClient.recordTokenRefresh(resolved)
         _captchaTokenState.value = updated
+        timerAnchorMillis = System.currentTimeMillis()
+        _showTokenRefreshPrompt.value = false
         viewModelScope.launch {
             _events.emit(UiEvent.ShowMessage("$toastMessage (${updated.token})"))
         }
@@ -463,6 +530,8 @@ class JamabandiViewModel(
         activeLookupJob?.cancel()
         val freshState = AspNetPortalClient.resetAllSessionAndCaptchaTokens()
         _captchaTokenState.value = freshState
+        timerAnchorMillis = System.currentTimeMillis()
+        _showTokenRefreshPrompt.value = false
         val current = _nativeLookupState.value
         val shouldReload = current.page != null || current.errorMessage != null
         _nativeLookupState.update { prev ->
@@ -484,6 +553,10 @@ class JamabandiViewModel(
 
     private fun syncCaptchaTokenState(token: String, incrementCount: Boolean = true) {
         val resolved = token.ifBlank { AspNetPortalClient.nextCaptchaToken() }
+        if (incrementCount) {
+            timerAnchorMillis = System.currentTimeMillis()
+            _showTokenRefreshPrompt.value = false
+        }
         _captchaTokenState.value = if (incrementCount) {
             AspNetPortalClient.recordTokenRefresh(resolved)
         } else {
@@ -501,32 +574,35 @@ class JamabandiViewModel(
         if (page.tables.isEmpty() || _isCapturingPdf.value) return
         viewModelScope.launch {
             _isCapturingPdf.value = true
-            val title = page.pageTitle.ifBlank { "Jamabandi ${current.section.name}" }
-            val result = PortalPdfEngine.renderNativeTablesToPdf(
-                context = context,
-                title = title,
-                sourceUrl = page.currentUrl,
-                tables = page.tables,
-                serverNotice = page.serverNotice
-            )
-            result.fold(
-                onSuccess = { (file, sizeBytes) ->
-                    repository.saveRecord(
-                        SavedRecordEntity(
-                            title = title,
-                            recordType = current.section.recordType.name,
-                            sourceUrl = page.currentUrl,
-                            localFilePath = file.absolutePath,
-                            fileSizeBytes = sizeBytes
+            try {
+                val title = page.pageTitle.ifBlank { "Jamabandi ${current.section.name}" }
+                val result = PortalPdfEngine.renderNativeTablesToPdf(
+                    context = context,
+                    title = title,
+                    sourceUrl = page.currentUrl,
+                    tables = page.tables,
+                    serverNotice = page.serverNotice
+                )
+                result.fold(
+                    onSuccess = { (file, sizeBytes) ->
+                        repository.saveRecord(
+                            SavedRecordEntity(
+                                title = title,
+                                recordType = current.section.recordType.name,
+                                sourceUrl = page.currentUrl,
+                                localFilePath = file.absolutePath,
+                                fileSizeBytes = sizeBytes
+                            )
                         )
-                    )
-                    _events.emit(UiEvent.ShowMessage(successMessage, openVaultAction = true))
-                },
-                onFailure = {
-                    _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
-                }
-            )
-            _isCapturingPdf.value = false
+                        _events.emit(UiEvent.ShowMessage(successMessage, openVaultAction = true))
+                    },
+                    onFailure = {
+                        _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
+                    }
+                )
+            } finally {
+                _isCapturingPdf.value = false
+            }
         }
     }
 
@@ -745,34 +821,37 @@ class JamabandiViewModel(
         if (_isCapturingPdf.value) return
         viewModelScope.launch {
             _isCapturingPdf.value = true
-            val result = PortalPdfEngine.captureWebViewToPdf(
-                context = context,
-                webView = webView,
-                titleHint = title.ifBlank { village.ifBlank { "jamabandi_${recordType.name.lowercase()}" } }
-            )
-            result.fold(
-                onSuccess = { (file, sizeBytes) ->
-                    val record = SavedRecordEntity(
-                        title = title.trim().ifBlank { "Jamabandi ${recordType.name}" },
-                        recordType = recordType.name,
-                        district = district.trim(),
-                        tehsil = tehsil.trim(),
-                        village = village.trim(),
-                        khewatNumber = khewat.trim(),
-                        khasraNumber = khasra.trim(),
-                        ownerName = owner.trim(),
-                        sourceUrl = sourceUrl,
-                        localFilePath = file.absolutePath,
-                        fileSizeBytes = sizeBytes
-                    )
-                    repository.saveRecord(record)
-                    _events.emit(UiEvent.ShowMessage(successMessage, openVaultAction = true))
-                },
-                onFailure = {
-                    _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
-                }
-            )
-            _isCapturingPdf.value = false
+            try {
+                val result = PortalPdfEngine.captureWebViewToPdf(
+                    context = context,
+                    webView = webView,
+                    titleHint = title.ifBlank { village.ifBlank { "jamabandi_${recordType.name.lowercase()}" } }
+                )
+                result.fold(
+                    onSuccess = { (file, sizeBytes) ->
+                        val record = SavedRecordEntity(
+                            title = title.trim().ifBlank { "Jamabandi ${recordType.name}" },
+                            recordType = recordType.name,
+                            district = district.trim(),
+                            tehsil = tehsil.trim(),
+                            village = village.trim(),
+                            khewatNumber = khewat.trim(),
+                            khasraNumber = khasra.trim(),
+                            ownerName = owner.trim(),
+                            sourceUrl = sourceUrl,
+                            localFilePath = file.absolutePath,
+                            fileSizeBytes = sizeBytes
+                        )
+                        repository.saveRecord(record)
+                        _events.emit(UiEvent.ShowMessage(successMessage, openVaultAction = true))
+                    },
+                    onFailure = {
+                        _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
+                    }
+                )
+            } finally {
+                _isCapturingPdf.value = false
+            }
         }
     }
 

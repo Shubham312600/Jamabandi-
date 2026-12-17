@@ -178,9 +178,9 @@ fun StampDutyCalculatorScreen(
                         ) {
                             OutlinedTextField(
                                 value = propertyValueText,
-                                onValueChange = { propertyValueText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                onValueChange = { propertyValueText = sanitizeDecimalInput(it) },
                                 label = { Text(strings.stampPropertyValueLabel) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -193,7 +193,7 @@ fun StampDutyCalculatorScreen(
                             ) {
                                 OutlinedTextField(
                                     value = areaText,
-                                    onValueChange = { areaText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    onValueChange = { areaText = sanitizeDecimalInput(it) },
                                     label = { Text(strings.stampAreaSqYdLabel) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
@@ -201,7 +201,7 @@ fun StampDutyCalculatorScreen(
                                 )
                                 OutlinedTextField(
                                     value = rateText,
-                                    onValueChange = { rateText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    onValueChange = { rateText = sanitizeDecimalInput(it) },
                                     label = { Text(strings.stampRatePerSqYdLabel) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
@@ -359,4 +359,18 @@ fun calculateHaryanaRegFee(propertyValue: Long): Long = when {
     propertyValue <= 2_000_000L -> 10_000L
     propertyValue <= 2_500_000L -> 12_500L
     else -> 15_000L
+}
+
+private fun sanitizeDecimalInput(raw: String): String {
+    val sb = StringBuilder()
+    var seenDot = false
+    for (ch in raw) {
+        if (ch.isDigit()) {
+            sb.append(ch)
+        } else if (ch == '.' && !seenDot) {
+            seenDot = true
+            sb.append(ch)
+        }
+    }
+    return sb.toString()
 }

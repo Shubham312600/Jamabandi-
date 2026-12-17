@@ -106,7 +106,7 @@ object PortalPdfEngine {
                 canvas.save()
                 canvas.scale(scaleFactor, scaleFactor)
                 val offsetY = pageIndex * sliceHeightInViewPx
-                webView.scrollTo(0, offsetY)
+                canvas.translate(0f, -offsetY.toFloat())
                 webView.draw(canvas)
                 canvas.restore()
                 pdfDocument.finishPage(page)
@@ -155,17 +155,21 @@ object PortalPdfEngine {
                 val body = response.body ?: error("Empty response body")
                 val guessedName = URLUtil.guessFileName(url, contentDisposition, mimeType)
                 val baseName = sanitizeFileName(guessedName.substringBeforeLast('.'))
-                val ext = guessedName.substringAfterLast('.', "pdf")
-                    .lowercase()
-                    .takeIf { it in setOf("pdf", "html", "htm", "png", "jpg", "jpeg") }
-                    ?: "pdf"
+                val rawExt = guessedName.substringAfterLast('.', "").lowercase()
+                val ext = when {
+                    rawExt in setOf("pdf", "html", "htm", "png", "jpg", "jpeg") -> rawExt
+                    mimeType?.contains("png", ignoreCase = true) == true -> "png"
+                    mimeType?.contains("jpeg", ignoreCase = true) == true || mimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
+                    else -> "pdf"
+                }
+                val cleanDisplayName = if (rawExt == ext) guessedName else "$baseName.$ext"
                 val finalFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.$ext")
                 body.byteStream().use { input ->
                     FileOutputStream(finalFile).use { output ->
                         input.copyTo(output)
                     }
                 }
-                Triple(finalFile, guessedName, finalFile.length())
+                Triple(finalFile, cleanDisplayName, finalFile.length())
             }
         }
     }
@@ -305,13 +309,54 @@ object PortalPdfEngine {
                     }
                 }
 
-                canvas.drawText(title.take(58), margin, y, titlePaint)
-                y += 16f
-                canvas.drawText("Source: $sourceUrl".take(75), margin, y, metaPaint)
-                y += 14f
+                fun wrapTextToWidth(text: String, paint: android.graphics.Paint, width: Float): List<String> {
+                    if (text.isBlank()) return emptyList()
+                    val words = text.split(Regex("\\s+"))
+                    val lines = mutableListOf<String>()
+                    val current = StringBuilder()
+                    for (word in words) {
+                        val candidate = if (current.isEmpty()) word else "$current $word"
+                        if (paint.measureText(candidate) <= width) {
+                            current.clear()
+                            current.append(candidate)
+                        } else {
+                            if (current.isNotEmpty()) {
+                                lines.add(current.toString())
+                                current.clear()
+                            }
+                            if (paint.measureText(word) <= width) {
+                                current.append(word)
+                            } else {
+                                var start = 0
+                                while (start < word.length) {
+                                    val count = paint.breakText(word, start, word.length, true, width, null)
+                                        .coerceAtLeast(1)
+                                    lines.add(word.substring(start, (start + count).coerceAtMost(word.length)))
+                                    start += count
+                                }
+                            }
+                        }
+                    }
+                    if (current.isNotEmpty()) lines.add(current.toString())
+                    return lines
+                }
+
+                wrapTextToWidth(title, titlePaint, maxWidth).forEach { line ->
+                    ensureSpace(18f)
+                    canvas.drawText(line, margin, y, titlePaint)
+                    y += 18f
+                }
+                wrapTextToWidth("Source: $sourceUrl", metaPaint, maxWidth).forEach { line ->
+                    ensureSpace(13f)
+                    canvas.drawText(line, margin, y, metaPaint)
+                    y += 13f
+                }
                 if (!serverNotice.isNullOrBlank()) {
-                    canvas.drawText(serverNotice.take(75), margin, y, metaPaint)
-                    y += 14f
+                    wrapTextToWidth(serverNotice, metaPaint, maxWidth).forEach { line ->
+                        ensureSpace(13f)
+                        canvas.drawText(line, margin, y, metaPaint)
+                        y += 13f
+                    }
                 }
                 canvas.drawLine(margin, y, margin + maxWidth, y, linePaint)
                 y += 16f
@@ -319,23 +364,28 @@ object PortalPdfEngine {
                 tables.forEachIndexed { tIdx, table ->
                     ensureSpace(40f)
                     val heading = table.title.ifBlank { "Portal Record Table ${tIdx + 1}" }
-                    canvas.drawText(heading.take(65), margin, y, headerPaint)
-                    y += 14f
+                    wrapTextToWidth(heading, headerPaint, maxWidth).forEach { line ->
+                        ensureSpace(15f)
+                        canvas.drawText(line, margin, y, headerPaint)
+                        y += 14f
+                    }
 
                     if (table.headers.isNotEmpty()) {
-                        val headerText = table.headers.joinToString(" | ").take(88)
-                        canvas.drawText(headerText, margin, y, headerPaint)
-                        y += 12f
+                        val headerText = table.headers.joinToString(" | ")
+                        wrapTextToWidth(headerText, headerPaint, maxWidth).forEach { line ->
+                            ensureSpace(14f)
+                            canvas.drawText(line, margin, y, headerPaint)
+                            y += 13f
+                        }
                         canvas.drawLine(margin, y, margin + maxWidth, y, linePaint)
                         y += 12f
                     }
 
                     table.rows.forEach { row ->
                         val rowText = row.joinToString(" | ")
-                        val chunks = rowText.chunked(88)
-                        chunks.forEach { chunk ->
-                            ensureSpace(16f)
-                            canvas.drawText(chunk, margin, y, bodyPaint)
+                        wrapTextToWidth(rowText, bodyPaint, maxWidth).forEach { line ->
+                            ensureSpace(15f)
+                            canvas.drawText(line, margin, y, bodyPaint)
                             y += 13f
                         }
                         y += 3f

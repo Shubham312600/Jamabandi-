@@ -114,6 +114,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val nativeLookupState by viewModel.nativeLookupState.collectAsStateWithLifecycle()
     val isCapturingPdf by viewModel.isCapturingPdf.collectAsStateWithLifecycle()
     val captchaTokenState by viewModel.captchaTokenState.collectAsStateWithLifecycle()
+    val syncTokenRefreshSeconds by viewModel.syncTokenRefreshSeconds.collectAsStateWithLifecycle()
+    val syncTokenRemainingSeconds by viewModel.syncTokenRemainingSeconds.collectAsStateWithLifecycle()
+    val showTokenRefreshPrompt by viewModel.showTokenRefreshPrompt.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
     var activePdfRecord by remember { mutableStateOf<SavedRecordEntity?>(null) }
@@ -186,28 +189,6 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         }
     }
 
-    if (activePdfRecord != null) {
-        PdfReaderScreen(
-            record = activePdfRecord!!,
-            strings = strings,
-            onClose = { activePdfRecord = null }
-        )
-        return
-    }
-
-    if (showStampCalculator) {
-        StampDutyCalculatorScreen(
-            strings = strings,
-            onClose = { showStampCalculator = false },
-            onLookupCollectorRates = {
-                showStampCalculator = false
-                viewModel.openNativeLookup(PortalSection.COLLECTOR_RATES)
-                navigateToRoute(ROUTE_LOOKUP)
-            }
-        )
-        return
-    }
-
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
 
@@ -220,8 +201,12 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             scope.launch {
                 snackbarHostState.showSnackbar(strings.webPortalDisabledToast)
             }
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+            val parsed = runCatching { Uri.parse(targetUrl) }.getOrNull()
+            val scheme = parsed?.scheme?.lowercase()
+            if (parsed != null && (scheme == "https" || scheme == "http")) {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                }
             }
         }
     }
@@ -230,6 +215,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         if (!webPortalEnabled && currentRoute == ROUTE_PORTAL) {
             navigateToRoute(ROUTE_LOOKUP)
         }
+        viewModel.setFetcherScreenActive(currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_PORTAL)
     }
 
     val resetTokensEverywhere: () -> Unit = {
@@ -416,6 +402,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 strings = strings,
                                 uiState = nativeLookupState,
                                 captchaTokenState = captchaTokenState,
+                                syncTokenRemainingSeconds = syncTokenRemainingSeconds,
                                 presets = presets,
                                 isExportingPdf = isCapturingPdf,
                                 onEnsureLoaded = viewModel::ensureNativeLookupLoaded,
@@ -539,16 +526,74 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 language = language,
                                 desktopViewport = desktopViewport,
                                 webPortalEnabled = webPortalEnabled,
+                                syncTokenRefreshSeconds = syncTokenRefreshSeconds,
                                 captchaTokenState = captchaTokenState,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onToggleDesktopViewport = viewModel::setDesktopViewport,
                                 onToggleWebPortalEnabled = viewModel::setWebPortalEnabled,
+                                onUpdateSyncTokenTimer = viewModel::setSyncTokenRefreshSeconds,
                                 onResetSessionToken = resetTokensEverywhere
                             )
                         }
                     }
                 }
             }
+        }
+
+        if (showTokenRefreshPrompt) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = viewModel::snoozeTokenRefreshPrompt,
+                title = { androidx.compose.material3.Text(strings.syncTokenPopupTitle) },
+                text = {
+                    androidx.compose.foundation.layout.Column(
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+                    ) {
+                        androidx.compose.material3.Text(strings.syncTokenPopupBody)
+                        androidx.compose.material3.Text(
+                            text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            resetTokensEverywhere()
+                            viewModel.snoozeTokenRefreshPrompt()
+                        }
+                    ) {
+                        androidx.compose.material3.Text(strings.syncTokenPopupRefreshNow)
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = viewModel::snoozeTokenRefreshPrompt
+                    ) {
+                        androidx.compose.material3.Text(strings.syncTokenPopupSnooze)
+                    }
+                }
+            )
+        }
+
+        if (showStampCalculator) {
+            StampDutyCalculatorScreen(
+                strings = strings,
+                onClose = { showStampCalculator = false },
+                onLookupCollectorRates = {
+                    showStampCalculator = false
+                    viewModel.openNativeLookup(PortalSection.COLLECTOR_RATES)
+                    navigateToRoute(ROUTE_LOOKUP)
+                }
+            )
+        }
+
+        activePdfRecord?.let { record ->
+            PdfReaderScreen(
+                record = record,
+                strings = strings,
+                onClose = { activePdfRecord = null }
+            )
         }
     }
 }

@@ -1,0 +1,161 @@
+import type {
+  DiscoveredMenuLink,
+  PortalSectionId,
+  RecordType,
+  ServiceCategory,
+} from '../shared/types.ts';
+
+export const PORTAL_HOME_URL = 'https://jamabandi.nic.in/DefaultPages/Default.aspx';
+
+export interface PortalModuleMeta {
+  id: PortalSectionId;
+  defaultUrl: string;
+  recordType: RecordType;
+  category: ServiceCategory;
+  supportsNativeFetcher: boolean;
+  isOfflineCalculator?: boolean;
+  discoveryKeywords: string[];
+  excludedKeywords: string[];
+}
+
+export const PORTAL_MODULES: PortalModuleMeta[] = [
+  {
+    id: 'nakal',
+    defaultUrl: 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+    recordType: 'NAKAL',
+    category: 'LAND_RECORDS',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['nakalrecord', 'jamabandi nakal', 'nakal for checking', 'fard'],
+    excludedKeywords: ['verification', 'verify'],
+  },
+  {
+    id: 'nakal_verify',
+    defaultUrl: 'https://jamabandi.nic.in/land%20records/NakalVerification',
+    recordType: 'NAKAL',
+    category: 'LAND_RECORDS',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['nakalverification', 'nakal verification', 'verify nakal'],
+    excludedKeywords: [],
+  },
+  {
+    id: 'girdawari',
+    defaultUrl: 'https://jamabandi.nic.in/land%20records/KhasraGirdawari',
+    recordType: 'NAKAL',
+    category: 'LAND_RECORDS',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['girdawari', 'khasragirdawari'],
+    excludedKeywords: [],
+  },
+  {
+    id: 'mutation',
+    defaultUrl: 'https://jamabandi.nic.in/land%20records/MutationStatus',
+    recordType: 'MUTATION',
+    category: 'MUTATION_COURTS',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['mutation', 'intkal', 'mutationstatus'],
+    excludedKeywords: [],
+  },
+  {
+    id: 'court_cases',
+    defaultUrl: 'https://jamabandi.nic.in/CourtCases/CourtCases',
+    recordType: 'OTHER',
+    category: 'MUTATION_COURTS',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['courtcases', 'court case', 'revenue court'],
+    excludedKeywords: [],
+  },
+  {
+    id: 'deed',
+    defaultUrl: 'https://jamabandi.nic.in/DSNakal/ShowDeedFileNew',
+    recordType: 'DEED',
+    category: 'REGISTRATION_VALUATION',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['showdeedfilenew', 'registered deeds', 'view registered deed'],
+    excludedKeywords: ['template', 'appointment', 'slot'],
+  },
+  {
+    id: 'appointment_slots',
+    defaultUrl: 'https://jamabandi.nic.in/HARIS/AMSAptSlotsNew',
+    recordType: 'DEED',
+    category: 'REGISTRATION_VALUATION',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['amsaptslots', 'appointment', 'deed appointment'],
+    excludedKeywords: [],
+  },
+  {
+    id: 'collector_rates',
+    defaultUrl: 'https://jamabandi.nic.in/land%20records/CollectorRate',
+    recordType: 'OTHER',
+    category: 'REGISTRATION_VALUATION',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['collectorrate', 'collector rate'],
+    excludedKeywords: [],
+  },
+  {
+    id: 'stamp_duty',
+    defaultUrl: PORTAL_HOME_URL,
+    recordType: 'OTHER',
+    category: 'REGISTRATION_VALUATION',
+    supportsNativeFetcher: false,
+    isOfflineCalculator: true,
+    discoveryKeywords: [],
+    excludedKeywords: [],
+  },
+  {
+    id: 'map',
+    defaultUrl: 'https://jamabandi.nic.in/CadastralMaps/CadastralMaps',
+    recordType: 'MAP',
+    category: 'MAPS_TEMPLATES',
+    supportsNativeFetcher: false,
+    discoveryKeywords: ['cadastralmaps', 'cadastral map', 'naksha', 'shajra'],
+    excludedKeywords: [],
+  },
+  {
+    id: 'deed_templates',
+    defaultUrl: 'https://jamabandi.nic.in/DefaultPages/DeedTemplates',
+    recordType: 'DEED',
+    category: 'MAPS_TEMPLATES',
+    supportsNativeFetcher: true,
+    discoveryKeywords: ['deedtemplate', 'deed template'],
+    excludedKeywords: [],
+  },
+];
+
+export function getModuleMeta(id: PortalSectionId): PortalModuleMeta {
+  return PORTAL_MODULES.find((m) => m.id === id) ?? PORTAL_MODULES[0];
+}
+
+export function resolvePortalUrl(
+  sectionId: PortalSectionId,
+  discoveredMenu: DiscoveredMenuLink[] = [],
+): string {
+  const mod = getModuleMeta(sectionId);
+  if (mod.discoveryKeywords.length === 0 || discoveredMenu.length === 0) {
+    return mod.defaultUrl;
+  }
+
+  let bestUrl: string | null = null;
+  let bestScore = 0;
+
+  for (const link of discoveredMenu) {
+    const titleLower = link.title.toLowerCase();
+    const urlLower = link.url.toLowerCase();
+    const isExcluded = mod.excludedKeywords.some(
+      (kw) => titleLower.includes(kw) || urlLower.includes(kw),
+    );
+    if (isExcluded) continue;
+
+    let score = 0;
+    for (const kw of mod.discoveryKeywords) {
+      if (urlLower.includes(kw) || titleLower.includes(kw)) {
+        score = Math.max(score, kw.length);
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = link.url;
+    }
+  }
+
+  return bestUrl ?? mod.defaultUrl;
+}

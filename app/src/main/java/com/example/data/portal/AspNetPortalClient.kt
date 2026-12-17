@@ -3,6 +3,7 @@ package com.example.data.portal
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.webkit.CookieManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -18,6 +19,7 @@ import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -85,14 +87,12 @@ private class SessionCookieJar : CookieJar {
     }
 
     fun cookieHeaderFor(url: String): String {
-        val parsed = runCatching { URL(url) }.getOrNull() ?: return ""
-        val host = parsed.host.lowercase()
-        return store[host]?.joinToString("; ") { "${it.name}=${it.value}" }.orEmpty()
+        val httpUrl = runCatching { url.toHttpUrlOrNull() }.getOrNull() ?: return ""
+        return loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
     }
 
     fun saveRawSetCookies(url: String, setCookieHeaders: List<String>) {
-        val httpUrl = runCatching { HttpUrl.Builder().scheme(URL(url).protocol).host(URL(url).host).build() }
-            .getOrNull() ?: return
+        val httpUrl = runCatching { url.toHttpUrlOrNull() }.getOrNull() ?: return
         val parsed = setCookieHeaders.mapNotNull { Cookie.parse(httpUrl, it) }
         if (parsed.isNotEmpty()) {
             saveFromResponse(httpUrl, parsed)
@@ -100,8 +100,18 @@ private class SessionCookieJar : CookieJar {
     }
 
     fun getAllCookiesForHost(host: String): List<Cookie> {
+        val now = System.currentTimeMillis()
         val normalized = host.lowercase()
-        return store[normalized]?.toList().orEmpty()
+        val out = mutableListOf<Cookie>()
+        store.forEach { (storedHost, list) ->
+            if (normalized == storedHost || normalized.endsWith(".$storedHost")) {
+                synchronized(list) {
+                    list.removeAll { it.expiresAt <= now }
+                    out.addAll(list)
+                }
+            }
+        }
+        return out
     }
 
     fun clearAll() {
@@ -281,10 +291,18 @@ object AspNetPortalClient {
         for (attempt in 0..1) {
             try {
                 client.newCall(request).awaitResponse().use { response ->
-                    if (!response.isSuccessful) error("HTTP ${response.code}")
+                    if (!response.isSuccessful) {
+                        val code = response.code
+                        if (code in 400..499) throw NonRetryableHttpException(code)
+                        error("HTTP $code")
+                    }
                     val html = response.body?.string() ?: error("Empty response from portal")
                     return html to response.request.url.toString()
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: NonRetryableHttpException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
                 if (attempt == 0) {
@@ -295,6 +313,8 @@ object AspNetPortalClient {
         }
         throw (lastError ?: IllegalStateException("Network error"))
     }
+
+    private class NonRetryableHttpException(code: Int) : IllegalStateException("HTTP $code")
 
     private suspend fun executePostWithFallback(
         postUrl: String,
@@ -319,10 +339,18 @@ object AspNetPortalClient {
         for (attempt in 0..1) {
             try {
                 client.newCall(request).awaitResponse().use { response ->
-                    if (!response.isSuccessful) error("HTTP ${response.code}")
+                    if (!response.isSuccessful) {
+                        val code = response.code
+                        if (code in 400..499) throw NonRetryableHttpException(code)
+                        error("HTTP $code")
+                    }
                     val html = response.body?.string() ?: error("Empty response from server")
                     return html to response.request.url.toString()
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: NonRetryableHttpException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
                 if (attempt == 0) {
@@ -371,7 +399,8 @@ object AspNetPortalClient {
                     }
                     if (seenUrls.add(absUrl)) {
                         val parentGroup = anchor.closest("li.dropdown, li.nav-item, div.dropdown")
-                            ?.selectFirst("> a, > button")
+                            ?.children()
+                            ?.firstOrNull { it.tagName() == "a" || it.tagName() == "button" }
                             ?.text()
                             ?.trim()
                             .orEmpty()
@@ -577,12 +606,13 @@ object AspNetPortalClient {
         fetchDurationMs: Long = 0L
     ): NativePortalPage {
         val pageTitle = doc.title().trim().ifBlank { "Jamabandi Haryana" }
-        val form = doc.selectFirst("form")
+        val form = doc.selectFirst("form#aspnetForm, form#form1, form[method=post i], form")
         val formActionUrl = form?.absUrl("action")?.takeIf { it.isNotBlank() } ?: currentUrl
+        val formScope: Element = form ?: doc
 
         // 1. Hidden ASP.NET fields
         val hiddenFields = linkedMapOf<String, String>()
-        doc.select("input[type=hidden]").forEach { input ->
+        formScope.select("input[type=hidden i]").forEach { input ->
             val name = input.attr("name").trim()
             if (name.isNotBlank()) {
                 hiddenFields[name] = input.attr("value")
@@ -591,7 +621,7 @@ object AspNetPortalClient {
 
         // 2. Select dropdowns
         val selectFields = mutableListOf<FormSelectField>()
-        doc.select("select").forEach { selectEl ->
+        formScope.select("select").forEach { selectEl ->
             val name = selectEl.attr("name").trim()
             if (name.isBlank()) return@forEach
             val id = selectEl.attr("id").trim()
@@ -621,7 +651,7 @@ object AspNetPortalClient {
         // 3. Radio button groups
         val radioMap = linkedMapOf<String, MutableList<FormRadioOption>>()
         val radioElements = linkedMapOf<String, Element>()
-        doc.select("input[type=radio]").forEach { radio ->
+        formScope.select("input[type=radio i]").forEach { radio ->
             val name = radio.attr("name").trim()
             if (name.isBlank()) return@forEach
             val id = radio.attr("id").trim()
@@ -634,7 +664,7 @@ object AspNetPortalClient {
                 ?.groupValues
                 ?.getOrNull(1)
                 .orEmpty()
-            val optionLabel = doc.selectFirst("label[for=$id]")?.text()?.trim()
+            val optionLabel = findLabelForId(doc, id)?.text()?.trim()
                 ?.takeIf { it.isNotBlank() }
                 ?: radio.nextSibling()?.toString()?.replace(Regex("<[^>]+>"), "")?.trim()
                     ?.takeIf { it.isNotBlank() }
@@ -664,11 +694,12 @@ object AspNetPortalClient {
 
         // 4. Text / Search / Captcha inputs
         val textFields = mutableListOf<FormTextField>()
-        doc.select("input[type=text], input:not([type]), input[type=number], input[type=date]").forEach { input ->
+        formScope.select("input[type=text i], input:not([type]), input[type=number i], input[type=date i], input[type=search i], input[type=tel i]").forEach { input ->
             val name = input.attr("name").trim()
             if (name.isBlank()) return@forEach
-            val style = input.attr("style").lowercase()
-            if (style.contains("display:none") || style.contains("display: none")) return@forEach
+            if (input.hasAttr("hidden")) return@forEach
+            val style = input.attr("style").lowercase().replace(" ", "")
+            if (style.contains("display:none") || style.contains("visibility:hidden")) return@forEach
             val id = input.attr("id").trim()
             val value = input.attr("value")
             val placeholder = input.attr("placeholder").trim()
@@ -692,9 +723,9 @@ object AspNetPortalClient {
         val captchaRefreshControl = detectCaptchaRefreshControl(doc)
         val submitButtons = mutableListOf<FormSubmitButton>()
         val seenButtons = hashSetOf<String>()
-        doc.select("input[type=submit], button[type=submit]").forEach { btn ->
-            val style = btn.attr("style").lowercase()
-            if (style.contains("display:none") || style.contains("display: none")) return@forEach
+        formScope.select("input[type=submit i], button[type=submit i]").forEach { btn ->
+            val style = btn.attr("style").lowercase().replace(" ", "")
+            if (style.contains("display:none") || style.contains("visibility:hidden")) return@forEach
             val name = btn.attr("name").trim()
             if (captchaRefreshControl != null && name == captchaRefreshControl.first) return@forEach
             val value = btn.attr("value").ifBlank { btn.text() }.trim()
@@ -750,10 +781,13 @@ object AspNetPortalClient {
         val captchaBytes = captchaResolution.imageBytes
         val captchaTextPrompt = captchaResolution.textPrompt
 
-        // 7. Result Tables (filtering out layout wrapper tables that contain form inputs)
+        // 7. Result Tables (filtering out layout wrapper tables that contain form inputs or nested tables)
         val parsedTables = mutableListOf<ParsedResultTable>()
         doc.select("table").forEach { table ->
-            if (table.select("select, input[type=text], table").isNotEmpty()) return@forEach
+            val hasNestedTable = table.select("table").any { it !== table }
+            if (hasNestedTable || table.select("select, input[type=text i], input[type=search i]").isNotEmpty()) {
+                return@forEach
+            }
             val rows = table.select("tr")
             if (rows.size < 2) return@forEach
 
@@ -904,7 +938,7 @@ object AspNetPortalClient {
             val inputEl = if (field.id.isNotBlank()) {
                 doc.getElementById(field.id)
             } else {
-                doc.selectFirst("input[name='${field.name}']")
+                doc.select("input").firstOrNull { it.attr("name") == field.name }
             }
             var parent = inputEl?.parent()
             var depth = 0
@@ -989,11 +1023,14 @@ object AspNetPortalClient {
         }.getOrDefault(relative)
     }
 
+    private fun findLabelForId(doc: Document, id: String): Element? {
+        if (id.isBlank()) return null
+        return doc.select("label[for]").firstOrNull { it.attr("for") == id }
+    }
+
     private fun resolveFieldLabel(doc: Document, el: Element, id: String, name: String): String {
-        if (id.isNotBlank()) {
-            doc.selectFirst("label[for=$id]")?.text()?.replace(Regex("\\s+"), " ")?.trim()
-                ?.takeIf { it.isNotBlank() }?.let { return it }
-        }
+        findLabelForId(doc, id)?.text()?.replace(Regex("\\s+"), " ")?.trim()
+            ?.takeIf { it.isNotBlank() }?.let { return it }
         val parentRow = el.closest("tr, div.form-group, div.row")
         if (parentRow != null) {
             val labelEl = parentRow.selectFirst("label, th, span[id*=lbl i], td:first-child")

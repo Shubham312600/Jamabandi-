@@ -51,20 +51,40 @@ import com.example.data.portal.PortalSection
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
+
 @Composable
 fun GuideScreen(
     strings: AppStrings,
     language: AppLanguage,
     desktopViewport: Boolean,
     webPortalEnabled: Boolean,
+    syncTokenRefreshSeconds: Int,
     captchaTokenState: CaptchaTokenState,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleDesktopViewport: (Boolean) -> Unit,
     onToggleWebPortalEnabled: (Boolean) -> Unit,
+    onUpdateSyncTokenTimer: (Int) -> Unit,
     onResetSessionToken: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var customTimerText by remember(syncTokenRefreshSeconds) {
+        mutableStateOf(if (syncTokenRefreshSeconds > 0) syncTokenRefreshSeconds.toString() else "")
+    }
+    LaunchedEffect(syncTokenRefreshSeconds) {
+        customTimerText = if (syncTokenRefreshSeconds > 0) syncTokenRefreshSeconds.toString() else ""
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -225,6 +245,83 @@ fun GuideScreen(
                                 )
                                 Spacer(modifier = Modifier.size(6.dp))
                                 Text(strings.resetSessionTokenAction)
+                            }
+                        }
+
+                        // Custom Sync Token Refresh Timer Setting
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Timer,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.syncTokenTimerTitle,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = strings.syncTokenTimerSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            val timerPresets = listOf(
+                                0 to strings.syncTokenTimerOff,
+                                30 to "30s",
+                                60 to "1m",
+                                120 to "2m",
+                                300 to "5m"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                timerPresets.forEach { (secs, label) ->
+                                    FilterChip(
+                                        selected = syncTokenRefreshSeconds == secs,
+                                        onClick = { onUpdateSyncTokenTimer(secs) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag("guide_timer_preset_$secs")
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = customTimerText,
+                                    onValueChange = { raw ->
+                                        customTimerText = raw.filter { it.isDigit() }.take(4)
+                                    },
+                                    label = { Text(strings.syncTokenTimerCustomHint) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("guide_timer_custom_input")
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val parsed = customTimerText.toIntOrNull()
+                                        if (parsed != null) {
+                                            onUpdateSyncTokenTimer(parsed)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("guide_timer_apply_button")
+                                ) {
+                                    Text(strings.syncTokenTimerApply)
+                                }
                             }
                         }
                     }

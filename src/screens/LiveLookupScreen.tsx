@@ -1,0 +1,534 @@
+import { useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  ShieldCheck,
+  Timer,
+} from 'lucide-react';
+import type { AppStrings } from '../i18n/strings.ts';
+import { PORTAL_MODULES } from '../data/catalog.ts';
+import type {
+  CaptchaTokenState,
+  FormRadioGroup,
+  FormRadioOption,
+  FormSelectField,
+  FormSubmitButton,
+  NativePortalPage,
+  PlotPreset,
+  PortalSectionId,
+} from '../shared/types.ts';
+import { formatCountdownMmSs } from '../utils/calculator.ts';
+
+interface LiveLookupScreenProps {
+  strings: AppStrings;
+  sectionId: PortalSectionId;
+  page: NativePortalPage | null;
+  selectValues: Record<string, string>;
+  radioValues: Record<string, string>;
+  textValues: Record<string, string>;
+  isLoading: boolean;
+  isPostingBack: boolean;
+  errorMessage: string | null;
+  tokenState: CaptchaTokenState;
+  syncTokenTimerSeconds: number;
+  syncTokenRemainingSeconds: number | null;
+  wideTableView: boolean;
+  presets: PlotPreset[];
+  onSelectModule: (id: PortalSectionId) => void;
+  onReloadPage: () => void;
+  onSelectDropdownChange: (field: FormSelectField, newValue: string) => void;
+  onSelectRadioChange: (group: FormRadioGroup, opt: FormRadioOption) => void;
+  onTextChange: (fieldName: string, value: string) => void;
+  onRefreshCaptcha: () => void;
+  onResetSessionToken: () => void;
+  onSubmitForm: (button: FormSubmitButton) => void;
+  onExportPdf: () => void;
+  onOpenInWebPortal: (url: string, section: PortalSectionId) => void;
+  onApplyPreset: (preset: PlotPreset) => void;
+  onOpenTimerSettings: () => void;
+}
+
+export function LiveLookupScreen({
+  strings,
+  sectionId,
+  page,
+  selectValues,
+  radioValues,
+  textValues,
+  isLoading,
+  isPostingBack,
+  errorMessage,
+  tokenState,
+  syncTokenTimerSeconds,
+  syncTokenRemainingSeconds,
+  wideTableView,
+  presets,
+  onSelectModule,
+  onReloadPage,
+  onSelectDropdownChange,
+  onSelectRadioChange,
+  onTextChange,
+  onRefreshCaptcha,
+  onResetSessionToken,
+  onSubmitForm,
+  onExportPdf,
+  onOpenInWebPortal,
+  onApplyPreset,
+  onOpenTimerSettings,
+}: LiveLookupScreenProps) {
+  const [tableFilter, setTableFilter] = useState('');
+
+  const nativeModules = PORTAL_MODULES.filter((m) => m.supportsNativeFetcher);
+  const nonCaptchaTextFields = page?.textFields.filter((f) => !f.isCaptchaField) ?? [];
+  const captchaFields = page?.textFields.filter((f) => f.isCaptchaField) ?? [];
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 pb-24 md:pb-10">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[var(--color-primary)]">
+            {strings.lookupTitle}
+          </h1>
+          <p className="text-sm text-[var(--color-on-surface-variant)]">{strings.lookupSubtitle}</p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="lookup-reload-btn"
+            onClick={onReloadPage}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>{strings.lookupClearForm}</span>
+          </button>
+          {page && (
+            <button
+              type="button"
+              onClick={() => onOpenInWebPortal(page.currentUrl, sectionId)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{strings.lookupOpenWebViewCta}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Module Selector Strip */}
+      <div className="space-y-2">
+        <p className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
+          {strings.lookupSwitchServiceHint}
+        </p>
+        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible">
+          {nativeModules.map((mod) => {
+            const label = strings.services[mod.id as Exclude<PortalSectionId, 'home'>].title;
+            const active = mod.id === sectionId;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                data-testid={`lookup-module-${mod.id}`}
+                onClick={() => onSelectModule(mod.id)}
+                className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Plot Preset Quick Fill Strip */}
+      {presets.length > 0 && (
+        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2">
+          <span className="shrink-0 text-xs font-medium text-[var(--color-on-surface-variant)]">
+            {strings.copyToPasteHint}
+          </span>
+          {presets.map((preset) => {
+            const token = preset.khasraNumber || preset.khewatNumber || preset.village || preset.ownerName;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onApplyPreset(preset)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-2.5 py-1 text-xs font-medium text-[var(--color-on-surface)] hover:border-[var(--color-primary)]"
+              >
+                <Copy className="h-3 w-3 text-[var(--color-primary)]" />
+                <span>
+                  {preset.label}: {token}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Session Token & Sync Timer Card */}
+      <div className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-primary-container)]/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-on-primary-container)]" />
+            <div>
+              <div className="text-sm font-bold text-[var(--color-on-primary-container)]">
+                {page?.pageTitle || strings.lookupLiveBadge}
+                {page?.isSimulated && (
+                  <span className="ml-2 text-xs font-medium opacity-80">
+                    · {strings.lookupSandboxBadge}
+                  </span>
+                )}
+              </div>
+              <div className="tabular-nums mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-on-primary-container)]/90">
+                <span>
+                  {strings.captchaTokenLabel}: {page?.captchaRefreshToken || tokenState.token} (#
+                  {tokenState.refreshCount})
+                </span>
+                {page && page.fetchDurationMs > 0 && <span>{(page.fetchDurationMs / 1000).toFixed(2)}s</span>}
+                <button
+                  type="button"
+                  data-testid="lookup-timer-badge"
+                  onClick={onOpenTimerSettings}
+                  className="inline-flex items-center gap-1 font-semibold underline decoration-dotted underline-offset-2 hover:opacity-80"
+                >
+                  <Timer className="h-3.5 w-3.5" />
+                  {syncTokenTimerSeconds > 0 && syncTokenRemainingSeconds !== null
+                    ? `${strings.syncTokenTimerNextPrefix}: ${formatCountdownMmSs(syncTokenRemainingSeconds)}`
+                    : `${strings.syncTokenTimerTitle}: ${strings.syncTokenTimerOff}`}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="lookup-reset-token-btn"
+            onClick={onResetSessionToken}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-on-primary-container)]/30 bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] hover:opacity-95"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{strings.resetSessionTokenAction}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Loading / Postback Bar */}
+      {(isLoading || isPostingBack) && (
+        <div className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
+          <p className="text-xs font-semibold text-[var(--color-primary)]">
+            {isLoading ? strings.lookupLoadingPage : strings.lookupPostBackProgress}
+          </p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-variant)]">
+            <div className="h-full w-2/3 animate-pulse rounded-full bg-[var(--color-primary)]" />
+          </div>
+        </div>
+      )}
+
+      {/* Server Error / Notice */}
+      {(errorMessage || page?.serverNotice) && (
+        <div
+          className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs leading-relaxed ${
+            errorMessage || (page?.serverNotice && page.serverNotice.toLowerCase().includes('invalid'))
+              ? 'border-[var(--color-error)]/40 bg-[var(--color-error-container)] text-[var(--color-on-error-container)]'
+              : 'border-[var(--color-secondary)]/30 bg-[var(--color-secondary-container)] text-[var(--color-on-secondary-container)]'
+          }`}
+        >
+          {page?.tables && page.tables.length > 0 ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          ) : (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          )}
+          <span>{errorMessage || page?.serverNotice}</span>
+        </div>
+      )}
+
+      {/* Dynamic ASP.NET Form Card */}
+      {page && (
+        <div className="space-y-5 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5">
+          {/* Cascading Selects */}
+          {page.selectFields.length > 0 && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {page.selectFields.map((field) => {
+                const value = selectValues[field.name] ?? field.selectedValue ?? '';
+                const selectDomId = `select_${field.id || field.name.replace(/[^a-zA-Z0-9]/g, '_')}`;
+                return (
+                  <div key={field.name}>
+                    <label
+                      htmlFor={selectDomId}
+                      className="mb-1.5 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
+                    >
+                      {field.label}
+                    </label>
+                    <select
+                      id={selectDomId}
+                      data-testid={`lookup-select-${field.id || field.name}`}
+                      value={value}
+                      disabled={isPostingBack}
+                      onChange={(e) => onSelectDropdownChange(field, e.target.value)}
+                      className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none disabled:opacity-60"
+                    >
+                      {field.options.map((opt) => (
+                        <option key={`${opt.value}-${opt.label}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Radio Groups */}
+          {page.radioGroups.map((grp) => {
+            const currentVal = radioValues[grp.name] ?? grp.selectedValue;
+            return (
+              <div key={grp.name} className="space-y-2">
+                <p className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
+                  {grp.label}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {grp.options.map((opt) => {
+                    const checked = currentVal === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onSelectRadioChange(grp, opt)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          checked
+                            ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]'
+                            : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Non-Captcha Text Inputs */}
+          {nonCaptchaTextFields.length > 0 && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {nonCaptchaTextFields.map((tf) => {
+                const domId = `txt_${tf.id || tf.name.replace(/[^a-zA-Z0-9]/g, '_')}`;
+                return (
+                  <div key={tf.name}>
+                    <label
+                      htmlFor={domId}
+                      className="mb-1.5 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
+                    >
+                      {tf.label}
+                    </label>
+                    <input
+                      id={domId}
+                      type="text"
+                      value={textValues[tf.name] ?? tf.value ?? ''}
+                      onChange={(e) => onTextChange(tf.name, e.target.value)}
+                      placeholder={tf.placeholder}
+                      className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Captcha Box & Captcha Input */}
+          {(page.captchaImageDataUrl || captchaFields.length > 0) && (
+            <div className="space-y-3 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
+                  {strings.lookupCaptchaTitle}
+                </span>
+                <span className="tabular-nums text-xs font-semibold text-[var(--color-secondary)]">
+                  {page.captchaRefreshToken || tokenState.token}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {page.captchaImageDataUrl ? (
+                  <img
+                    src={page.captchaImageDataUrl}
+                    alt={strings.lookupCaptchaTitle}
+                    data-testid="lookup-captcha-img"
+                    className="h-12 rounded-lg border border-[var(--color-outline)] bg-white p-1"
+                  />
+                ) : (
+                  <span className="text-xs text-[var(--color-on-surface-variant)]">
+                    Captcha image unavailable — tap Refresh Captcha
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="lookup-refresh-captcha-btn"
+                  onClick={onRefreshCaptcha}
+                  disabled={isPostingBack}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>{strings.lookupCaptchaRefresh}</span>
+                </button>
+              </div>
+
+              {captchaFields.map((cf) => (
+                <div key={cf.name} className="max-w-sm">
+                  <label
+                    htmlFor="lookup-captcha-input"
+                    className="mb-1 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
+                  >
+                    {strings.lookupCaptchaInputHint}
+                  </label>
+                  <input
+                    id="lookup-captcha-input"
+                    data-testid="lookup-captcha-input"
+                    type="text"
+                    value={textValues[cf.name] ?? ''}
+                    onChange={(e) => onTextChange(cf.name, e.target.value)}
+                    placeholder={cf.placeholder}
+                    className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-sm font-semibold tracking-widest uppercase text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Submit Buttons */}
+          {page.submitButtons.length > 0 && (
+            <div className="flex flex-wrap gap-3 pt-1">
+              {page.submitButtons.map((btn, idx) => (
+                <button
+                  key={`${btn.name}-${btn.label}-${idx}`}
+                  type="button"
+                  data-testid={`lookup-submit-${idx}`}
+                  disabled={isPostingBack}
+                  onClick={() => onSubmitForm(btn)}
+                  className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition-opacity disabled:opacity-50 ${
+                    idx === 0
+                      ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:opacity-95'
+                      : 'border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Results Section */}
+      {page && page.tables.length > 0 ? (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-bold text-[var(--color-on-surface)]">
+              {strings.lookupResultsTitle}
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={tableFilter}
+                onChange={(e) => setTableFilter(e.target.value)}
+                placeholder={strings.lookupSearchFilterHint}
+                className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs focus:border-[var(--color-primary)] focus:outline-none"
+              />
+              <button
+                type="button"
+                data-testid="lookup-export-pdf-btn"
+                onClick={onExportPdf}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+              >
+                <Download className="h-4 w-4" />
+                <span>{strings.lookupExportPdfCta}</span>
+              </button>
+            </div>
+          </div>
+
+          {page.tables.map((table, idx) => {
+            const q = tableFilter.trim().toLowerCase();
+            const filteredRows = q
+              ? table.rows.filter((row) => row.some((c) => c.toLowerCase().includes(q)))
+              : table.rows;
+            return (
+              <div
+                key={idx}
+                data-testid="lookup-result-table"
+                className="overflow-hidden rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)]"
+              >
+                {table.title && (
+                  <div className="border-b border-[var(--color-outline)] bg-[var(--color-surface-variant)]/50 px-4 py-3">
+                    <h3 className="font-display text-sm font-bold text-[var(--color-primary)]">
+                      {table.title}
+                    </h3>
+                  </div>
+                )}
+                <div className="overflow-x-auto">
+                  <table
+                    className={`w-full border-collapse text-left text-xs ${
+                      wideTableView ? 'min-w-[680px]' : ''
+                    }`}
+                  >
+                    <thead>
+                      <tr className="bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]">
+                        {table.headers.map((h, hIdx) => (
+                          <th key={hIdx} className="border-b border-[var(--color-outline)] px-3 py-2.5 font-bold">
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRows.map((row, rIdx) => (
+                        <tr
+                          key={rIdx}
+                          className={
+                            rIdx % 2 === 1 ? 'bg-[var(--color-background)]' : 'bg-[var(--color-surface)]'
+                          }
+                        >
+                          {table.headers.map((_, cIdx) => (
+                            <td
+                              key={cIdx}
+                              className="tabular-nums border-b border-[var(--color-outline-variant)] px-3 py-2.5 text-[var(--color-on-surface)]"
+                            >
+                              {row[cIdx] || '-'}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      ) : (
+        page && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
+            <p className="text-xs text-[var(--color-on-surface-variant)]">{strings.lookupNoTablesYet}</p>
+            <button
+              type="button"
+              onClick={() => onOpenInWebPortal(page.currentUrl, sectionId)}
+              className="text-xs font-semibold text-[var(--color-primary)] hover:underline"
+            >
+              {strings.lookupOpenWebViewCta}
+            </button>
+          </div>
+        )
+      )}
+    </div>
+  );
+}

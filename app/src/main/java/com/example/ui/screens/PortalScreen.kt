@@ -132,8 +132,8 @@ fun PortalScreen(
 
     var currentUrl by remember { mutableStateOf(webView.url ?: portalCommand.url) }
     var pageTitle by remember { mutableStateOf(webView.title?.takeIf { it.isNotBlank() } ?: "Jamabandi Haryana") }
-    var loadProgress by remember { mutableIntStateOf(if (webView.url != null) 100 else 0) }
-    var isLoading by remember { mutableStateOf(webView.url == null) }
+    var loadProgress by remember { mutableIntStateOf(if (webView.url != null) webView.progress else 0) }
+    var isLoading by remember { mutableStateOf(webView.url == null || webView.progress < 100) }
     var hasLoadError by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(webView.canGoBack()) }
     var canGoForward by remember { mutableStateOf(webView.canGoForward()) }
@@ -344,8 +344,13 @@ fun PortalScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
+                            val hostLabel = remember(currentUrl) {
+                                runCatching { Uri.parse(currentUrl).host }.getOrNull()
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: strings.portalLiveBadge
+                            }
                             Text(
-                                text = Uri.parse(currentUrl).host ?: strings.portalLiveBadge,
+                                text = hostLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -648,9 +653,17 @@ private fun refreshWebViewCaptcha(webView: WebView, token: String) {
                 var meta = ((img.id || '') + ' ' + (img.src || '') + ' ' + (img.alt || '') + ' ' + (img.className || '')).toLowerCase();
                 if (meta.indexOf('captcha') !== -1 || meta.indexOf('cimage') !== -1 || meta.indexOf('verify') !== -1 || meta.indexOf('secimg') !== -1 || meta.indexOf('capimg') !== -1 || meta.indexOf('.ashx') !== -1) {
                     if (img.src && img.src.indexOf('http') === 0) {
-                        var cleaned = img.src.replace(/([?&])(_tok|_t)=[^&]*/g, '${'$'}1').replace('?&', '?').replace(/[?&]${'$'}/, '');
-                        var sep = cleaned.indexOf('?') !== -1 ? '&' : '?';
-                        img.src = cleaned + sep + '_tok=$safeToken&_t=' + Date.now();
+                        try {
+                            var u = new URL(img.src);
+                            u.searchParams.delete('_tok');
+                            u.searchParams.delete('_t');
+                            u.searchParams.set('_tok', '$safeToken');
+                            u.searchParams.set('_t', String(Date.now()));
+                            img.src = u.toString();
+                        } catch (err) {
+                            var sep = img.src.indexOf('?') !== -1 ? '&' : '?';
+                            img.src = img.src + sep + '_tok=$safeToken&_t=' + Date.now();
+                        }
                     }
                 }
             }

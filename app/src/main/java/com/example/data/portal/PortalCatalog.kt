@@ -141,12 +141,18 @@ enum class PortalSection(
     );
 
     fun resolveUrl(discoveredMenu: List<DiscoveredMenuLink>): String {
-        val matched = discoveredMenu.firstOrNull { link ->
+        val scored = discoveredMenu.mapNotNull { link ->
             val titleLower = link.title.lowercase()
             val urlLower = link.url.lowercase()
-            menuKeywords.any { kw -> titleLower.contains(kw) || urlLower.contains(kw.replace(" ", "")) }
+            if (this == NAKAL && (titleLower.contains("verif") || urlLower.contains("verif"))) {
+                return@mapNotNull null
+            }
+            val bestKw = menuKeywords.filter { kw ->
+                titleLower.contains(kw) || urlLower.contains(kw.replace(" ", ""))
+            }.maxByOrNull { it.length } ?: return@mapNotNull null
+            link.url to bestKw.length
         }
-        return matched?.url ?: defaultUrl
+        return scored.maxByOrNull { it.second }?.first ?: defaultUrl
     }
 
     companion object {
