@@ -292,6 +292,7 @@ class JamabandiViewModel(
                 val result = AspNetPortalClient.loadFormPage(resolved, fetchCaptchaImage = true)
                 applyPageResult(section, resolved, result, fallbackBootstrap = bootstrapPage)
             } catch (ce: CancellationException) {
+                _nativeLookupState.update { it.copy(isLoading = false, isPostingBack = false) }
                 throw ce
             }
         }
@@ -402,6 +403,7 @@ class JamabandiViewModel(
                     )
                     applyPostBackResult(result, previousPage = page)
                 } catch (ce: CancellationException) {
+                    _nativeLookupState.update { it.copy(isPostingBack = false) }
                     throw ce
                 }
             }
@@ -434,6 +436,7 @@ class JamabandiViewModel(
                 )
                 applyPostBackResult(result, previousPage = page)
             } catch (ce: CancellationException) {
+                _nativeLookupState.update { it.copy(isPostingBack = false) }
                 throw ce
             }
         }
@@ -510,6 +513,7 @@ class JamabandiViewModel(
                     }
                 )
             } catch (ce: CancellationException) {
+                _nativeLookupState.update { it.copy(isPostingBack = false) }
                 throw ce
             }
         }

@@ -18,6 +18,10 @@ export function sanitizeDecimalInput(input: string): string {
   return before + after;
 }
 
+/**
+ * Haryana statutory property registration fee slab schedule
+ * (stepped slabs capped at ₹50,000 for ₹90 Lakh and above).
+ */
 export function calculateHaryanaRegFee(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   if (value <= 50_000) return 100;
@@ -25,7 +29,13 @@ export function calculateHaryanaRegFee(value: number): number {
   if (value <= 1_000_000) return 5_000;
   if (value <= 2_000_000) return 10_000;
   if (value <= 2_500_000) return 12_500;
+  if (value <= 3_000_000) return 15_000;
+  if (value <= 4_000_000) return 20_000;
   if (value <= 5_000_000) return 25_000;
+  if (value <= 6_000_000) return 30_000;
+  if (value <= 7_000_000) return 35_000;
+  if (value <= 8_000_000) return 40_000;
+  if (value <= 9_000_000) return 45_000;
   return 50_000;
 }
 
@@ -50,8 +60,8 @@ export function calculateStampDuty(params: {
   const directValue = Number.parseFloat(params.propertyValueInput) || 0;
   const area = Number.parseFloat(params.areaInput) || 0;
   const rate = Number.parseFloat(params.collectorRateInput) || 0;
-  const computedByArea = area > 0 && rate > 0 ? area * rate : 0;
-  const effectiveValue = Math.max(0, directValue > 0 ? directValue : computedByArea);
+  const computedByArea = area > 0 && rate > 0 ? Math.round(area * rate) : 0;
+  const effectiveValue = Math.max(0, directValue, computedByArea);
   const dutyRatePercent = getDutyRatePercent(params.locality, params.category);
   const stampDuty = Math.round((effectiveValue * dutyRatePercent) / 100);
   const registrationFee = calculateHaryanaRegFee(effectiveValue);

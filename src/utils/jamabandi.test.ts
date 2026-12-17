@@ -9,8 +9,13 @@ import {
 } from './calculator.ts';
 import { resolvePortalUrl } from '../data/catalog.ts';
 import { stringsFor } from '../i18n/strings.ts';
-import { getOrCreateSession, parseHtmlToPage, validatePortalUrl } from '../server/portalEngine.ts';
-import { buildSandboxPage } from '../server/portalSandbox.ts';
+import {
+  getOrCreateSession,
+  isOfficialMenuUrl,
+  parseHtmlToPage,
+  validatePortalUrl,
+} from '../server/portalEngine.ts';
+import { loadPlotPresets } from './storage.ts';
 
 describe('Haryana Stamp Duty & Calculator Utilities', () => {
   it('sanitizes malformed decimal inputs without dropping leading decimals', () => {
@@ -19,40 +24,48 @@ describe('Haryana Stamp Duty & Calculator Utilities', () => {
     assert.equal(sanitizeDecimalInput('abc'), '');
   });
 
-  it('computes Haryana registration fee slabs accurately', () => {
+  it('computes statutory Haryana registration fee slabs up to ₹50,000 cap', () => {
     assert.equal(calculateHaryanaRegFee(0), 0);
     assert.equal(calculateHaryanaRegFee(50_000), 100);
-    assert.equal(calculateHaryanaRegFee(400_000), 1_000);
-    assert.equal(calculateHaryanaRegFee(900_000), 5_000);
-    assert.equal(calculateHaryanaRegFee(1_800_000), 10_000);
-    assert.equal(calculateHaryanaRegFee(2_400_000), 12_500);
-    assert.equal(calculateHaryanaRegFee(4_500_000), 25_000);
-    assert.equal(calculateHaryanaRegFee(7_500_000), 50_000);
+    assert.equal(calculateHaryanaRegFee(500_000), 1_000);
+    assert.equal(calculateHaryanaRegFee(1_000_000), 5_000);
+    assert.equal(calculateHaryanaRegFee(2_000_000), 10_000);
+    assert.equal(calculateHaryanaRegFee(2_500_000), 12_500);
+    assert.equal(calculateHaryanaRegFee(3_000_000), 15_000);
+    assert.equal(calculateHaryanaRegFee(4_000_000), 20_000);
+    assert.equal(calculateHaryanaRegFee(5_000_000), 25_000);
+    assert.equal(calculateHaryanaRegFee(6_000_000), 30_000);
+    assert.equal(calculateHaryanaRegFee(6_500_000), 35_000);
+    assert.equal(calculateHaryanaRegFee(8_000_000), 40_000);
+    assert.equal(calculateHaryanaRegFee(9_000_000), 45_000);
+    assert.equal(calculateHaryanaRegFee(9_500_000), 50_000);
   });
 
-  it('computes stamp duty correctly by locality and buyer category', () => {
+  it('uses max of consideration value and collector value by locality and buyer category', () => {
     const urbanMale = calculateStampDuty({
       propertyValueInput: '1000000',
-      areaInput: '',
-      collectorRateInput: '',
+      areaInput: '50',
+      collectorRateInput: '10000',
       locality: 'urban',
       category: 'male',
     });
+    assert.equal(urbanMale.effectiveValue, 1_000_000);
     assert.equal(urbanMale.dutyRatePercent, 7);
     assert.equal(urbanMale.stampDuty, 70_000);
     assert.equal(urbanMale.registrationFee, 5_000);
     assert.equal(urbanMale.totalPayable, 75_000);
 
-    const ruralFemale = calculateStampDuty({
-      propertyValueInput: '',
+    const higherCollector = calculateStampDuty({
+      propertyValueInput: '800000',
       areaInput: '100',
       collectorRateInput: '10000',
       locality: 'rural',
       category: 'female',
     });
-    assert.equal(ruralFemale.effectiveValue, 1_000_000);
-    assert.equal(ruralFemale.dutyRatePercent, 3);
-    assert.equal(ruralFemale.stampDuty, 30_000);
+    assert.equal(higherCollector.effectiveValue, 1_000_000);
+    assert.equal(higherCollector.dutyRatePercent, 3);
+    assert.equal(higherCollector.stampDuty, 30_000);
+    assert.equal(higherCollector.registrationFee, 5_000);
   });
 });
 
@@ -72,7 +85,30 @@ describe('Sync Token Refresh Timer Calculations', () => {
   });
 });
 
-describe('Catalog URL Discovery & Bilingual Completeness', () => {
+describe('Zero Dummy Data & Catalog Verification', () => {
+  it('returns empty plot presets when storage is empty and strips legacy demo preset', () => {
+    const store = new Map<string, string>();
+    (globalThis as unknown as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+    };
+    assert.deepEqual(loadPlotPresets(), []);
+
+    store.set(
+      'jamabandi_plot_presets_v1',
+      JSON.stringify([
+        { id: 'preset_demo_palwal', label: 'Demo', district: 'Palwal' },
+        { id: 'preset_user_1', label: 'North Field', village: 'Sector 4', district: 'Karnal' },
+      ]),
+    );
+    const loaded = loadPlotPresets();
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].id, 'preset_user_1');
+    delete (globalThis as unknown as { window?: unknown }).window;
+  });
+
   it('resolves NAKAL URL without accidentally matching Nakal Verification', () => {
     const resolved = resolvePortalUrl('nakal', [
       { title: 'Nakal Verification', url: 'https://jamabandi.nic.in/land%20records/NakalVerification' },
@@ -91,16 +127,23 @@ describe('Catalog URL Discovery & Bilingual Completeness', () => {
 });
 
 describe('Portal Security & ASP.NET HTML Parser', () => {
-  it('allows only official Haryana jamabandi.nic.in hosts', () => {
+  it('enforces strict official host, port, credential, and IP SSRF guards', () => {
     assert.equal(
       validatePortalUrl('https://jamabandi.nic.in/land%20records/NakalRecord.aspx'),
       'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
     );
-    assert.throws(() => validatePortalUrl('http://127.0.0.1:8080/internal'), /allowlist/i);
+    assert.throws(() => validatePortalUrl('https://user:pass@jamabandi.nic.in/'), /credentials/i);
+    assert.throws(() => validatePortalUrl('https://jamabandi.nic.in:8443/'), /ports/i);
+    assert.throws(() => validatePortalUrl('http://127.0.0.1/internal'), /Direct IP/i);
     assert.throws(() => validatePortalUrl('https://evil.example.com/phish'), /allowlist/i);
+
+    assert.equal(isOfficialMenuUrl('https://jamabandi.nic.in/DefaultPages/Default.aspx'), true);
+    assert.equal(isOfficialMenuUrl('https://halris.haryana.gov.in/'), true);
+    assert.equal(isOfficialMenuUrl('https://jamabandi.nic.in.evil.com/'), false);
+    assert.equal(isOfficialMenuUrl('https://evil.com/?q=nic.in'), false);
   });
 
-  it('parses result tables inside outer layout containers and ASP.NET $ names cleanly', async () => {
+  it('parses ASP.NET form controls, proximity captcha, refresh controls, action links, and result tables', async () => {
     const { session } = getOrCreateSession('test-session-1234');
     const html = `
       <html>
@@ -113,17 +156,28 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
                 <td>
                   <label for="ctl00_ContentPlaceHolder1_ddlDistrict">District</label>
                   <select id="ctl00_ContentPlaceHolder1_ddlDistrict" name="ctl00$ContentPlaceHolder1$ddlDistrict" onchange="__doPostBack('ctl00$ContentPlaceHolder1$ddlDistrict','')">
-                    <option value="19" selected>Palwal</option>
+                    <option value="01" selected>Ambala</option>
                   </select>
                 </td>
               </tr>
               <tr>
                 <td>
+                  <div class="cap-box">
+                    <img id="imgSecurity" src="data:image/png;base64,AAAA" />
+                    <input type="text" id="txtCap" name="ctl00$ContentPlaceHolder1$txtCaptcha" />
+                    <a href="javascript:__doPostBack('ctl00$ContentPlaceHolder1$lnkRefreshCap','')">Refresh Captcha</a>
+                  </div>
+                  <a href="javascript:__doPostBack('ctl00$ContentPlaceHolder1$lnkSearch','')">View Nakal</a>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <h3>Owner Parcel Summary</h3>
                   <table class="result-grid">
-                    <caption>Jamabandi Result</caption>
-                    <tr><th>Khewat</th><th>Owner</th></tr>
-                    <tr><td>42</td><td>Rajeev Sharma</td></tr>
+                    <tr><th>Khewat</th><th>Khasra</th></tr>
+                    <tr><td>10</td><td>14//2</td></tr>
                   </table>
+                  <a href="/reports/NakalCopy.pdf">Download Official Nakal PDF</a>
                 </td>
               </tr>
             </table>
@@ -136,30 +190,19 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
       html,
       'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
       25,
-      false,
+      true,
     );
     assert.equal(parsed.selectFields.length, 1);
     assert.equal(parsed.selectFields[0].label, 'District');
     assert.equal(parsed.selectFields[0].triggersPostBack, true);
+    assert.equal(parsed.captchaRefreshTarget, 'ctl00$ContentPlaceHolder1$lnkRefreshCap');
+    assert.equal(parsed.captchaImageDataUrl, 'data:image/png;base64,AAAA');
+    assert.equal(parsed.submitButtons[0]?.label, 'View Nakal');
+    assert.equal(parsed.submitButtons[0]?.isPostBackLink, true);
     assert.equal(parsed.tables.length, 1);
-    assert.equal(parsed.tables[0].rows[0][1], 'Rajeev Sharma');
-  });
-
-  it('sandbox validates captcha and regenerates updated code cleanly on mismatch', () => {
-    const { session } = getOrCreateSession('sandbox-test-5678');
-    const expectedCode = session.sandboxCaptchaCode;
-    const mismatchPage = buildSandboxPage('nakal', 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx', session, {
-      textValues: { 'ctl00$ContentPlaceHolder1$txtCaptcha': 'WRONG' },
-      submitButton: { name: 'btn', value: 'Go', label: 'Go' },
-    });
-    assert.equal(mismatchPage.tables.length, 0);
-    assert.ok(mismatchPage.serverNotice?.includes('Invalid Captcha'));
-    assert.notEqual(session.sandboxCaptchaCode, expectedCode);
-
-    const validPage = buildSandboxPage('nakal', 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx', session, {
-      textValues: { 'ctl00$ContentPlaceHolder1$txtCaptcha': session.sandboxCaptchaCode },
-      submitButton: { name: 'btn', value: 'Go', label: 'Go' },
-    });
-    assert.ok(validPage.tables.length > 0);
+    assert.equal(parsed.tables[0].title, 'Owner Parcel Summary');
+    assert.equal(parsed.tables[0].rows[0][1], '14//2');
+    assert.equal(parsed.actionLinks.length, 1);
+    assert.equal(parsed.actionLinks[0].url, 'https://jamabandi.nic.in/reports/NakalCopy.pdf');
   });
 });

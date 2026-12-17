@@ -565,8 +565,8 @@ fun NativeLookupScreen(
                                     captchaFields.isNotEmpty()
 
                                 if (hasCaptchaSection) {
-                                    val bitmap = remember(page.captchaImageBytes) {
-                                        page.captchaImageBytes?.let { bytes ->
+                                    val bitmap = remember(page.captchaImageBytes, page.captchaRefreshToken) {
+                                        page.captchaImageBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
                                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                         }
                                     }

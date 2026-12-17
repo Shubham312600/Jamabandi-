@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import type {
   CaptchaTokenState,
   DiscoveredMenuLink,
@@ -34,12 +35,11 @@ interface StoredCookie {
   expiresAt: number;
 }
 
-interface SessionRecord {
+export interface SessionRecord {
   cookies: StoredCookie[];
   refreshCount: number;
   lastToken: string;
   lastRefreshedAtMillis: number;
-  sandboxCaptchaCode: string;
   updatedAt: number;
 }
 
@@ -76,7 +76,6 @@ export function getOrCreateSession(sessionId?: string): { id: string; session: S
       refreshCount: 1,
       lastToken: nextCaptchaToken(),
       lastRefreshedAtMillis: now,
-      sandboxCaptchaCode: generateSandboxCaptchaCode(),
       updatedAt: now,
     };
     sessions.set(cleanId, session);
@@ -84,15 +83,6 @@ export function getOrCreateSession(sessionId?: string): { id: string; session: S
     session.updatedAt = now;
   }
   return { id: cleanId, session };
-}
-
-export function generateSandboxCaptchaCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 5; i += 1) {
-    out += chars[crypto.randomInt(0, chars.length)];
-  }
-  return out;
 }
 
 export function buildTokenState(session: SessionRecord): CaptchaTokenState {
@@ -117,25 +107,53 @@ export function resetSessionTokens(session: SessionRecord): CaptchaTokenState {
   session.lastToken = nextCaptchaToken();
   session.refreshCount += 1;
   session.lastRefreshedAtMillis = Date.now();
-  session.sandboxCaptchaCode = generateSandboxCaptchaCode();
   session.updatedAt = Date.now();
   return buildTokenState(session);
 }
 
 /**
  * Strictly validates that any outbound URL targets the official Haryana Jamabandi NIC domain
- * and uses https/http without private/loopback IP literals.
+ * over HTTP/HTTPS without embedded credentials, non-standard ports, or IP literals.
  */
 export function validatePortalUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl);
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('Only HTTP/HTTPS portal URLs are allowed');
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('Portal URLs must not contain credentials');
+  }
+  if (parsed.port) {
+    throw new Error('Custom ports are not allowed for portal URLs');
+  }
   const host = parsed.hostname.toLowerCase();
+  if (net.isIP(host) !== 0) {
+    throw new Error('Direct IP portal hosts are not allowed');
+  }
   if (!ALLOWED_PORTAL_HOSTS.has(host)) {
     throw new Error(`Host not in Haryana Jamabandi allowlist: ${host}`);
   }
   return parsed.toString();
+}
+
+export function isOfficialMenuUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (net.isIP(host) !== 0) return false;
+    return (
+      host === 'jamabandi.nic.in' ||
+      host.endsWith('.jamabandi.nic.in') ||
+      host === 'nic.in' ||
+      host.endsWith('.nic.in') ||
+      host === 'haryana.gov.in' ||
+      host.endsWith('.haryana.gov.in')
+    );
+  } catch {
+    return false;
+  }
 }
 
 function saveSetCookies(session: SessionRecord, urlStr: string, headers: Headers): void {
@@ -211,6 +229,14 @@ async function fetchWithTimeout(
       signal: controller.signal,
       redirect: 'follow',
     });
+  } catch (err) {
+    if (err instanceof Error && (err.name === 'AbortError' || controller.signal.aborted)) {
+      throw new Error(
+        `Connection to jamabandi.nic.in timed out after ${Math.round(timeoutMs / 1000)}s`,
+        { cause: err },
+      );
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -234,7 +260,13 @@ function cleanIdentifierLabel(raw: string): string {
 function resolveAbsUrl(baseUrl: string, relative?: string | null): string | null {
   if (!relative) return null;
   const trimmed = relative.trim();
-  if (!trimmed || trimmed.startsWith('javascript:') || trimmed.startsWith('mailto:') || trimmed === '#') {
+  if (
+    !trimmed ||
+    trimmed.startsWith('javascript:') ||
+    trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('tel:') ||
+    trimmed === '#'
+  ) {
     return null;
   }
   try {
@@ -258,6 +290,7 @@ export async function fetchLivePortalMenu(): Promise<{
           'User-Agent': DESKTOP_USER_AGENT,
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'en-US,en;q=0.9',
+          'Upgrade-Insecure-Requests': '1',
         },
       },
       6500,
@@ -278,9 +311,7 @@ export async function fetchLivePortalMenu(): Promise<{
         const title = anchor.text().replace(/\s+/g, ' ').trim();
         if (title.length < 3 || title.length > 75) return;
         const absUrl = resolveAbsUrl(finalUrl, rawHref);
-        if (!absUrl || !absUrl.startsWith('http')) return;
-        const lower = absUrl.toLowerCase();
-        if (!lower.includes('jamabandi.nic.in') && !lower.includes('nic.in')) return;
+        if (!absUrl || !isOfficialMenuUrl(absUrl)) return;
         if (seen.has(absUrl)) return;
         seen.add(absUrl);
         links.push({ title, url: absUrl });
@@ -309,6 +340,7 @@ export async function fetchLiveFormPage(
         'User-Agent': DESKTOP_USER_AGENT,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
+        'Upgrade-Insecure-Requests': '1',
         ...(cookieHeader ? { Cookie: cookieHeader } : {}),
       },
     },
@@ -322,6 +354,8 @@ export async function fetchLiveFormPage(
         headers: {
           'User-Agent': DESKTOP_USER_AGENT,
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Upgrade-Insecure-Requests': '1',
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
       },
@@ -395,6 +429,7 @@ export async function submitLivePostBack(
         Referer: page.currentUrl,
         Origin: origin,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
         ...(cookieHeader ? { Cookie: cookieHeader } : {}),
       },
       body: body.toString(),
@@ -411,18 +446,29 @@ export async function submitLivePostBack(
   return parseHtmlToPage(session, html, finalUrl, elapsed, Boolean(params.fetchCaptchaImage));
 }
 
+const SAFE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+  'image/avif',
+]);
+
 export async function fetchCaptchaImageAsDataUrl(
   session: SessionRecord,
   imageUrl: string,
   refererUrl: string,
 ): Promise<string | null> {
-  if (imageUrl.startsWith('data:image/')) {
-    return imageUrl;
+  if (/^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=]+$/i.test(imageUrl.trim())) {
+    return imageUrl.trim();
   }
   try {
     const urlObj = new URL(validatePortalUrl(imageUrl));
     urlObj.searchParams.set('_tok', session.lastToken);
     urlObj.searchParams.set('_t', String(Date.now()));
+    const safeReferer = validatePortalUrl(refererUrl);
     const cookieHeader = cookieHeaderForUrl(session, urlObj.toString());
     const res = await fetchWithTimeout(
       urlObj.toString(),
@@ -430,7 +476,7 @@ export async function fetchCaptchaImageAsDataUrl(
         method: 'GET',
         headers: {
           'User-Agent': DESKTOP_USER_AGENT,
-          Referer: refererUrl,
+          Referer: safeReferer,
           Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
@@ -439,13 +485,50 @@ export async function fetchCaptchaImageAsDataUrl(
     );
     saveSetCookies(session, res.url || urlObj.toString(), res.headers);
     if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') || 'image/png';
-    if (!contentType.startsWith('image/')) return null;
+    const rawType = (res.headers.get('content-type') || 'image/png').split(';')[0].trim().toLowerCase();
+    if (!SAFE_IMAGE_MIMES.has(rawType)) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    return `data:${contentType};base64,${buf.toString('base64')}`;
+    if (buf.length === 0 || buf.length > 512 * 1024) return null;
+    return `data:${rawType};base64,${buf.toString('base64')}`;
   } catch {
     return null;
   }
+}
+
+function detectCaptchaRefreshControl($: cheerio.CheerioAPI): { target: string; argument: string } | null {
+  let detected: { target: string; argument: string } | null = null;
+  $('input[type="submit"], input[type="image"], button, a[href*="__doPostBack"], img[onclick*="__doPostBack"]').each(
+    (_, el) => {
+      if (detected) return;
+      const node = $(el);
+      const id = (node.attr('id') || '').toLowerCase();
+      const name = (node.attr('name') || '').trim();
+      const alt = (node.attr('alt') || '').toLowerCase();
+      const title = (node.attr('title') || '').toLowerCase();
+      const value = (node.attr('value') || '').toLowerCase();
+      const text = node.text().toLowerCase();
+      const src = (node.attr('src') || '').toLowerCase();
+      const onclick = node.attr('onclick') || '';
+      const href = node.attr('href') || '';
+
+      const descriptor = `${id} ${name.toLowerCase()} ${alt} ${title} ${value} ${text} ${src}`;
+      const looksLikeRefresh =
+        descriptor.includes('refresh') ||
+        descriptor.includes('reload') ||
+        descriptor.includes('regen') ||
+        (descriptor.includes('cap') &&
+          (descriptor.includes('new') || descriptor.includes('img') || descriptor.includes('btn')));
+      if (!looksLikeRefresh) return;
+
+      const pbMatch = /__doPostBack\(\s*'([^']*)'\s*,\s*'([^']*)'\s*\)/i.exec(`${href} ${onclick}`);
+      if (pbMatch) {
+        detected = { target: pbMatch[1], argument: pbMatch[2] };
+      } else if (name) {
+        detected = { target: name, argument: '' };
+      }
+    },
+  );
+  return detected;
 }
 
 export async function parseHtmlToPage(
@@ -591,6 +674,7 @@ export async function parseHtmlToPage(
     });
   });
 
+  const captchaRefreshControl = detectCaptchaRefreshControl($);
   const submitButtons: FormSubmitButton[] = [];
   const seenBtns = new Set<string>();
   scope.find('input, button').each((_, el) => {
@@ -600,6 +684,7 @@ export async function parseHtmlToPage(
     const style = (btn.attr('style') || '').toLowerCase().replace(/\s+/g, '');
     if (style.includes('display:none') || style.includes('visibility:hidden')) return;
     const name = (btn.attr('name') || '').trim();
+    if (captchaRefreshControl && name === captchaRefreshControl.target) return;
     const value = (btn.attr('value') || btn.text() || '').trim();
     const label = value || cleanIdentifierLabel(name);
     if (!label) return;
@@ -607,6 +692,36 @@ export async function parseHtmlToPage(
     if (!seenBtns.has(key)) {
       seenBtns.add(key);
       submitButtons.push({ name, value, label });
+    }
+  });
+
+  // Also capture ASP.NET postback submit anchor buttons (Search/Submit/View/Show/Check/Nakal)
+  $('a[href*="__doPostBack"]').each((_, el) => {
+    const link = $(el);
+    const href = link.attr('href') || '';
+    const match = /__doPostBack\(\s*'([^']*)'\s*,\s*'([^']*)'\s*\)/i.exec(href);
+    if (!match) return;
+    const target = match[1];
+    const arg = match[2];
+    if (captchaRefreshControl && target === captchaRefreshControl.target) return;
+    const label = link.text().replace(/\s+/g, ' ').trim();
+    if (
+      label.length >= 2 &&
+      label.length <= 40 &&
+      /(search|submit|view|show|check|nakal)/i.test(label)
+    ) {
+      const key = `pb:${target}:${arg}`;
+      if (!seenBtns.has(key)) {
+        seenBtns.add(key);
+        submitButtons.push({
+          name: target,
+          value: label,
+          label,
+          isPostBackLink: true,
+          postBackTarget: target,
+          postBackArgument: arg,
+        });
+      }
     }
   });
 
@@ -647,7 +762,12 @@ export async function parseHtmlToPage(
         });
     });
     if (dataRows.length > 0) {
-      const title = table.find('caption').first().text().trim();
+      const prevEl = table.prev();
+      const prevHeading =
+        prevEl.length && ['h1', 'h2', 'h3', 'h4', 'strong'].includes(prevEl.prop('tagName')?.toLowerCase() || '')
+          ? prevEl.text().replace(/\s+/g, ' ').trim()
+          : '';
+      const title = table.find('caption').first().text().trim() || prevHeading;
       tables.push({
         title,
         headers,
@@ -657,10 +777,30 @@ export async function parseHtmlToPage(
     }
   });
 
-  // Captcha image resolution
-  let captchaImageUrl: string | null = null;
+  // Actionable PDF / Deed / Print links discovered on page
+  const actionLinks: ParsedActionLink[] = [];
+  const seenActionUrls = new Set<string>();
+  $('a[href$=".pdf" i], a[href*="ShowDeed" i], a[href*="Nakal" i], a[href*="Print" i]').each((_, el) => {
+    if (actionLinks.length >= 20) return;
+    const a = $(el);
+    const abs = resolveAbsUrl(currentUrl, a.attr('href'));
+    const label = a.text().replace(/\s+/g, ' ').trim();
+    if (abs && abs.startsWith('http') && label.length >= 2 && label.length <= 60 && !seenActionUrls.has(abs)) {
+      seenActionUrls.add(abs);
+      actionLinks.push({ label, url: abs });
+    }
+  });
+
+  // Captcha image resolution (explicit selectors, then proximity around captcha input, then text prompt)
+  const candidateSrcs: string[] = [];
+  const pushCandidate = (src: string) => {
+    const trimmed = src.trim();
+    if (trimmed && !candidateSrcs.includes(trimmed)) {
+      candidateSrcs.push(trimmed);
+    }
+  };
+
   $('img').each((_, el) => {
-    if (captchaImageUrl) return;
     const img = $(el);
     const meta = `${img.attr('id') || ''} ${img.attr('src') || ''} ${img.attr('alt') || ''} ${img.attr('class') || ''}`.toLowerCase();
     if (
@@ -668,22 +808,70 @@ export async function parseHtmlToPage(
       meta.includes('cimage') ||
       meta.includes('verify') ||
       meta.includes('secimg') ||
+      meta.includes('random') ||
       meta.includes('capimg') ||
+      meta.includes('validate') ||
+      meta.includes('image.aspx') ||
+      meta.includes('img.aspx') ||
       meta.includes('.ashx')
     ) {
-      const src = img.attr('src') || '';
-      captchaImageUrl = src.startsWith('data:image/') ? src : resolveAbsUrl(currentUrl, src);
+      pushCandidate(img.attr('src') || '');
     }
   });
 
+  // Proximity search near detected captcha input fields
+  const decorationTokens = ['logo', 'nic', 'gov', 'header', 'footer', 'banner', 'calendar', 'refresh', 'reload', 'reset', 'arrow', '.svg'];
+  for (const field of textFields.filter((f) => f.isCaptchaField)) {
+    const inputEl = field.id
+      ? $(`#${field.id.replace(/([^\w-])/g, '\\$1')}`).first()
+      : $('input').filter((_, el) => $(el).attr('name') === field.name).first();
+    let parent = inputEl.parent();
+    for (let depth = 0; depth < 5 && parent.length; depth += 1) {
+      parent.find('img').each((_, imgEl) => {
+        const img = $(imgEl);
+        const s = (img.attr('src') || '').toLowerCase();
+        const i = (img.attr('id') || '').toLowerCase();
+        const a = (img.attr('alt') || '').toLowerCase();
+        if (!decorationTokens.some((t) => s.includes(t) || i.includes(t) || a.includes(t))) {
+          pushCandidate(img.attr('src') || '');
+        }
+      });
+      parent = parent.parent();
+    }
+  }
+
+  let captchaImageUrl: string | null = null;
   let captchaImageDataUrl: string | null = null;
-  if (fetchCaptchaImage && captchaImageUrl) {
-    captchaImageDataUrl = await fetchCaptchaImageAsDataUrl(session, captchaImageUrl, currentUrl);
+  for (const rawSrc of candidateSrcs.slice(0, 2)) {
+    const resolved = rawSrc.startsWith('data:image/') ? rawSrc : resolveAbsUrl(currentUrl, rawSrc);
+    if (!resolved) continue;
+    if (!captchaImageUrl) captchaImageUrl = resolved;
+    if (fetchCaptchaImage) {
+      const dataUrl = await fetchCaptchaImageAsDataUrl(session, resolved, currentUrl);
+      if (dataUrl) {
+        captchaImageUrl = resolved;
+        captchaImageDataUrl = dataUrl;
+        break;
+      }
+    }
+  }
+
+  let captchaTextPrompt: string | null = null;
+  if (!captchaImageUrl) {
+    $(
+      'span[id*="captcha" i], label[id*="captcha" i], div[id*="captcha" i], span[class*="captcha" i], span[id*="lblCode" i], span[id*="lblCap" i]',
+    ).each((_, el) => {
+      if (captchaTextPrompt) return;
+      const text = $(el).text().replace(/\s+/g, ' ').trim();
+      if (text.length >= 2 && text.length <= 32 && !text.toLowerCase().includes('enter captcha')) {
+        captchaTextPrompt = text;
+      }
+    });
   }
 
   const notice =
     $(
-      'span[id*="lblMsg" i], span[id*="lblError" i], span[id*="lblMessage" i], .alert-danger, .alert-warning, .alert-info',
+      'span[id*="lblMsg" i], span[id*="lblError" i], span[id*="lblMessage" i], .alert-danger, .alert-warning, .alert-info, span[style*="red" i], font[color="red" i]',
     )
       .first()
       .text()
@@ -704,15 +892,14 @@ export async function parseHtmlToPage(
     submitButtons,
     captchaImageDataUrl,
     captchaImageUrl,
-    captchaTextPrompt: null,
-    captchaRefreshTarget: null,
-    captchaRefreshArgument: '',
+    captchaTextPrompt,
+    captchaRefreshTarget: captchaRefreshControl?.target ?? null,
+    captchaRefreshArgument: captchaRefreshControl?.argument ?? '',
     captchaRefreshToken: token,
     fetchDurationMs,
     cachedDropdownCount: 0,
     tables,
-    actionLinks: [],
+    actionLinks,
     serverNotice: notice,
-    isSimulated: false,
   };
 }

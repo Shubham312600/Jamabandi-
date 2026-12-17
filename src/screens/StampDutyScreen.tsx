@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, X } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 import {
@@ -20,11 +20,19 @@ export function StampDutyScreen({
   onClose,
   onLookupCollectorRates,
 }: StampDutyScreenProps) {
-  const [propertyValueInput, setPropertyValueInput] = useState('2500000');
+  const [propertyValueInput, setPropertyValueInput] = useState('');
   const [areaInput, setAreaInput] = useState('');
   const [collectorRateInput, setCollectorRateInput] = useState('');
   const [locality, setLocality] = useState<LocalityType>('urban');
   const [category, setCategory] = useState<BuyerCategory>('male');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const breakdown = calculateStampDuty({
     propertyValueInput,
@@ -83,7 +91,7 @@ export function StampDutyScreen({
               inputMode="decimal"
               value={propertyValueInput}
               onChange={(e) => setPropertyValueInput(sanitizeDecimalInput(e.target.value))}
-              placeholder="2500000"
+              placeholder="0"
               className="tabular-nums w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2.5 text-sm font-semibold focus:border-[var(--color-primary)] focus:outline-none"
             />
           </div>
@@ -98,11 +106,8 @@ export function StampDutyScreen({
                 type="text"
                 inputMode="decimal"
                 value={areaInput}
-                onChange={(e) => {
-                  setAreaInput(sanitizeDecimalInput(e.target.value));
-                  if (e.target.value && propertyValueInput) setPropertyValueInput('');
-                }}
-                placeholder="200"
+                onChange={(e) => setAreaInput(sanitizeDecimalInput(e.target.value))}
+                placeholder="0"
                 className="tabular-nums w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2.5 text-sm focus:border-[var(--color-primary)] focus:outline-none"
               />
             </div>
@@ -115,11 +120,8 @@ export function StampDutyScreen({
                 type="text"
                 inputMode="decimal"
                 value={collectorRateInput}
-                onChange={(e) => {
-                  setCollectorRateInput(sanitizeDecimalInput(e.target.value));
-                  if (e.target.value && propertyValueInput) setPropertyValueInput('');
-                }}
-                placeholder="28500"
+                onChange={(e) => setCollectorRateInput(sanitizeDecimalInput(e.target.value))}
+                placeholder="0"
                 className="tabular-nums w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2.5 text-sm focus:border-[var(--color-primary)] focus:outline-none"
               />
             </div>

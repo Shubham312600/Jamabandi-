@@ -21,7 +21,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
-import { PORTAL_MODULES, type PortalModuleMeta } from '../data/catalog.ts';
+import { PORTAL_HOME_URL, PORTAL_MODULES, type PortalModuleMeta } from '../data/catalog.ts';
 import type {
   CaptchaTokenState,
   DiscoveredMenuLink,
@@ -137,11 +137,7 @@ export function HomeScreen({
                 <button
                   type="button"
                   data-testid="hero-open-portal"
-                  onClick={() => onOpenModule('nakal') /* handled below */}
-                  onClickCapture={(e) => {
-                    e.stopPropagation();
-                    onOpenPortalUrl('https://jamabandi.nic.in/DefaultPages/Default.aspx', 'home');
-                  }}
+                  onClick={() => onOpenPortalUrl(PORTAL_HOME_URL, 'home')}
                   className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-4 py-2.5 text-sm font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)]"
                 >
                   <Globe className="h-4 w-4 text-[var(--color-primary)]" />
@@ -167,7 +163,8 @@ export function HomeScreen({
           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-primary)]">
             <ShieldCheck className="h-4 w-4" />
             <span className="tabular-nums">
-              {strings.captchaTokenLabel}: {tokenState.token} · #{tokenState.refreshCount}
+              {strings.captchaTokenLabel}: {tokenState.token}
+              {tokenState.refreshCount > 0 ? ` · #${tokenState.refreshCount}` : ''}
             </span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-[var(--color-on-surface-variant)] tabular-nums">
@@ -355,18 +352,24 @@ export function HomeScreen({
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {discoveredMenu.map((link) => (
-            <button
-              key={link.url + link.title}
-              type="button"
-              onClick={() => onOpenPortalUrl(link.url, 'nakal')}
-              className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-surface)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
-            >
-              {link.title}
-            </button>
-          ))}
-        </div>
+        {discoveredMenu.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {discoveredMenu.map((link) => (
+              <button
+                key={link.url + link.title}
+                type="button"
+                onClick={() => onOpenPortalUrl(link.url, 'nakal')}
+                className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-surface)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+              >
+                {link.title}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2.5 text-xs text-[var(--color-on-surface-variant)]">
+            {isMenuLoading ? strings.liveMenuLoading : menuError || strings.liveMenuError}
+          </div>
+        )}
       </section>
 
       {/* Recent Vault PDFs */}

@@ -20,6 +20,7 @@ import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -140,9 +141,19 @@ object PortalPdfEngine {
         mimeType: String?
     ): Result<Triple<File, String, Long>> = withContext(Dispatchers.IO) {
         runCatching {
-            val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
+            val parsedUrl = url.toHttpUrlOrNull() ?: error("Unsupported download URL scheme")
+            val host = parsedUrl.host.lowercase()
+            val allowedHost = host == "jamabandi.nic.in" ||
+                host.endsWith(".jamabandi.nic.in") ||
+                host == "nic.in" ||
+                host.endsWith(".nic.in") ||
+                host == "haryana.gov.in" ||
+                host.endsWith(".haryana.gov.in")
+            if (!allowedHost) error("Blocked untrusted download host: $host")
+
+            val cookies = CookieManager.getInstance().getCookie(parsedUrl.toString()).orEmpty()
             val requestBuilder = Request.Builder()
-                .url(url)
+                .url(parsedUrl)
                 .header("User-Agent", userAgent)
             if (cookies.isNotBlank()) {
                 requestBuilder.header("Cookie", cookies)

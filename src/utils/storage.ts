@@ -27,20 +27,6 @@ const DEFAULT_PREFS: AppPreferences = {
   syncTokenTimerSeconds: 120,
 };
 
-const DEFAULT_PRESETS: PlotPreset[] = [
-  {
-    id: 'preset_demo_palwal',
-    label: 'Alapur Ancestral Plot',
-    district: 'Palwal (पलवल)',
-    tehsil: 'Palwal (पलवल)',
-    village: 'Alapur (अलापुर)',
-    khewatNumber: '42',
-    khasraNumber: '12//4/1',
-    ownerName: 'Rajeev Sharma',
-    createdAtMillis: 1765000000000,
-  },
-];
-
 function safeReadJson<T>(key: string, fallback: T): T {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return fallback;
@@ -66,8 +52,8 @@ export function loadPreferences(): AppPreferences {
   return {
     language: raw.language === 'hi' ? 'hi' : 'en',
     theme: raw.theme === 'dark' ? 'dark' : 'light',
-    desktopViewport: raw.desktopViewport ?? DEFAULT_PREFS.desktopViewport,
-    webPortalEnabled: raw.webPortalEnabled ?? DEFAULT_PREFS.webPortalEnabled,
+    desktopViewport: typeof raw.desktopViewport === 'boolean' ? raw.desktopViewport : DEFAULT_PREFS.desktopViewport,
+    webPortalEnabled: typeof raw.webPortalEnabled === 'boolean' ? raw.webPortalEnabled : DEFAULT_PREFS.webPortalEnabled,
     syncTokenTimerSeconds:
       typeof raw.syncTokenTimerSeconds === 'number'
         ? clampSyncTokenTimerSeconds(raw.syncTokenTimerSeconds)
@@ -80,8 +66,15 @@ export function savePreferences(prefs: AppPreferences): void {
 }
 
 export function loadVaultRecords(): SavedRecord[] {
-  const list = safeReadJson<SavedRecord[]>(STORAGE_KEYS.RECORDS, []);
-  return Array.isArray(list) ? list : [];
+  const list = safeReadJson<unknown>(STORAGE_KEYS.RECORDS, []);
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (item): item is SavedRecord =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as SavedRecord).id === 'string' &&
+      typeof (item as SavedRecord).title === 'string',
+  );
 }
 
 export function saveVaultRecords(records: SavedRecord[]): void {
@@ -89,12 +82,16 @@ export function saveVaultRecords(records: SavedRecord[]): void {
 }
 
 export function loadPlotPresets(): PlotPreset[] {
-  const stored = safeReadJson<PlotPreset[] | null>(STORAGE_KEYS.PRESETS, null);
-  if (stored === null) {
-    saveVaultSafePresets(DEFAULT_PRESETS);
-    return DEFAULT_PRESETS;
-  }
-  return Array.isArray(stored) ? stored : [];
+  const stored = safeReadJson<unknown>(STORAGE_KEYS.PRESETS, []);
+  if (!Array.isArray(stored)) return [];
+  return stored.filter(
+    (item): item is PlotPreset =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as PlotPreset).id === 'string' &&
+      typeof (item as PlotPreset).label === 'string' &&
+      (item as PlotPreset).id !== 'preset_demo_palwal',
+  );
 }
 
 export function saveVaultSafePresets(presets: PlotPreset[]): void {

@@ -26,7 +26,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
       return;
     }
     onSave({
-      label: label.trim() || village.trim() || 'Saved Plot',
+      label: label.trim() || village.trim() || khewat.trim() || khasra.trim() || 'Saved Plot',
       district: district.trim(),
       tehsil: tehsil.trim(),
       village: village.trim(),
@@ -69,7 +69,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="e.g. Palwal Agricultural Land"
+              placeholder={strings.presetLabelHint}
               className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
             />
           </div>
@@ -84,7 +84,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
                 type="text"
                 value={district}
                 onChange={(e) => setDistrict(e.target.value)}
-                placeholder="Palwal"
+                placeholder={strings.districtLabel}
                 className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none"
               />
             </div>
@@ -97,7 +97,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
                 type="text"
                 value={tehsil}
                 onChange={(e) => setTehsil(e.target.value)}
-                placeholder="Hodal"
+                placeholder={strings.tehsilLabel}
                 className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none"
               />
             </div>
@@ -112,7 +112,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
               type="text"
               value={village}
               onChange={(e) => setVillage(e.target.value)}
-              placeholder="Alapur"
+              placeholder={strings.villageLabel}
               className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none"
             />
           </div>
@@ -127,7 +127,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
                 type="text"
                 value={khewat}
                 onChange={(e) => setKhewat(e.target.value)}
-                placeholder="42"
+                placeholder={strings.khewatLabel}
                 className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none"
               />
             </div>
@@ -140,7 +140,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
                 type="text"
                 value={khasra}
                 onChange={(e) => setKhasra(e.target.value)}
-                placeholder="12//4/1"
+                placeholder={strings.khasraLabel}
                 className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none"
               />
             </div>
@@ -155,7 +155,7 @@ export function PlotPresetModal({ strings, onClose, onSave }: PlotPresetModalPro
               type="text"
               value={owner}
               onChange={(e) => setOwner(e.target.value)}
-              placeholder="Rajeev Sharma"
+              placeholder={strings.ownerNameLabel}
               className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none"
             />
           </div>

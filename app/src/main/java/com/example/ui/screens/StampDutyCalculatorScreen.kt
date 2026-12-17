@@ -358,7 +358,14 @@ fun calculateHaryanaRegFee(propertyValue: Long): Long = when {
     propertyValue <= 1_000_000L -> 5_000L
     propertyValue <= 2_000_000L -> 10_000L
     propertyValue <= 2_500_000L -> 12_500L
-    else -> 15_000L
+    propertyValue <= 3_000_000L -> 15_000L
+    propertyValue <= 4_000_000L -> 20_000L
+    propertyValue <= 5_000_000L -> 25_000L
+    propertyValue <= 6_000_000L -> 30_000L
+    propertyValue <= 7_000_000L -> 35_000L
+    propertyValue <= 8_000_000L -> 40_000L
+    propertyValue <= 9_000_000L -> 45_000L
+    else -> 50_000L
 }
 
 private fun sanitizeDecimalInput(raw: String): String {

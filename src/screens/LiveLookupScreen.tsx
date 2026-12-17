@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  CloudOff,
   Copy,
   Download,
   ExternalLink,
@@ -26,6 +27,7 @@ import { formatCountdownMmSs } from '../utils/calculator.ts';
 interface LiveLookupScreenProps {
   strings: AppStrings;
   sectionId: PortalSectionId;
+  targetUrl: string;
   page: NativePortalPage | null;
   selectValues: Record<string, string>;
   radioValues: Record<string, string>;
@@ -55,6 +57,7 @@ interface LiveLookupScreenProps {
 export function LiveLookupScreen({
   strings,
   sectionId,
+  targetUrl,
   page,
   selectValues,
   radioValues,
@@ -80,7 +83,12 @@ export function LiveLookupScreen({
   onApplyPreset,
   onOpenTimerSettings,
 }: LiveLookupScreenProps) {
-  const [tableFilter, setTableFilter] = useState('');
+  const filterScopeKey = `${sectionId}::${page?.currentUrl ?? ''}`;
+  const [filterState, setFilterState] = useState<{ scope: string; text: string }>({
+    scope: filterScopeKey,
+    text: '',
+  });
+  const tableFilter = filterState.scope === filterScopeKey ? filterState.text : '';
 
   const nativeModules = PORTAL_MODULES.filter((m) => m.supportsNativeFetcher);
   const nonCaptchaTextFields = page?.textFields.filter((f) => !f.isCaptchaField) ?? [];
@@ -182,16 +190,11 @@ export function LiveLookupScreen({
             <div>
               <div className="text-sm font-bold text-[var(--color-on-primary-container)]">
                 {page?.pageTitle || strings.lookupLiveBadge}
-                {page?.isSimulated && (
-                  <span className="ml-2 text-xs font-medium opacity-80">
-                    · {strings.lookupSandboxBadge}
-                  </span>
-                )}
               </div>
               <div className="tabular-nums mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-on-primary-container)]/90">
                 <span>
-                  {strings.captchaTokenLabel}: {page?.captchaRefreshToken || tokenState.token} (#
-                  {tokenState.refreshCount})
+                  {strings.captchaTokenLabel}: {page?.captchaRefreshToken || tokenState.token}
+                  {tokenState.refreshCount > 0 ? ` (#${tokenState.refreshCount})` : ''}
                 </span>
                 {page && page.fetchDurationMs > 0 && <span>{(page.fetchDurationMs / 1000).toFixed(2)}s</span>}
                 <button
@@ -233,21 +236,80 @@ export function LiveLookupScreen({
         </div>
       )}
 
-      {/* Server Error / Notice */}
-      {(errorMessage || page?.serverNotice) && (
+      {/* Unreachable / Offline Live Portal Card */}
+      {!isLoading && !page && errorMessage && (
+        <div
+          data-testid="lookup-offline-card"
+          className="space-y-4 rounded-2xl border border-[var(--color-error)]/35 bg-[var(--color-surface)] p-5"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--color-error-container)] text-[var(--color-on-error-container)]">
+              <CloudOff className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="font-display text-base font-bold text-[var(--color-on-surface)]">
+                {strings.lookupErrorTitle}
+              </h2>
+              <p className="text-xs font-medium text-[var(--color-error)]">{errorMessage}</p>
+              <p className="text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+                {strings.lookupNetworkNote}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              data-testid="lookup-retry-btn"
+              onClick={onReloadPage}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{strings.retryConnection}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onResetSessionToken}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--color-primary)]" />
+              <span>{strings.resetSessionTokenAction}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenInWebPortal(targetUrl, sectionId)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
+            >
+              <span>{strings.lookupErrorFallbackCta}</span>
+            </button>
+            <a
+              href={targetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{strings.portalOpenExternal}</span>
+            </a>
+          </div>
+        </div>
+      )}
+
+      {/* Server Error / Notice when a page is loaded */}
+      {page && (errorMessage || page.serverNotice) && (
         <div
           className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs leading-relaxed ${
-            errorMessage || (page?.serverNotice && page.serverNotice.toLowerCase().includes('invalid'))
+            errorMessage || (page.serverNotice && page.serverNotice.toLowerCase().includes('invalid'))
               ? 'border-[var(--color-error)]/40 bg-[var(--color-error-container)] text-[var(--color-on-error-container)]'
               : 'border-[var(--color-secondary)]/30 bg-[var(--color-secondary-container)] text-[var(--color-on-secondary-container)]'
           }`}
         >
-          {page?.tables && page.tables.length > 0 ? (
+          {page.tables && page.tables.length > 0 ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           ) : (
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           )}
-          <span>{errorMessage || page?.serverNotice}</span>
+          <span>{errorMessage || page.serverNotice}</span>
         </div>
       )}
 
@@ -347,7 +409,7 @@ export function LiveLookupScreen({
           )}
 
           {/* Captcha Box & Captcha Input */}
-          {(page.captchaImageDataUrl || captchaFields.length > 0) && (
+          {(page.captchaImageDataUrl || page.captchaTextPrompt || captchaFields.length > 0) && (
             <div className="space-y-3 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
@@ -366,9 +428,13 @@ export function LiveLookupScreen({
                     data-testid="lookup-captcha-img"
                     className="h-12 rounded-lg border border-[var(--color-outline)] bg-white p-1"
                   />
+                ) : page.captchaTextPrompt ? (
+                  <div className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3.5 py-2 font-mono text-sm font-bold tracking-wider text-[var(--color-primary)]">
+                    {page.captchaTextPrompt}
+                  </div>
                 ) : (
                   <span className="text-xs text-[var(--color-on-surface-variant)]">
-                    Captcha image unavailable — tap Refresh Captcha
+                    {strings.lookupCaptchaUnavailable}
                   </span>
                 )}
 
@@ -377,32 +443,35 @@ export function LiveLookupScreen({
                   data-testid="lookup-refresh-captcha-btn"
                   onClick={onRefreshCaptcha}
                   disabled={isPostingBack}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>{strings.lookupCaptchaRefresh}</span>
                 </button>
               </div>
 
-              {captchaFields.map((cf) => (
-                <div key={cf.name} className="max-w-sm">
-                  <label
-                    htmlFor="lookup-captcha-input"
-                    className="mb-1 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
-                  >
-                    {strings.lookupCaptchaInputHint}
-                  </label>
-                  <input
-                    id="lookup-captcha-input"
-                    data-testid="lookup-captcha-input"
-                    type="text"
-                    value={textValues[cf.name] ?? ''}
-                    onChange={(e) => onTextChange(cf.name, e.target.value)}
-                    placeholder={cf.placeholder}
-                    className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-sm font-semibold tracking-widest uppercase text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
-                  />
-                </div>
-              ))}
+              {captchaFields.map((cf, idx) => {
+                const capDomId = `lookup-captcha-input-${idx}`;
+                return (
+                  <div key={cf.name} className="max-w-sm">
+                    <label
+                      htmlFor={capDomId}
+                      className="mb-1 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
+                    >
+                      {strings.lookupCaptchaInputHint}
+                    </label>
+                    <input
+                      id={capDomId}
+                      data-testid={idx === 0 ? 'lookup-captcha-input' : `lookup-captcha-input-${idx}`}
+                      type="text"
+                      value={textValues[cf.name] ?? ''}
+                      onChange={(e) => onTextChange(cf.name, e.target.value)}
+                      placeholder={cf.placeholder}
+                      className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-sm font-semibold tracking-widest text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -430,6 +499,29 @@ export function LiveLookupScreen({
         </div>
       )}
 
+      {/* Actionable Portal Document Links */}
+      {page && page.actionLinks.length > 0 && (
+        <section className="space-y-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--color-primary)]">
+            {strings.lookupActionLinksTitle}
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            {page.actionLinks.map((lnk) => (
+              <a
+                key={lnk.url + lnk.label}
+                href={lnk.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+              >
+                <ExternalLink className="h-3 w-3 text-[var(--color-primary)]" />
+                <span>{lnk.label}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Results Section */}
       {page && page.tables.length > 0 ? (
         <section className="space-y-4">
@@ -441,7 +533,7 @@ export function LiveLookupScreen({
               <input
                 type="text"
                 value={tableFilter}
-                onChange={(e) => setTableFilter(e.target.value)}
+                onChange={(e) => setFilterState({ scope: filterScopeKey, text: e.target.value })}
                 placeholder={strings.lookupSearchFilterHint}
                 className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs focus:border-[var(--color-primary)] focus:outline-none"
               />

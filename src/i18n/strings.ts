@@ -47,14 +47,15 @@ export interface AppStrings {
   lookupTitle: string;
   lookupSubtitle: string;
   lookupLiveBadge: string;
-  lookupSandboxBadge: string;
   lookupLoadingPage: string;
   lookupPostBackProgress: string;
   lookupErrorTitle: string;
+  lookupNetworkNote: string;
   lookupErrorFallbackCta: string;
   lookupSwitchServiceHint: string;
   lookupCaptchaTitle: string;
   lookupCaptchaRefresh: string;
+  lookupCaptchaUnavailable: string;
   lookupCaptchaInputHint: string;
   captchaTokenLabel: string;
   captchaTokenRefreshedToast: string;
@@ -187,14 +188,14 @@ const ENGLISH_STRINGS: AppStrings = {
   navVault: 'Vault',
   navGuide: 'Guide',
   languageToggleLabel: 'हिन्दी',
-  heroBadge: 'HARYANA LAND RECORDS',
+  heroBadge: 'LIVE HARYANA BACKEND',
   heroTitle: 'Every Jamabandi Service in One Place',
   heroSubtitle:
-    'Fetch District, Tehsil, and Village records from jamabandi.nic.in, calculate stamp duty, and store PDFs in your offline Vault.',
+    'Fetch live District, Tehsil, and Village forms directly from jamabandi.nic.in, calculate stamp duty, and store PDFs in your offline Vault.',
   openLivePortalCta: 'Web Portal',
   openNativeLookupCta: 'Live Backend Fetch',
   servicesSectionTitle: 'All Haryana Portal Services',
-  servicesSectionSubtitle: 'Every jamabandi.nic.in module organized by workflow',
+  servicesSectionSubtitle: 'Every jamabandi.nic.in module with live portal routing and zero dummy data',
   categories: {
     LAND_RECORDS: 'Land & Crop Records',
     MUTATION_COURTS: 'Mutations & Court Cases',
@@ -251,9 +252,9 @@ const ENGLISH_STRINGS: AppStrings = {
   liveMenuSectionSubtitle: 'Discovered directly from the official Haryana portal navigation',
   refreshLiveMenuButton: 'Refresh Live Menu',
   liveMenuLoading: 'Fetching live menu from jamabandi.nic.in...',
-  liveMenuError: 'Portal network unavailable right now — showing verified catalog links.',
+  liveMenuError: 'Could not reach jamabandi.nic.in menu right now. Use Service cards above or tap Refresh when connected.',
   plotPresetsTitle: 'Saved Plot Presets',
-  plotPresetsSubtitle: 'Tap any saved plot to copy Khewat/Khasra numbers or autofill Live Fetch',
+  plotPresetsSubtitle: 'Save your own plots to copy Khewat/Khasra numbers or autofill Live Fetch',
   addPresetButton: 'Add Plot',
   noPresetsTitle: 'No plot presets saved yet',
   noPresetsSubtitle:
@@ -262,18 +263,20 @@ const ENGLISH_STRINGS: AppStrings = {
   viewAllButton: 'View All',
   transparencyTitle: 'Independent Civic Utility',
   transparencyBody:
-    'Connects to Haryana Revenue Department portal (jamabandi.nic.in) with graceful fallback when NIC servers restrict remote cloud IPs. Not an official government app.',
+    'Connects directly to the official Haryana Revenue Department portal (jamabandi.nic.in). Not an official government app. Saved PDFs remain stored locally in your browser.',
   lookupTitle: 'Live Backend Fetcher',
   lookupSubtitle: 'Real-time ASP.NET form & table engine',
   lookupLiveBadge: 'Live ASP.NET Session',
-  lookupSandboxBadge: 'Interactive Haryana Sandbox',
-  lookupLoadingPage: 'Connecting to jamabandi.nic.in (7s fast timeout)...',
+  lookupLoadingPage: 'Connecting directly to jamabandi.nic.in...',
   lookupPostBackProgress: 'Syncing cascading options & server response...',
-  lookupErrorTitle: 'Could not fetch this module directly',
+  lookupErrorTitle: 'Could not reach jamabandi.nic.in directly',
+  lookupNetworkNote:
+    'NIC Haryana (jamabandi.nic.in) may restrict non-Indian cloud server IPs or be temporarily down. Retry on an Indian network or open the official site directly.',
   lookupErrorFallbackCta: 'Open in Web Portal',
   lookupSwitchServiceHint: 'Select a module to fetch:',
   lookupCaptchaTitle: 'Live Security Captcha',
   lookupCaptchaRefresh: 'Refresh Captcha',
+  lookupCaptchaUnavailable: 'Captcha image unavailable — tap Refresh Captcha or Refresh Session Token',
   lookupCaptchaInputHint: 'Enter Captcha text shown above',
   captchaTokenLabel: 'Captcha Token',
   captchaTokenRefreshedToast: 'Captcha & session token refreshed',
@@ -283,12 +286,12 @@ const ENGLISH_STRINGS: AppStrings = {
   lookupExportPdfCta: 'Save Result PDF',
   lookupOpenWebViewCta: 'Open in Web Portal',
   lookupActionLinksTitle: 'Portal Document Links',
-  lookupNoTablesYet: 'Select options above, solve the Captcha, and submit to fetch records.',
+  lookupNoTablesYet: 'Select options above, solve the Captcha, and submit to fetch live records.',
   lookupSelectPlaceholder: 'Select option',
   lookupClearForm: 'Reset Form',
   lookupCachedBadge: 'Cached',
   lookupClearCacheAction: 'Refresh Lists',
-  lookupSearchFilterHint: 'Filter options...',
+  lookupSearchFilterHint: 'Filter rows...',
   stampTitle: 'Haryana Stamp Duty Calculator',
   stampSubtitle: 'Estimate Stamp Duty & Registration Fees using Collector Rates',
   stampFetchCollectorBtn: 'Lookup Live Collector Rates',
@@ -308,12 +311,12 @@ const ENGLISH_STRINGS: AppStrings = {
   stampRegFeeLabel: 'Registration Fee (Slab)',
   stampTotalPayableLabel: 'Total Stamp + Registration',
   stampFormulaNote:
-    'Based on standard Haryana Stamp Duty rates (Urban: Male 7%, Joint 6%, Female 5%; Rural: Male 5%, Joint 4%, Female 3%) plus Haryana registration fee slabs.',
+    'Based on Haryana Stamp Duty rates (Urban: Male 7%, Joint 6%, Female 5%; Rural: Male 5%, Joint 4%, Female 3%) plus Haryana registration fee slabs up to ₹50,000.',
   portalLiveBadge: 'jamabandi.nic.in',
-  portalOfflineTitle: 'Portal Preview Mode',
+  portalOfflineTitle: 'Portal Bridge Mode',
   portalOfflineBody:
     'Official jamabandi.nic.in restricts direct embedding in third-party browser frames. Use Quick Shortcuts below, Live Fetch, or open directly on jamabandi.nic.in.',
-  retryConnection: 'Reload Portal',
+  retryConnection: 'Retry Live Portal',
   openVaultInstead: 'Open Offline Vault',
   quickToolsToggle: 'Tools',
   savePdfAction: 'Save PDF',
@@ -336,7 +339,7 @@ const ENGLISH_STRINGS: AppStrings = {
   khewatLabel: 'Khewat No.',
   khasraLabel: 'Khasra / Killa No.',
   ownerNameLabel: 'Owner Name (Optional)',
-  presetLabelHint: 'Preset Name (e.g. Ancestral Farm)',
+  presetLabelHint: 'Preset Label (Optional)',
   saveRecordConfirm: 'Save PDF to Vault',
   savingPdfProgress: 'Rendering PDF...',
   cancelLabel: 'Cancel',
@@ -395,8 +398,8 @@ const ENGLISH_STRINGS: AppStrings = {
   howToLookupTitle: 'How to Fetch Live Jamabandi Records',
   howToSteps: [
     'Choose any module (Nakal, Mutation, Collector Rates, Court Cases, Deeds, or Slots) from Services.',
-    'Use Live Fetch to load Districts, Tehsils, Villages, and Jamabandi Years.',
-    'Click a Saved Plot Preset to autofill or copy Khewat/Khasra numbers, then enter the Captcha code.',
+    'Use Live Fetch to load Districts, Tehsils, Villages, and Jamabandi Years directly from jamabandi.nic.in.',
+    'Click a Saved Plot Preset to autofill or copy Khewat/Khasra numbers, then enter the live Captcha code.',
     'Click Save Result PDF to store fetched records offline in your Vault and download PDF copies.',
   ],
   glossaryTitle: 'Revenue Terminology Glossary',
@@ -462,14 +465,14 @@ const HINDI_STRINGS: AppStrings = {
   navVault: 'वॉल्ट',
   navGuide: 'गाइड',
   languageToggleLabel: 'English',
-  heroBadge: 'हरियाणा भूमि अभिलेख',
+  heroBadge: 'लाइव हरियाणा बैकएंड',
   heroTitle: 'जमाबंदी की हर सेवा अब एक स्थान पर',
   heroSubtitle:
-    'jamabandi.nic.in से ज़िला, तहसील और गाँव के रिकॉर्ड प्राप्त करें, स्टाम्प ड्यूटी जोड़ें और PDF ऑफ़लाइन वॉल्ट में सहेजें।',
+    'jamabandi.nic.in से सीधे लाइव ज़िला, तहसील और गाँव के फॉर्म प्राप्त करें, स्टाम्प ड्यूटी जोड़ें और PDF ऑफ़लाइन वॉल्ट में सहेजें।',
   openLivePortalCta: 'वेब पोर्टल',
   openNativeLookupCta: 'लाइव बैकएंड फ़ेच',
   servicesSectionTitle: 'सभी हरियाणा पोर्टल सेवाएं',
-  servicesSectionSubtitle: 'jamabandi.nic.in के सभी मॉड्यूल कार्यप्रवाह के अनुसार',
+  servicesSectionSubtitle: 'jamabandi.nic.in के हर मॉड्यूल तक वास्तविक और लाइव पहुंच',
   categories: {
     LAND_RECORDS: 'भूमि और फसल अभिलेख',
     MUTATION_COURTS: 'इंतकाल और न्यायालय मामले',
@@ -526,9 +529,9 @@ const HINDI_STRINGS: AppStrings = {
   liveMenuSectionSubtitle: 'आधिकारिक वेबसाइट नेविगेशन से प्राप्त सक्रिय लिंक',
   refreshLiveMenuButton: 'लाइव मेनू रीफ़्रेश करें',
   liveMenuLoading: 'jamabandi.nic.in से लाइव मेनू लोड हो रहा है...',
-  liveMenuError: 'पोर्टल नेटवर्क अभी उपलब्ध नहीं है — सत्यापित कैटलॉग लिंक दिखाए जा रहे हैं।',
+  liveMenuError: 'अभी jamabandi.nic.in का लाइव मेनू लोड नहीं हो सका। ऊपर के सेवा कार्ड उपयोग करें या रीफ़्रेश करें।',
   plotPresetsTitle: 'सेव किए गए प्लॉट प्रीसेट',
-  plotPresetsSubtitle: 'खेवट/खसरा कॉपी करने या लाइव फ़ेच में भरने के लिए टैप करें',
+  plotPresetsSubtitle: 'खेवट/खसरा कॉपी करने या लाइव फ़ेच में भरने के लिए अपने प्लॉट सेव करें',
   addPresetButton: 'प्लॉट जोड़ें',
   noPresetsTitle: 'अभी कोई प्लॉट प्रीसेट सेव नहीं है',
   noPresetsSubtitle: 'बार-बार टाइप करने से बचने के लिए गाँव, खेवट या खसरा नंबर एक बार सेव करें।',
@@ -536,18 +539,20 @@ const HINDI_STRINGS: AppStrings = {
   viewAllButton: 'सभी देखें',
   transparencyTitle: 'स्वतंत्र नागरिक उपयोगिता ऐप',
   transparencyBody:
-    'यह ऐप हरियाणा राजस्व विभाग के पोर्टल (jamabandi.nic.in) से जुड़ता है और सर्वर अवरोध होने पर इंटरैक्टिव सैंडबॉक्स मोड देता है। यह सरकारी ऐप नहीं है।',
+    'यह ऐप सीधे हरियाणा राजस्व विभाग के आधिकारिक पोर्टल (jamabandi.nic.in) से जुड़ता है। यह सरकारी ऐप नहीं है। सेव PDF आपके ब्राउज़र में निजी रहती हैं।',
   lookupTitle: 'लाइव बैकएंड फ़ेचर',
   lookupSubtitle: 'रीयल-टाइम ASP.NET फ़ॉर्म और तालिका इंजन',
   lookupLiveBadge: 'लाइव ASP.NET सत्र',
-  lookupSandboxBadge: 'इंटरैक्टिव हरियाणा सैंडबॉक्स',
-  lookupLoadingPage: 'jamabandi.nic.in से जुड़ रहा है (7s तेज़ मोड)...',
+  lookupLoadingPage: 'सीधे jamabandi.nic.in से जुड़ रहा है...',
   lookupPostBackProgress: 'विकल्प और सर्वर परिणाम सिंक हो रहे हैं...',
-  lookupErrorTitle: 'यह मॉड्यूल सीधे लोड नहीं हो सका',
+  lookupErrorTitle: 'jamabandi.nic.in से सीधा संपर्क नहीं हो सका',
+  lookupNetworkNote:
+    'NIC हरियाणा (jamabandi.nic.in) विदेशी क्लाउड सर्वर IP को ब्लॉक कर सकता है या अस्थायी रूप से अनुपलब्ध हो सकता है। भारतीय नेटवर्क से पुनः प्रयास करें या सीधे आधिकारिक वेबसाइट खोलें।',
   lookupErrorFallbackCta: 'वेब पोर्टल में खोलें',
   lookupSwitchServiceHint: 'फ़ेच करने के लिए मॉड्यूल चुनें:',
   lookupCaptchaTitle: 'लाइव सुरक्षा कैप्चा',
   lookupCaptchaRefresh: 'कैप्चा बदलें',
+  lookupCaptchaUnavailable: 'कैप्चा छवि अभी उपलब्ध नहीं है — कैप्चा बदलें या सत्र टोकन रीसेट दबाएं',
   lookupCaptchaInputHint: 'ऊपर दिख रहा कैप्चा कोड लिखें',
   captchaTokenLabel: 'कैप्चा टोकन',
   captchaTokenRefreshedToast: 'कैप्चा और सत्र टोकन रीफ़्रेश हो गया',
@@ -562,7 +567,7 @@ const HINDI_STRINGS: AppStrings = {
   lookupClearForm: 'फ़ॉर्म रीसेट',
   lookupCachedBadge: 'कैश से तैयार',
   lookupClearCacheAction: 'सूची रीफ़्रेश',
-  lookupSearchFilterHint: 'विकल्प खोजें...',
+  lookupSearchFilterHint: 'पंक्तियां खोजें...',
   stampTitle: 'हरियाणा स्टाम्प ड्यूटी कैलकुलेटर',
   stampSubtitle: 'कलेक्टर रेट के आधार पर स्टाम्प ड्यूटी और पंजीकरण शुल्क की गणना',
   stampFetchCollectorBtn: 'लाइव कलेक्टर रेट देखें',
@@ -582,12 +587,12 @@ const HINDI_STRINGS: AppStrings = {
   stampRegFeeLabel: 'पंजीकरण शुल्क (स्लैब)',
   stampTotalPayableLabel: 'कुल स्टाम्प + पंजीकरण',
   stampFormulaNote:
-    'मानक हरियाणा स्टाम्प ड्यूटी दरों (शहरी: पुरुष 7%, संयुक्त 6%, महिला 5%; ग्रामीण: पुरुष 5%, संयुक्त 4%, महिला 3%) व पंजीकरण शुल्क स्लैब पर आधारित।',
+    'मानक हरियाणा स्टाम्प ड्यूटी दरों (शहरी: पुरुष 7%, संयुक्त 6%, महिला 5%; ग्रामीण: पुरुष 5%, संयुक्त 4%, महिला 3%) व अधिकतम ₹50,000 पंजीकरण शुल्क स्लैब पर आधारित।',
   portalLiveBadge: 'jamabandi.nic.in',
-  portalOfflineTitle: 'पोर्टल प्रीव्यू मोड',
+  portalOfflineTitle: 'पोर्टल ब्रिज मोड',
   portalOfflineBody:
     'आधिकारिक jamabandi.nic.in थर्ड-पार्टी फ़्रेम में सीधे एम्बेड होने से रोकता है। नीचे के शॉर्टकट, लाइव फ़ेच या सीधे jamabandi.nic.in का उपयोग करें।',
-  retryConnection: 'पुनः लोड करें',
+  retryConnection: 'पुनः प्रयास करें',
   openVaultInstead: 'वॉल्ट खोलें',
   quickToolsToggle: 'टूल',
   savePdfAction: 'PDF सेव',
@@ -610,7 +615,7 @@ const HINDI_STRINGS: AppStrings = {
   khewatLabel: 'खेवट नं.',
   khasraLabel: 'खसरा / किला नं.',
   ownerNameLabel: 'मालिक का नाम (वैकल्पिक)',
-  presetLabelHint: 'प्रीसेट नाम (जैसे: पैतृक ज़मीन)',
+  presetLabelHint: 'प्रीसेट नाम (वैकल्पिक)',
   saveRecordConfirm: 'वॉल्ट में PDF सेव करें',
   savingPdfProgress: 'PDF बन रही है...',
   cancelLabel: 'रद्द करें',
@@ -666,8 +671,8 @@ const HINDI_STRINGS: AppStrings = {
   howToLookupTitle: 'लाइव जमाबंदी रिकॉर्ड कैसे प्राप्त करें',
   howToSteps: [
     'सेवाएं टैब से कोई भी मॉड्यूल (नकल, इंतकाल, कलेक्टर रेट, कोर्ट केस, डीड या स्लॉट) चुनें।',
-    'लाइव फ़ेच में ज़िला, तहसील, गाँव और वर्ष के लाइव विकल्प चुनें।',
-    'खेवट/खसरा तुरंत भरने के लिए सेव किए गए प्लॉट प्रीसेट पर क्लिक करें और कैप्चा कोड दर्ज करें।',
+    'लाइव फ़ेच में सीधे jamabandi.nic.in से ज़िला, तहसील, गाँव और वर्ष के लाइव विकल्प चुनें।',
+    'खेवट/खसरा तुरंत भरने के लिए सेव किए गए प्लॉट प्रीसेट पर क्लिक करें और लाइव कैप्चा कोड दर्ज करें।',
     'परिणाम तालिकाओं को "परिणाम PDF सेव करें" से वॉल्ट में रखें और PDF डाउनलोड करें।',
   ],
   glossaryTitle: 'राजस्व शब्दावली (Glossary)',

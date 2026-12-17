@@ -22,7 +22,10 @@ class ExampleUnitTest {
         assertEquals(5_000L, calculateHaryanaRegFee(750_000L))
         assertEquals(10_000L, calculateHaryanaRegFee(1_800_000L))
         assertEquals(12_500L, calculateHaryanaRegFee(2_500_000L))
-        assertEquals(15_000L, calculateHaryanaRegFee(6_500_000L))
+        assertEquals(15_000L, calculateHaryanaRegFee(3_000_000L))
+        assertEquals(25_000L, calculateHaryanaRegFee(5_000_000L))
+        assertEquals(35_000L, calculateHaryanaRegFee(6_500_000L))
+        assertEquals(50_000L, calculateHaryanaRegFee(9_500_000L))
     }
 
     @Test

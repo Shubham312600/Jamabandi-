@@ -387,14 +387,15 @@ object AspNetPortalClient {
                     ) {
                         return@forEach
                     }
-                    if (!absUrl.startsWith("http", ignoreCase = true)) return@forEach
-                    val lowerUrl = absUrl.lowercase()
-                    if (!lowerUrl.contains("jamabandi.nic.in") &&
-                        !lowerUrl.contains("halris") &&
-                        !lowerUrl.contains("haris") &&
-                        !lowerUrl.contains("haryana.gov.in") &&
-                        !lowerUrl.contains("nic.in")
-                    ) {
+                    val parsedMenuUrl = absUrl.toHttpUrlOrNull() ?: return@forEach
+                    val menuHost = parsedMenuUrl.host.lowercase()
+                    val isOfficialHost = menuHost == "jamabandi.nic.in" ||
+                        menuHost.endsWith(".jamabandi.nic.in") ||
+                        menuHost == "nic.in" ||
+                        menuHost.endsWith(".nic.in") ||
+                        menuHost == "haryana.gov.in" ||
+                        menuHost.endsWith(".haryana.gov.in")
+                    if (!isOfficialHost) {
                         return@forEach
                     }
                     if (seenUrls.add(absUrl)) {
@@ -546,9 +547,10 @@ object AspNetPortalClient {
     }
 
     private fun fetchImageBytesRaw(imageUrl: String, refererUrl: String): ByteArray? {
+        val parsedImageUrl = imageUrl.toHttpUrlOrNull() ?: return null
         val okBytes = runCatching {
             val request = Request.Builder()
-                .url(imageUrl)
+                .url(parsedImageUrl)
                 .header("User-Agent", DESKTOP_USER_AGENT)
                 .header("Referer", refererUrl)
                 .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")

@@ -75,6 +75,23 @@ export function PortalScreen({
 
   const quickSections: PortalSectionId[] = ['nakal', 'mutation', 'map', 'deed'];
 
+  const openCaptureModal = () => {
+    const defaultTitle =
+      activeSection === 'home'
+        ? 'Jamabandi Portal Record'
+        : strings.services[activeSection as Exclude<PortalSectionId, 'home'>]?.title ||
+          'Jamabandi Portal Record';
+    setTitle(defaultTitle);
+    setRecordType(getModuleMeta(activeSection).recordType);
+    setDistrict('');
+    setTehsil('');
+    setVillage('');
+    setKhewat('');
+    setKhasra('');
+    setOwner('');
+    setShowCaptureModal(true);
+  };
+
   const handleCaptureSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveManualRecord({
@@ -144,7 +161,7 @@ export function PortalScreen({
           <button
             type="button"
             data-testid="portal-save-pdf-btn"
-            onClick={() => setShowCaptureModal(true)}
+            onClick={openCaptureModal}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
           >
             <Download className="h-3.5 w-3.5" />
@@ -182,7 +199,8 @@ export function PortalScreen({
             {strings.copyToPasteHint}
           </span>
           {presets.map((p) => {
-            const tok = p.khasraNumber || p.khewatNumber || p.village;
+            const tok = p.khasraNumber || p.khewatNumber || p.village || p.ownerName;
+            if (!tok) return null;
             return (
               <button
                 key={p.id}

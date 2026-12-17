@@ -108,7 +108,6 @@ export interface NativePortalPage {
   tables: ParsedResultTable[];
   actionLinks: ParsedActionLink[];
   serverNotice: string | null;
-  isSimulated?: boolean;
 }
 
 export interface CaptchaTokenState {
@@ -151,13 +150,22 @@ export interface PlotPreset {
 
 export interface PortalMenuResponse {
   reachable: boolean;
-  isSimulated: boolean;
   links: DiscoveredMenuLink[];
   errorMessage?: string;
 }
 
 export interface PortalPageResponse {
+  reachable: boolean;
   sessionId: string;
-  page: NativePortalPage;
+  page: NativePortalPage | null;
   tokenState: CaptchaTokenState;
+  errorMessage?: string;
+}
+
+export interface PortalCaptchaResponse {
+  reachable: boolean;
+  sessionId: string;
+  captchaImageDataUrl: string | null;
+  tokenState: CaptchaTokenState;
+  errorMessage?: string;
 }

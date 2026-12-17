@@ -1,13 +1,12 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FormSubmitButton, PortalSectionId } from './src/shared/types.ts';
+import type { FormSubmitButton, NativePortalPage } from './src/shared/types.ts';
 import {
   buildTokenState,
   fetchCaptchaImageAsDataUrl,
   fetchLiveFormPage,
   fetchLivePortalMenu,
-  generateSandboxCaptchaCode,
   getOrCreateSession,
   nextCaptchaToken,
   PORTAL_HOME_URL,
@@ -16,11 +15,6 @@ import {
   submitLivePostBack,
   validatePortalUrl,
 } from './src/server/portalEngine.ts';
-import {
-  buildSandboxPage,
-  OFFLINE_DISCOVERED_MENU,
-  renderSandboxCaptchaSvgDataUrl,
-} from './src/server/portalSandbox.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,36 +22,55 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 
+function sanitizeFieldRecord(input: unknown): Record<string, string> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const entries = Object.entries(input as Record<string, unknown>).slice(0, 80);
+  const out: Record<string, string> = {};
+  for (const [k, v] of entries) {
+    if (typeof k === 'string' && typeof v === 'string' && k.length <= 200 && v.length <= 2000) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 // Simple health endpoint
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'jamabandi-companion', timestamp: Date.now() });
 });
 
-// Live menu discovery from jamabandi.nic.in with graceful fallback
+// Initialize or retrieve real server session token state
+app.get('/api/portal/session', (req, res) => {
+  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+  const { id, session } = getOrCreateSession(sessionId);
+  res.json({
+    sessionId: id,
+    tokenState: buildTokenState(session),
+  });
+});
+
+// Live menu discovery from jamabandi.nic.in (no fabricated fallback links)
 app.get('/api/portal/menu', async (_req, res) => {
   const result = await fetchLivePortalMenu();
   if (result.reachable && result.links.length > 0) {
     res.json({
       reachable: true,
-      isSimulated: false,
       links: result.links,
     });
     return;
   }
   res.json({
     reachable: false,
-    isSimulated: true,
-    links: OFFLINE_DISCOVERED_MENU,
+    links: [],
     errorMessage:
       result.errorMessage ||
-      'jamabandi.nic.in is unreachable from this server network. Showing verified Haryana portal catalog links.',
+      'jamabandi.nic.in is currently unreachable from this network. Check your connection or open the official service links below.',
   });
 });
 
-// Load an ASP.NET portal page (or sandbox fallback if jamabandi.nic.in blocks/times out)
+// Load an ASP.NET portal page directly from jamabandi.nic.in
 app.post('/api/portal/page', async (req, res) => {
-  const { sectionId = 'nakal', url = PORTAL_HOME_URL, sessionId } = req.body as {
-    sectionId?: PortalSectionId;
+  const { url = PORTAL_HOME_URL, sessionId } = (req.body || {}) as {
     url?: string;
     sessionId?: string;
   };
@@ -65,7 +78,7 @@ app.post('/api/portal/page', async (req, res) => {
 
   let safeUrl: string;
   try {
-    safeUrl = validatePortalUrl(url);
+    safeUrl = validatePortalUrl(typeof url === 'string' ? url : PORTAL_HOME_URL);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid portal URL' });
     return;
@@ -74,16 +87,21 @@ app.post('/api/portal/page', async (req, res) => {
   try {
     const page = await fetchLiveFormPage(session, safeUrl);
     res.json({
+      reachable: true,
       sessionId: id,
       page,
       tokenState: buildTokenState(session),
     });
-  } catch {
-    const sandboxPage = buildSandboxPage(sectionId, safeUrl, session);
+  } catch (err) {
     res.json({
+      reachable: false,
       sessionId: id,
-      page: sandboxPage,
+      page: null,
       tokenState: buildTokenState(session),
+      errorMessage:
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach jamabandi.nic.in from this server network.',
     });
   }
 });
@@ -92,38 +110,34 @@ app.post('/api/portal/page', async (req, res) => {
 app.post('/api/portal/postback', async (req, res) => {
   const {
     sessionId,
-    sectionId = 'nakal',
     page,
     eventTarget = '',
     eventArgument = '',
-    selectValues = {},
-    radioValues = {},
-    textValues = {},
+    selectValues,
+    radioValues,
+    textValues,
     submitButton = null,
     fetchCaptchaImage = false,
-    refreshCaptchaOnly = false,
-  } = req.body as {
+  } = (req.body || {}) as {
     sessionId?: string;
-    sectionId?: PortalSectionId;
-    page?: any;
+    page?: NativePortalPage;
     eventTarget?: string;
     eventArgument?: string;
-    selectValues?: Record<string, string>;
-    radioValues?: Record<string, string>;
-    textValues?: Record<string, string>;
+    selectValues?: unknown;
+    radioValues?: unknown;
+    textValues?: unknown;
     submitButton?: FormSubmitButton | null;
     fetchCaptchaImage?: boolean;
-    refreshCaptchaOnly?: boolean;
   };
 
-  if (!page || typeof page.currentUrl !== 'string') {
+  if (!page || typeof page !== 'object' || typeof page.currentUrl !== 'string') {
     res.status(400).json({ error: 'Missing page context for postback' });
     return;
   }
 
-  let safeUrl: string;
   try {
-    safeUrl = validatePortalUrl(page.currentUrl);
+    validatePortalUrl(page.currentUrl);
+    if (page.formActionUrl) validatePortalUrl(page.formActionUrl);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid portal URL' });
     return;
@@ -131,83 +145,127 @@ app.post('/api/portal/postback', async (req, res) => {
 
   const { id, session } = getOrCreateSession(sessionId);
 
-  if (page.isSimulated) {
-    const updated = buildSandboxPage(sectionId, safeUrl, session, {
-      selectValues,
-      radioValues,
-      textValues,
-      submitButton,
-      refreshCaptcha: Boolean(refreshCaptchaOnly),
-    });
-    res.json({
-      sessionId: id,
-      page: updated,
-      tokenState: buildTokenState(session),
-    });
-    return;
-  }
-
   try {
     const updated = await submitLivePostBack(session, page, {
-      eventTarget,
-      eventArgument,
-      selectValues,
-      radioValues,
-      textValues,
-      submitButton,
-      fetchCaptchaImage,
+      eventTarget: typeof eventTarget === 'string' ? eventTarget.slice(0, 200) : '',
+      eventArgument: typeof eventArgument === 'string' ? eventArgument.slice(0, 200) : '',
+      selectValues: sanitizeFieldRecord(selectValues),
+      radioValues: sanitizeFieldRecord(radioValues),
+      textValues: sanitizeFieldRecord(textValues),
+      submitButton:
+        submitButton && typeof submitButton === 'object' ? submitButton : null,
+      fetchCaptchaImage: Boolean(fetchCaptchaImage),
     });
     res.json({
+      reachable: true,
       sessionId: id,
       page: updated,
       tokenState: buildTokenState(session),
     });
-  } catch {
-    const fallback = buildSandboxPage(sectionId, safeUrl, session, {
-      selectValues,
-      radioValues,
-      textValues,
-      submitButton,
-      refreshCaptcha: Boolean(refreshCaptchaOnly),
-    });
+  } catch (err) {
     res.json({
+      reachable: false,
       sessionId: id,
-      page: fallback,
+      page: null,
       tokenState: buildTokenState(session),
+      errorMessage:
+        err instanceof Error
+          ? err.message
+          : 'jamabandi.nic.in postback failed or timed out.',
     });
   }
 });
 
 // Refresh CAPTCHA image for active session
 app.post('/api/portal/captcha', async (req, res) => {
-  const { sessionId, imageUrl, refererUrl = PORTAL_HOME_URL, isSimulated = true } = req.body as {
+  const {
+    sessionId,
+    imageUrl,
+    refererUrl = PORTAL_HOME_URL,
+    page,
+    selectValues,
+    radioValues,
+    textValues,
+  } = (req.body || {}) as {
     sessionId?: string;
     imageUrl?: string | null;
     refererUrl?: string;
-    isSimulated?: boolean;
+    page?: NativePortalPage;
+    selectValues?: unknown;
+    radioValues?: unknown;
+    textValues?: unknown;
   };
-  const { id, session } = getOrCreateSession(sessionId);
-  const token = nextCaptchaToken();
-  const tokenState = recordSessionTokenRefresh(session, token);
 
-  if (!isSimulated && imageUrl) {
+  let safeRef: string;
+  try {
+    safeRef = validatePortalUrl(typeof refererUrl === 'string' ? refererUrl : PORTAL_HOME_URL);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid referer URL' });
+    return;
+  }
+
+  const { id, session } = getOrCreateSession(sessionId);
+
+  // If the ASP.NET page exposes a __doPostBack refresh button/link, execute real postback
+  if (page && page.captchaRefreshTarget && typeof page.currentUrl === 'string') {
     try {
-      const safeRef = validatePortalUrl(refererUrl);
-      const dataUrl = await fetchCaptchaImageAsDataUrl(session, imageUrl, safeRef);
-      if (dataUrl) {
-        res.json({ sessionId: id, captchaImageDataUrl: dataUrl, tokenState });
-        return;
-      }
-    } catch {
-      // Fall through to sandbox captcha
+      validatePortalUrl(page.currentUrl);
+      const updated = await submitLivePostBack(session, page, {
+        eventTarget: page.captchaRefreshTarget,
+        eventArgument: page.captchaRefreshArgument || '',
+        selectValues: sanitizeFieldRecord(selectValues),
+        radioValues: sanitizeFieldRecord(radioValues),
+        textValues: sanitizeFieldRecord(textValues),
+        fetchCaptchaImage: true,
+      });
+      res.json({
+        reachable: true,
+        sessionId: id,
+        captchaImageDataUrl: updated.captchaImageDataUrl,
+        page: updated,
+        tokenState: buildTokenState(session),
+      });
+      return;
+    } catch (err) {
+      const tokenState = recordSessionTokenRefresh(session, nextCaptchaToken());
+      res.json({
+        reachable: false,
+        sessionId: id,
+        captchaImageDataUrl: null,
+        tokenState,
+        errorMessage:
+          err instanceof Error ? err.message : 'Unable to refresh live captcha right now.',
+      });
+      return;
     }
   }
 
-  session.sandboxCaptchaCode = generateSandboxCaptchaCode();
+  const token = nextCaptchaToken();
+  const tokenState = recordSessionTokenRefresh(session, token);
+
+  if (imageUrl && typeof imageUrl === 'string') {
+    try {
+      const dataUrl = await fetchCaptchaImageAsDataUrl(session, imageUrl, safeRef);
+      if (dataUrl) {
+        res.json({
+          reachable: true,
+          sessionId: id,
+          captchaImageDataUrl: dataUrl,
+          tokenState,
+        });
+        return;
+      }
+    } catch {
+      // Handled honestly below
+    }
+  }
+
   res.json({
+    reachable: false,
     sessionId: id,
-    captchaImageDataUrl: renderSandboxCaptchaSvgDataUrl(session.sandboxCaptchaCode),
+    captchaImageDataUrl: null,
     tokenState,
+    errorMessage: 'Live captcha image is unavailable from jamabandi.nic.in right now.',
   });
 });
 

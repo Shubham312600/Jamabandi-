@@ -21,6 +21,7 @@ import type {
   FormSubmitButton,
   NativePortalPage,
   PlotPreset,
+  PortalCaptchaResponse,
   PortalMenuResponse,
   PortalPageResponse,
   PortalSectionId,
@@ -71,9 +72,9 @@ export function App() {
   const [portalUrl, setPortalUrl] = useState<string>(PORTAL_HOME_URL);
 
   const [tokenState, setTokenState] = useState<CaptchaTokenState>(() => ({
-    token: 'CAP-0001-INIT',
-    refreshCount: 1,
-    lastRefreshedAtMillis: Date.now(),
+    token: '--',
+    refreshCount: 0,
+    lastRefreshedAtMillis: 0,
     hasActiveSessionCookie: false,
   }));
 
@@ -84,6 +85,12 @@ export function App() {
 
   // Sync Token Refresh Timer state
   const timerAnchorRef = useRef<number>(0);
+  const isBusyRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isBusyRef.current = isLookupLoading || isPostingBack;
+  }, [isLookupLoading, isPostingBack]);
+
   const [syncTokenRemainingSeconds, setSyncTokenRemainingSeconds] = useState<number | null>(
     prefs.syncTokenTimerSeconds > 0 ? prefs.syncTokenTimerSeconds : null,
   );
@@ -124,7 +131,7 @@ export function App() {
     saveVaultSafePresets(presets);
   }, [presets]);
 
-  // Fetch initial live menu on mount
+  // Fetch initial session token & live menu from backend on mount
   const refreshLiveMenu = useCallback(async () => {
     setIsMenuLoading(true);
     setMenuError(null);
@@ -134,17 +141,31 @@ export function App() {
       const data = (await res.json()) as PortalMenuResponse;
       setDiscoveredMenu(data.links || []);
       if (!data.reachable) {
-        setMenuError(data.errorMessage || 'Offline catalog');
+        setMenuError(data.errorMessage || strings.liveMenuError);
       }
     } catch (err) {
-      setMenuError(err instanceof Error ? err.message : 'Network error');
+      setMenuError(err instanceof Error ? err.message : strings.liveMenuError);
     } finally {
       setIsMenuLoading(false);
     }
-  }, []);
+  }, [strings.liveMenuError]);
 
   useEffect(() => {
     let cancelled = false;
+    fetch(`/api/portal/session?sessionId=${encodeURIComponent(sessionId)}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as { sessionId: string; tokenState: CaptchaTokenState };
+      })
+      .then((data) => {
+        if (!cancelled && data.tokenState) {
+          setTokenState(data.tokenState);
+        }
+      })
+      .catch(() => {
+        // Leave default until first portal interaction
+      });
+
     fetch('/api/portal/menu')
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -154,17 +175,18 @@ export function App() {
         if (cancelled) return;
         setDiscoveredMenu(data.links || []);
         if (!data.reachable) {
-          setMenuError(data.errorMessage || 'Offline catalog');
+          setMenuError(data.errorMessage || null);
         }
       })
       .catch((err) => {
         if (cancelled) return;
         setMenuError(err instanceof Error ? err.message : 'Network error');
       });
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sessionId]);
 
   const applyServerPage = useCallback(
     (
@@ -225,24 +247,33 @@ export function App() {
         const res = await fetch('/api/portal/page', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sectionId, url: targetUrl, sessionId }),
+          body: JSON.stringify({ url: targetUrl, sessionId }),
         });
         const data = (await res.json()) as PortalPageResponse & { error?: string };
         if (seq !== requestSeqRef.current) return;
-        if (!res.ok || !data.page) {
-          throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.tokenState) {
+          setTokenState(data.tokenState);
+        }
+        if (!res.ok || !data.reachable || !data.page) {
+          setLookupPage(null);
+          setSelectValues({});
+          setRadioValues({});
+          setTextValues({});
+          setLookupError(data.errorMessage || data.error || strings.lookupErrorTitle);
+          return;
         }
         applyServerPage(data.page, data.tokenState, { resetTimer: true });
       } catch (err) {
         if (seq !== requestSeqRef.current) return;
-        setLookupError(err instanceof Error ? err.message : 'Unable to load module');
+        setLookupPage(null);
+        setLookupError(err instanceof Error ? err.message : strings.lookupErrorTitle);
       } finally {
         if (seq === requestSeqRef.current) {
           setIsLookupLoading(false);
         }
       }
     },
-    [applyServerPage, discoveredMenu, sessionId],
+    [applyServerPage, discoveredMenu, sessionId, strings.lookupErrorTitle],
   );
 
   const handleSelectTab = useCallback(
@@ -277,13 +308,13 @@ export function App() {
       const elapsed = Math.max(0, Math.floor((Date.now() - timerAnchorRef.current) / 1000));
       const remaining = Math.max(0, intervalSec - elapsed);
       setSyncTokenRemainingSeconds(remaining);
-      if (remaining === 0 && !isLookupLoading && !isPostingBack) {
+      if (remaining === 0 && !isBusyRef.current) {
         setShowTokenRefreshPopup(true);
       }
     }, 1000);
 
     return () => window.clearInterval(id);
-  }, [isFetcherActive, isLookupLoading, isPostingBack, prefs.syncTokenTimerSeconds]);
+  }, [isFetcherActive, prefs.syncTokenTimerSeconds]);
 
   const handleSelectDropdownChange = async (field: FormSelectField, newValue: string) => {
     if (!lookupPage) return;
@@ -306,7 +337,6 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId,
-          sectionId: lookupSection,
           page: lookupPage,
           eventTarget: field.name,
           eventArgument: '',
@@ -318,7 +348,10 @@ export function App() {
       });
       const data = (await res.json()) as PortalPageResponse & { error?: string };
       if (seq !== requestSeqRef.current) return;
-      if (!res.ok || !data.page) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.tokenState) setTokenState(data.tokenState);
+      if (!res.ok || !data.reachable || !data.page) {
+        throw new Error(data.errorMessage || data.error || `HTTP ${res.status}`);
+      }
       applyServerPage(data.page, data.tokenState, { resetTimer: false, preserveExistingText: true });
     } catch (err) {
       if (seq === requestSeqRef.current) {
@@ -332,17 +365,17 @@ export function App() {
   const handleSelectRadioChange = async (group: FormRadioGroup, opt: FormRadioOption) => {
     const updatedRadios = { ...radioValues, [group.name]: opt.value };
     setRadioValues(updatedRadios);
-    if (!lookupPage) return;
+    if (!lookupPage || !opt.triggersPostBack) return;
 
     const seq = ++requestSeqRef.current;
     setIsPostingBack(true);
+    setLookupError(null);
     try {
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId,
-          sectionId: lookupSection,
           page: lookupPage,
           eventTarget: opt.postBackTarget || group.name,
           eventArgument: '',
@@ -353,8 +386,15 @@ export function App() {
       });
       const data = (await res.json()) as PortalPageResponse & { error?: string };
       if (seq !== requestSeqRef.current) return;
-      if (res.ok && data.page) {
-        applyServerPage(data.page, data.tokenState, { resetTimer: false, preserveExistingText: true });
+      if (data.tokenState) setTokenState(data.tokenState);
+      if (!res.ok || !data.reachable || !data.page) {
+        setLookupError(data.errorMessage || data.error || `HTTP ${res.status}`);
+        return;
+      }
+      applyServerPage(data.page, data.tokenState, { resetTimer: false, preserveExistingText: true });
+    } catch (err) {
+      if (seq === requestSeqRef.current) {
+        setLookupError(err instanceof Error ? err.message : 'Postback failed');
       }
     } finally {
       if (seq === requestSeqRef.current) setIsPostingBack(false);
@@ -373,15 +413,28 @@ export function App() {
           sessionId,
           imageUrl: lookupPage.captchaImageUrl,
           refererUrl: lookupPage.currentUrl,
-          isSimulated: lookupPage.isSimulated ?? true,
+          page: lookupPage,
+          selectValues,
+          radioValues,
+          textValues,
         }),
       });
-      const data = (await res.json()) as {
-        captchaImageDataUrl: string | null;
-        tokenState: CaptchaTokenState;
+      const data = (await res.json()) as PortalCaptchaResponse & {
+        page?: NativePortalPage;
+        error?: string;
       };
       if (seq !== requestSeqRef.current) return;
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setTokenState(data.tokenState);
+      if (data.page) {
+        applyServerPage(data.page, data.tokenState, {
+          resetTimer: true,
+          preserveExistingText: true,
+          clearCaptcha: true,
+        });
+        showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
+        return;
+      }
       setLookupPage((prev) =>
         prev
           ? {
@@ -400,7 +453,15 @@ export function App() {
       });
       timerAnchorRef.current = Date.now();
       setShowTokenRefreshPopup(false);
-      showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
+      if (data.reachable && data.captchaImageDataUrl) {
+        showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
+      } else {
+        showToast(data.errorMessage || strings.lookupCaptchaUnavailable);
+      }
+    } catch (err) {
+      if (seq === requestSeqRef.current) {
+        showToast(err instanceof Error ? err.message : strings.lookupCaptchaUnavailable);
+      }
     } finally {
       if (seq === requestSeqRef.current) setIsPostingBack(false);
     }
@@ -413,6 +474,7 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId }),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { tokenState: CaptchaTokenState };
       setTokenState(data.tokenState);
       timerAnchorRef.current = Date.now();
@@ -440,7 +502,6 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId,
-          sectionId: lookupSection,
           page: lookupPage,
           eventTarget: button.isPostBackLink ? button.postBackTarget || '' : '',
           eventArgument: button.isPostBackLink ? button.postBackArgument || '' : '',
@@ -453,7 +514,10 @@ export function App() {
       });
       const data = (await res.json()) as PortalPageResponse & { error?: string };
       if (seq !== requestSeqRef.current) return;
-      if (!res.ok || !data.page) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.tokenState) setTokenState(data.tokenState);
+      if (!res.ok || !data.reachable || !data.page) {
+        throw new Error(data.errorMessage || data.error || `HTTP ${res.status}`);
+      }
       applyServerPage(data.page, data.tokenState, {
         resetTimer: true,
         preserveExistingText: true,
@@ -616,6 +680,7 @@ export function App() {
           <LiveLookupScreen
             strings={strings}
             sectionId={lookupSection}
+            targetUrl={resolvePortalUrl(lookupSection, discoveredMenu)}
             page={lookupPage}
             selectValues={selectValues}
             radioValues={radioValues}
