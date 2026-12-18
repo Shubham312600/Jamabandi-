@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Globe, Landmark, Settings } from 'lucide-react';
+import { Globe, Landmark, Languages, Settings } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 
 export type WebTab = 'portal' | 'settings';
@@ -8,9 +8,15 @@ interface TopNavProps {
   activeTab: WebTab;
   strings: AppStrings;
   onSelectTab: (tab: WebTab) => void;
+  onToggleLanguage: () => void;
 }
 
-export function TopNav({ activeTab, strings, onSelectTab }: TopNavProps) {
+export function TopNav({
+  activeTab,
+  strings,
+  onSelectTab,
+  onToggleLanguage,
+}: TopNavProps) {
   const [emblemFailed, setEmblemFailed] = useState(false);
 
   const navItems: { id: WebTab; label: string; icon: typeof Globe }[] = [
@@ -21,8 +27,8 @@ export function TopNav({ activeTab, strings, onSelectTab }: TopNavProps) {
   return (
     <>
       <header className="no-print sticky top-0 z-30 border-b border-[var(--color-outline)] bg-[var(--color-surface)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4">
-          {/* Left: Brand Identity */}
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4">
+          {/* Zone 1: Brand Identity */}
           <button
             type="button"
             onClick={() => onSelectTab('portal')}
@@ -46,8 +52,8 @@ export function TopNav({ activeTab, strings, onSelectTab }: TopNavProps) {
             </span>
           </button>
 
-          {/* Right: Desktop Primary Navigation (Web Portal & Settings) */}
-          <nav aria-label="Primary" className="hidden h-full items-stretch gap-1 md:flex">
+          {/* Zone 2: Desktop Primary Navigation */}
+          <nav aria-label="Primary" className="hidden h-full items-stretch gap-2 md:flex">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -58,7 +64,7 @@ export function TopNav({ activeTab, strings, onSelectTab }: TopNavProps) {
                   data-testid={`nav-${item.id}`}
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative flex items-center gap-2 whitespace-nowrap px-3.5 text-sm font-semibold transition-colors ${
+                  className={`relative flex items-center gap-2 whitespace-nowrap shrink-0 px-3.5 text-sm font-semibold transition-colors ${
                     isActive
                       ? 'text-[var(--color-primary)]'
                       : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
@@ -76,6 +82,19 @@ export function TopNav({ activeTab, strings, onSelectTab }: TopNavProps) {
               );
             })}
           </nav>
+
+          {/* Zone 3: Quick Language Action */}
+          <div className="flex shrink-0 items-center">
+            <button
+              type="button"
+              data-testid="topnav-language-btn"
+              onClick={onToggleLanguage}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+            >
+              <Languages className="h-3.5 w-3.5 text-[var(--color-primary)]" aria-hidden="true" />
+              <span>{strings.languageToggleLabel}</span>
+            </button>
+          </div>
         </div>
       </header>
 

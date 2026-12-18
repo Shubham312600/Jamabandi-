@@ -19,6 +19,7 @@ import com.example.data.portal.FormSubmitButton
 import com.example.data.portal.NativePortalPage
 import com.example.data.portal.PortalPdfEngine
 import com.example.data.portal.PortalSection
+import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.PreferencesRepository
 import com.example.data.repository.JamabandiRepository
 import com.example.i18n.AppLanguage
@@ -67,6 +68,9 @@ class JamabandiViewModel(
 
     val language: StateFlow<AppLanguage> = preferences.languageFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLanguage.ENGLISH)
+
+    val themeMode: StateFlow<AppThemeMode> = preferences.themeModeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppThemeMode.SYSTEM)
 
     val desktopViewport: StateFlow<Boolean> = preferences.desktopViewportFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
@@ -220,6 +224,21 @@ class JamabandiViewModel(
     fun setLanguage(target: AppLanguage) {
         viewModelScope.launch {
             preferences.setLanguage(target)
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            preferences.setThemeMode(mode)
+        }
+    }
+
+    fun resetSettingsToDefaults(toastMessage: String) {
+        timerAnchorMillis = System.currentTimeMillis()
+        _showTokenRefreshPrompt.value = false
+        viewModelScope.launch {
+            preferences.resetToDefaults()
+            _events.emit(UiEvent.ShowMessage(toastMessage))
         }
     }
 

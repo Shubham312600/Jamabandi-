@@ -15,7 +15,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -35,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -70,10 +70,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,6 +97,8 @@ fun PortalScreen(
     language: AppLanguage,
     portalCommand: PortalLoadCommand,
     captchaTokenState: CaptchaTokenState,
+    syncTokenRefreshSeconds: Int,
+    syncTokenRemainingSeconds: Int?,
     desktopViewport: Boolean,
     presets: List<PlotPresetEntity>,
     isCapturingPdf: Boolean,
@@ -123,7 +127,7 @@ fun PortalScreen(
         mimeType: String?,
         section: PortalSection
     ) -> Unit,
-    onOpenVault: () -> Unit,
+    onOpenExternal: (String) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -142,7 +146,6 @@ fun PortalScreen(
 
     var viewAttached by remember { mutableStateOf(false) }
 
-    // Apply viewport setting updates cleanly
     LaunchedEffect(desktopViewport) {
         val changed = webView.settings.useWideViewPort != desktopViewport
         webView.settings.apply {
@@ -160,7 +163,6 @@ fun PortalScreen(
         }
     }
 
-    // Trigger navigation only after WebView is attached to AndroidView
     LaunchedEffect(viewAttached, portalCommand.requestId) {
         if (!viewAttached) return@LaunchedEffect
         if (portalCommand.requestId != lastLoadedRequestId || webView.url == null) {
@@ -172,7 +174,6 @@ fun PortalScreen(
         }
     }
 
-    // Configure WebView clients, lifecycle resume, & download interception
     DisposableEffect(webView, portalCommand.section) {
         webView.onResume()
         webView.resumeTimers()
@@ -279,36 +280,42 @@ fun PortalScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Portal Top Bar
+        // Unified Civic Browser Header
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp
+            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = { if (webView.canGoBack()) webView.goBack() },
                         enabled = canGoBack,
-                        modifier = Modifier.testTag("portal_back_button")
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("portal_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.portalBackDesc
+                            contentDescription = strings.portalBackDesc,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     IconButton(
                         onClick = { if (webView.canGoForward()) webView.goForward() },
                         enabled = canGoForward,
-                        modifier = Modifier.testTag("portal_forward_button")
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("portal_forward_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = strings.portalForwardDesc
+                            contentDescription = strings.portalForwardDesc,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     IconButton(
@@ -316,22 +323,25 @@ fun PortalScreen(
                             hasLoadError = false
                             webView.reload()
                         },
-                        modifier = Modifier.testTag("portal_refresh_button")
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("portal_refresh_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
-                            contentDescription = strings.portalRefreshDesc
+                            contentDescription = strings.portalRefreshDesc,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
-                    // Live URL / Security Status Pill
+                    // Clean HTTPS Address Omnibox
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 4.dp),
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            .padding(horizontal = 6.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.background,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -344,14 +354,10 @@ fun PortalScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
-                            val hostLabel = remember(currentUrl) {
-                                runCatching { Uri.parse(currentUrl).host }.getOrNull()
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?: strings.portalLiveBadge
-                            }
                             Text(
-                                text = hostLabel,
+                                text = currentUrl,
                                 style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -359,27 +365,24 @@ fun PortalScreen(
                     }
 
                     IconButton(
-                        onClick = { showSaveDialog = true },
-                        enabled = !hasLoadError && !isCapturingPdf,
-                        modifier = Modifier.testTag("portal_save_pdf_button")
+                        onClick = { onOpenExternal(currentUrl) },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("portal_open_external_button")
                     ) {
-                        if (isCapturingPdf) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.PictureAsPdf,
-                                contentDescription = strings.savePdfAction,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = strings.portalOpenExternal,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
 
                     IconButton(
                         onClick = { showQuickTools = !showQuickTools },
-                        modifier = Modifier.testTag("portal_tools_toggle")
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("portal_tools_toggle")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Tune,
@@ -388,34 +391,91 @@ fun PortalScreen(
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            },
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
-                // Collapsible Quick Tools & Plot Preset Copy Strip
+                // Collapsible Civic Quick-Jump & Session Strip
                 AnimatedVisibility(visible = showQuickTools) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
                             .padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val hintText = if (language == AppLanguage.ENGLISH) {
-                            portalCommand.section.navigationHintEn
+                        // Unboxed Session Metadata Strip
+                        val timerText = if (syncTokenRefreshSeconds > 0 && syncTokenRemainingSeconds != null) {
+                            val mins = syncTokenRemainingSeconds / 60
+                            val secs = syncTokenRemainingSeconds % 60
+                            "  •  ${strings.syncTokenTimerNextPrefix}: ${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
                         } else {
-                            portalCommand.section.navigationHintHi
+                            ""
                         }
                         Text(
-                            text = hintText,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})$timerText",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 14.dp)
                         )
 
+                        // Portal Section Shortcuts
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = portalCommand.section == PortalSection.HOME,
+                                onClick = { onSelectSection(PortalSection.HOME) },
+                                label = { Text(strings.portalHomeShortcut) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Home,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                            FilterChip(
+                                selected = portalCommand.section == PortalSection.NAKAL,
+                                onClick = { onSelectSection(PortalSection.NAKAL) },
+                                label = { Text(strings.sectionChipNakal) }
+                            )
+                            FilterChip(
+                                selected = portalCommand.section == PortalSection.MUTATION,
+                                onClick = { onSelectSection(PortalSection.MUTATION) },
+                                label = { Text(strings.sectionChipMutation) }
+                            )
+                            FilterChip(
+                                selected = portalCommand.section == PortalSection.MAP,
+                                onClick = { onSelectSection(PortalSection.MAP) },
+                                label = { Text(strings.sectionChipMap) }
+                            )
+                            FilterChip(
+                                selected = portalCommand.section == PortalSection.DEED,
+                                onClick = { onSelectSection(PortalSection.DEED) },
+                                label = { Text(strings.sectionChipDeed) }
+                            )
+                            FilterChip(
+                                selected = portalCommand.section == PortalSection.COLLECTOR_RATES,
+                                onClick = { onSelectSection(PortalSection.COLLECTOR_RATES) },
+                                label = { Text(strings.serviceCollectorRatesTitle) }
+                            )
+                            FilterChip(
+                                selected = portalCommand.section == PortalSection.COURT_CASES,
+                                onClick = { onSelectSection(PortalSection.COURT_CASES) },
+                                label = { Text(strings.serviceCourtCasesTitle) }
+                            )
+                        }
+
+                        // Action Controls Row
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -441,38 +501,9 @@ fun PortalScreen(
                                 modifier = Modifier.testTag("portal_refresh_captcha_chip")
                             )
                             AssistChip(
-                                onClick = {
-                                    onResetSessionToken()
-                                },
+                                onClick = onResetSessionToken,
                                 label = { Text(strings.resetSessionTokenAction) },
                                 modifier = Modifier.testTag("portal_reset_token_chip")
-                            )
-                            AssistChip(
-                                onClick = { onSelectSection(PortalSection.HOME) },
-                                label = { Text(strings.portalHomeShortcut) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Home,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            )
-                            AssistChip(
-                                onClick = { onSelectSection(PortalSection.NAKAL) },
-                                label = { Text(strings.sectionChipNakal) }
-                            )
-                            AssistChip(
-                                onClick = { onSelectSection(PortalSection.MUTATION) },
-                                label = { Text(strings.sectionChipMutation) }
-                            )
-                            AssistChip(
-                                onClick = { onSelectSection(PortalSection.MAP) },
-                                label = { Text(strings.sectionChipMap) }
-                            )
-                            AssistChip(
-                                onClick = { onSelectSection(PortalSection.DEED) },
-                                label = { Text(strings.sectionChipDeed) }
                             )
                             FilterChip(
                                 selected = desktopViewport,
@@ -505,14 +536,27 @@ fun PortalScreen(
                                     )
                                 }
                             )
+                            AssistChip(
+                                onClick = { showSaveDialog = true },
+                                enabled = !hasLoadError && !isCapturingPdf,
+                                label = { Text(strings.savePdfAction) },
+                                leadingIcon = {
+                                    if (isCapturingPdf) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.PictureAsPdf,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("portal_save_pdf_button")
+                            )
                         }
-
-                        Text(
-                            text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
 
                         if (presets.isNotEmpty()) {
                             Row(
@@ -555,15 +599,16 @@ fun PortalScreen(
                         progress = { (loadProgress / 100f).coerceIn(0.05f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(3.dp)
+                            .height(2.5.dp),
+                        color = MaterialTheme.colorScheme.primary
                     )
                 } else {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
             }
         }
 
-        // Live WebView Content or Actionable Offline State
+        // Live WebView Content or Clean Offline Fallback
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -626,10 +671,10 @@ fun PortalScreen(
                                 Text(strings.retryConnection)
                             }
                             OutlinedButton(
-                                onClick = onOpenVault,
-                                modifier = Modifier.testTag("portal_open_vault_button")
+                                onClick = { onOpenExternal(currentUrl) },
+                                modifier = Modifier.testTag("portal_open_external_fallback")
                             ) {
-                                Text(strings.openVaultInstead)
+                                Text(strings.portalOpenExternal)
                             }
                         }
                     }

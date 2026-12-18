@@ -12,6 +12,12 @@ import com.example.i18n.AppLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+enum class AppThemeMode(val code: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark")
+}
+
 private val Context.jamabandiDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "jamabandi_prefs"
 )
@@ -20,6 +26,7 @@ class PreferencesRepository(private val context: Context) {
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("app_language")
+        val THEME_MODE = stringPreferencesKey("app_theme_mode")
         val DESKTOP_VIEWPORT = booleanPreferencesKey("desktop_viewport")
         val WEB_PORTAL_ENABLED = booleanPreferencesKey("web_portal_enabled")
         val SYNC_TOKEN_REFRESH_SECONDS = intPreferencesKey("sync_token_refresh_seconds")
@@ -29,6 +36,14 @@ class PreferencesRepository(private val context: Context) {
         when (prefs[Keys.LANGUAGE]) {
             AppLanguage.HINDI.code -> AppLanguage.HINDI
             else -> AppLanguage.ENGLISH
+        }
+    }
+
+    val themeModeFlow: Flow<AppThemeMode> = context.jamabandiDataStore.data.map { prefs ->
+        when (prefs[Keys.THEME_MODE]) {
+            AppThemeMode.LIGHT.code -> AppThemeMode.LIGHT
+            AppThemeMode.DARK.code -> AppThemeMode.DARK
+            else -> AppThemeMode.SYSTEM
         }
     }
 
@@ -50,6 +65,12 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.jamabandiDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.code
+        }
+    }
+
     suspend fun setDesktopViewport(enabled: Boolean) {
         context.jamabandiDataStore.edit { prefs ->
             prefs[Keys.DESKTOP_VIEWPORT] = enabled
@@ -66,6 +87,16 @@ class PreferencesRepository(private val context: Context) {
         val clamped = if (seconds <= 0) 0 else seconds.coerceIn(10, 3600)
         context.jamabandiDataStore.edit { prefs ->
             prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] = clamped
+        }
+    }
+
+    suspend fun resetToDefaults() {
+        context.jamabandiDataStore.edit { prefs ->
+            prefs[Keys.LANGUAGE] = AppLanguage.ENGLISH.code
+            prefs[Keys.THEME_MODE] = AppThemeMode.SYSTEM.code
+            prefs[Keys.DESKTOP_VIEWPORT] = true
+            prefs[Keys.WEB_PORTAL_ENABLED] = true
+            prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] = 120
         }
     }
 }

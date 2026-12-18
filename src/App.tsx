@@ -213,7 +213,14 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--color-background)] text-[var(--color-on-background)]">
-      <TopNav activeTab={activeTab} strings={strings} onSelectTab={handleSelectTab} />
+      <TopNav
+        activeTab={activeTab}
+        strings={strings}
+        onSelectTab={handleSelectTab}
+        onToggleLanguage={() =>
+          setPrefs((p) => ({ ...p, language: p.language === 'en' ? 'hi' : 'en' }))
+        }
+      />
 
       <main>
         {activeTab === 'portal' && (

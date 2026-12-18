@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ExternalLink,
-  Globe,
   Info,
+  Lock,
   Monitor,
   Printer,
   RefreshCw,
@@ -111,17 +111,17 @@ export function PortalScreen({
 
   return (
     <div
-      className={`mx-auto space-y-3.5 px-4 py-4 pb-20 md:pb-6 ${
+      className={`mx-auto space-y-3 px-4 py-4 pb-20 md:pb-6 ${
         desktopViewport ? 'max-w-7xl' : 'max-w-3xl'
       }`}
     >
-      {/* Compact Page Title + Action Toolbar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3">
+      {/* Workspace Header + Action Strip */}
+      <div className="no-print flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="font-display text-xl font-bold tracking-tight text-[var(--color-primary)] sm:text-2xl">
             {strings.navPortal}
           </h1>
-          <p className="tabular-nums text-xs text-[var(--color-on-surface-variant)]">
+          <p className="mt-0.5 tabular-nums text-xs text-[var(--color-on-surface-variant)]">
             <span>{strings.portalLiveBadge}</span>
             <span className="mx-1.5 opacity-60">·</span>
             <span>
@@ -143,7 +143,7 @@ export function PortalScreen({
             type="button"
             data-testid="portal-reload-frame-btn"
             onClick={handleReloadFrame}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)]"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)]"
           >
             <RotateCw
               className={`h-3.5 w-3.5 text-[var(--color-primary)] ${
@@ -162,7 +162,7 @@ export function PortalScreen({
               onRefreshCaptchaToken();
               handleReloadFrame();
             }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 text-[var(--color-primary)] ${
@@ -181,7 +181,7 @@ export function PortalScreen({
               onResetSessionToken();
               handleReloadFrame();
             }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-[var(--color-secondary)]" aria-hidden="true" />
             <span>{strings.resetSessionTokenAction}</span>
@@ -191,7 +191,7 @@ export function PortalScreen({
             type="button"
             data-testid="portal-viewport-toggle-btn"
             onClick={onToggleDesktopViewport}
-            className="hidden h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)] md:inline-flex"
+            className="hidden h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)] md:inline-flex"
           >
             {desktopViewport ? (
               <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
@@ -205,7 +205,7 @@ export function PortalScreen({
             type="button"
             data-testid="portal-print-btn"
             onClick={handlePrint}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)]"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)]"
           >
             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{strings.printAction}</span>
@@ -213,60 +213,60 @@ export function PortalScreen({
         </div>
       </div>
 
-      {/* Structured Portal Service Navigation */}
-      <div
-        role="navigation"
-        aria-label="Portal sections"
-        className="no-print no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-1.5 md:flex-wrap"
-      >
-        {quickSections.map((sec) => {
-          const label =
-            sec === 'home'
-              ? strings.portalHomeShortcut
-              : strings.services[sec as Exclude<PortalSectionId, 'home'>].title;
-          const isActive = sec === activeSection;
-          return (
-            <button
-              key={sec}
-              type="button"
-              data-testid={`portal-shortcut-${sec}`}
-              aria-current={isActive ? 'location' : undefined}
-              onClick={() => {
-                if (sec === activeSection) {
-                  handleReloadFrame();
-                } else {
-                  setTimedOutKey('');
-                  onSelectSection(sec);
-                }
-              }}
-              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                isActive
-                  ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                  : 'text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface-variant)] hover:text-[var(--color-on-surface)]'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Embedded Official Website Frame */}
+      {/* Unified Civic Browser Window */}
       <section className="overflow-hidden rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)]">
-        {/* Browser Address & Mode Bar */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-outline)] bg-[var(--color-surface-variant)]/55 px-3 py-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Globe className="h-4 w-4 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+        {/* Bookmark / Quick Section Strip */}
+        <div
+          role="navigation"
+          aria-label="Portal sections"
+          className="no-print no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--color-outline-variant)] bg-[var(--color-background)]/75 px-2.5 py-1.5 md:flex-wrap"
+        >
+          {quickSections.map((sec) => {
+            const label =
+              sec === 'home'
+                ? strings.portalHomeShortcut
+                : strings.services[sec as Exclude<PortalSectionId, 'home'>].title;
+            const isActive = sec === activeSection;
+            return (
+              <button
+                key={sec}
+                type="button"
+                data-testid={`portal-shortcut-${sec}`}
+                aria-current={isActive ? 'location' : undefined}
+                onClick={() => {
+                  if (sec === activeSection) {
+                    handleReloadFrame();
+                  } else {
+                    setTimedOutKey('');
+                    onSelectSection(sec);
+                  }
+                }}
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  isActive
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface-variant)] hover:text-[var(--color-on-surface)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Browser Omnibox & Mode Switcher */}
+        <div className="no-print flex flex-col gap-2 border-b border-[var(--color-outline)] bg-[var(--color-surface-variant)]/45 px-2.5 py-2 sm:px-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-2.5 py-1.5">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
             <span
               data-testid="portal-active-url"
               title={currentUrl}
-              className="truncate text-xs font-semibold text-[var(--color-on-surface)]"
+              className="truncate text-xs font-medium text-[var(--color-on-surface)]"
             >
               {currentUrl}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center justify-between gap-2 lg:justify-end">
             <div
               role="group"
               aria-label="Embed mode"
@@ -280,7 +280,7 @@ export function PortalScreen({
                   setTimedOutKey('');
                   setEmbedMode('proxy');
                 }}
-                className={`rounded-md px-2.5 py-1 transition-colors ${
+                className={`whitespace-nowrap rounded-md px-2 py-1 transition-colors sm:px-2.5 ${
                   embedMode === 'proxy'
                     ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                     : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
@@ -296,7 +296,7 @@ export function PortalScreen({
                   setTimedOutKey('');
                   setEmbedMode('direct');
                 }}
-                className={`rounded-md px-2.5 py-1 transition-colors ${
+                className={`whitespace-nowrap rounded-md px-2 py-1 transition-colors sm:px-2.5 ${
                   embedMode === 'direct'
                     ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                     : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
@@ -311,9 +311,9 @@ export function PortalScreen({
               target="_blank"
               rel="noopener noreferrer"
               data-testid="portal-open-external-btn"
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-surface-variant)]"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2 text-[11px] font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-surface-variant)] sm:px-2.5 sm:text-xs"
             >
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{strings.portalOpenExternal}</span>
             </a>
           </div>
@@ -335,7 +335,7 @@ export function PortalScreen({
                 setTimedOutKey('');
                 setEmbedMode('proxy');
               }}
-              className="shrink-0 rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+              className="shrink-0 whitespace-nowrap rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--color-on-primary)] hover:opacity-95"
             >
               {strings.portalSwitchToProxy}
             </button>
@@ -364,7 +364,7 @@ export function PortalScreen({
             sandbox="allow-forms allow-scripts allow-popups allow-downloads"
             onLoad={() => setLoadedKey(frameKey)}
             onError={() => setLoadedKey(frameKey)}
-            className="block h-[calc(100vh-250px)] min-h-[540px] w-full border-0"
+            className="block h-[calc(100vh-230px)] min-h-[560px] w-full border-0"
           />
         </div>
       </section>
