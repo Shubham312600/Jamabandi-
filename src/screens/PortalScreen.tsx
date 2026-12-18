@@ -1,115 +1,89 @@
 import { useState } from 'react';
 import {
-  Copy,
-  Download,
   ExternalLink,
-  FolderOpen,
+  Globe,
+  Loader2,
   Monitor,
   Printer,
   RefreshCw,
+  RotateCw,
   ShieldCheck,
   Smartphone,
   Timer,
 } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
-import { getModuleMeta, PORTAL_MODULES } from '../data/catalog.ts';
-import type { CaptchaTokenState, PlotPreset, PortalSectionId, RecordType } from '../shared/types.ts';
+import type { CaptchaTokenState, PortalSectionId } from '../shared/types.ts';
 import { formatCountdownMmSs } from '../utils/calculator.ts';
 
 interface PortalScreenProps {
   strings: AppStrings;
+  sessionId: string;
   currentUrl: string;
   activeSection: PortalSectionId;
   tokenState: CaptchaTokenState;
   syncTokenTimerSeconds: number;
   syncTokenRemainingSeconds: number | null;
   desktopViewport: boolean;
-  presets: PlotPreset[];
+  isRefreshingToken: boolean;
   onToggleDesktopViewport: () => void;
   onSelectSection: (section: PortalSectionId) => void;
   onRefreshCaptchaToken: () => void;
   onResetSessionToken: () => void;
-  onOpenInLiveFetch: (section: PortalSectionId) => void;
-  onSaveManualRecord: (payload: {
-    title: string;
-    recordType: RecordType;
-    district: string;
-    tehsil: string;
-    village: string;
-    khewat: string;
-    khasra: string;
-    owner: string;
-    sourceUrl: string;
-  }) => void;
-  onOpenVault: () => void;
-  onCopyText: (text: string) => void;
 }
+
+type EmbedMode = 'proxy' | 'direct';
 
 export function PortalScreen({
   strings,
+  sessionId,
   currentUrl,
   activeSection,
   tokenState,
   syncTokenTimerSeconds,
   syncTokenRemainingSeconds,
   desktopViewport,
-  presets,
+  isRefreshingToken,
   onToggleDesktopViewport,
   onSelectSection,
   onRefreshCaptchaToken,
   onResetSessionToken,
-  onOpenInLiveFetch,
-  onSaveManualRecord,
-  onOpenVault,
-  onCopyText,
 }: PortalScreenProps) {
-  const [showCaptureModal, setShowCaptureModal] = useState(false);
-  const [title, setTitle] = useState('Jamabandi Portal Record');
-  const [recordType, setRecordType] = useState<RecordType>(getModuleMeta(activeSection).recordType);
-  const [district, setDistrict] = useState('');
-  const [tehsil, setTehsil] = useState('');
-  const [village, setVillage] = useState('');
-  const [khewat, setKhewat] = useState('');
-  const [khasra, setKhasra] = useState('');
-  const [owner, setOwner] = useState('');
+  const [embedMode, setEmbedMode] = useState<EmbedMode>('proxy');
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [loadedKey, setLoadedKey] = useState<string>('');
 
-  const quickSections: PortalSectionId[] = ['nakal', 'mutation', 'map', 'deed'];
+  const quickSections: PortalSectionId[] = [
+    'home',
+    'nakal',
+    'nakal_verify',
+    'girdawari',
+    'mutation',
+    'court_cases',
+    'deed',
+    'appointment_slots',
+    'collector_rates',
+    'map',
+    'deed_templates',
+  ];
 
-  const openCaptureModal = () => {
-    const defaultTitle =
-      activeSection === 'home'
-        ? 'Jamabandi Portal Record'
-        : strings.services[activeSection as Exclude<PortalSectionId, 'home'>]?.title ||
-          'Jamabandi Portal Record';
-    setTitle(defaultTitle);
-    setRecordType(getModuleMeta(activeSection).recordType);
-    setDistrict('');
-    setTehsil('');
-    setVillage('');
-    setKhewat('');
-    setKhasra('');
-    setOwner('');
-    setShowCaptureModal(true);
-  };
+  const frameSrc =
+    embedMode === 'proxy'
+      ? `/api/portal/frame?sessionId=${encodeURIComponent(sessionId)}&url=${encodeURIComponent(currentUrl)}&_r=${reloadNonce}`
+      : currentUrl;
 
-  const handleCaptureSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSaveManualRecord({
-      title: title.trim() || 'Jamabandi Portal Snapshot',
-      recordType,
-      district,
-      tehsil,
-      village,
-      khewat,
-      khasra,
-      owner,
-      sourceUrl: currentUrl,
-    });
-    setShowCaptureModal(false);
+  const frameKey = `${embedMode}:${currentUrl}:${reloadNonce}`;
+  const isFrameLoading = loadedKey !== frameKey;
+
+  const handleReloadFrame = () => {
+    setReloadNonce((n) => n + 1);
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 pb-24 md:pb-10">
+    <div
+      className={`mx-auto space-y-4 px-4 py-5 pb-24 md:pb-8 ${
+        desktopViewport ? 'max-w-7xl' : 'max-w-3xl'
+      }`}
+    >
       {/* Header & Quick Tools */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -128,22 +102,43 @@ export function PortalScreen({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onRefreshCaptchaToken}
+            data-testid="portal-reload-frame-btn"
+            onClick={handleReloadFrame}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
           >
-            <RefreshCw className="h-3.5 w-3.5 text-[var(--color-primary)]" />
+            <RotateCw className={`h-3.5 w-3.5 text-[var(--color-primary)] ${isFrameLoading ? 'animate-spin' : ''}`} />
+            <span>{strings.portalReloadFrame}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="portal-refresh-captcha-btn"
+            disabled={isRefreshingToken}
+            onClick={onRefreshCaptchaToken}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-[var(--color-primary)] ${
+                isRefreshingToken ? 'animate-spin' : ''
+              }`}
+            />
             <span>{strings.portalRefreshCaptchaChip}</span>
           </button>
           <button
             type="button"
-            onClick={onResetSessionToken}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
+            data-testid="portal-reset-session-btn"
+            disabled={isRefreshingToken}
+            onClick={() => {
+              onResetSessionToken();
+              handleReloadFrame();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-[var(--color-secondary)]" />
             <span>{strings.resetSessionTokenAction}</span>
           </button>
           <button
             type="button"
+            data-testid="portal-viewport-toggle-btn"
             onClick={onToggleDesktopViewport}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
           >
@@ -152,282 +147,127 @@ export function PortalScreen({
           </button>
           <button
             type="button"
+            data-testid="portal-print-btn"
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
           >
             <Printer className="h-3.5 w-3.5" />
             <span>{strings.printAction}</span>
           </button>
-          <button
-            type="button"
-            data-testid="portal-save-pdf-btn"
-            onClick={openCaptureModal}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>{strings.savePdfAction}</span>
-          </button>
         </div>
       </div>
 
       {/* Section Shortcuts */}
-      <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+      <div className="flex flex-wrap gap-2">
         {quickSections.map((sec) => {
-          const copy = strings.services[sec as Exclude<PortalSectionId, 'home'>];
+          const label =
+            sec === 'home'
+              ? strings.portalHomeShortcut
+              : strings.services[sec as Exclude<PortalSectionId, 'home'>].title;
           const isActive = sec === activeSection;
           return (
             <button
               key={sec}
               type="button"
+              data-testid={`portal-shortcut-${sec}`}
               onClick={() => onSelectSection(sec)}
-              className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+              className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                 isActive
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                   : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
               }`}
             >
-              {copy.title}
+              {label}
             </button>
           );
         })}
       </div>
 
-      {/* Copy Presets Bar */}
-      {presets.length > 0 && (
-        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2">
-          <span className="shrink-0 text-xs text-[var(--color-on-surface-variant)]">
-            {strings.copyToPasteHint}
-          </span>
-          {presets.map((p) => {
-            const tok = p.khasraNumber || p.khewatNumber || p.village || p.ownerName;
-            if (!tok) return null;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onCopyText(tok)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-2.5 py-1 text-xs font-medium hover:border-[var(--color-primary)]"
-              >
-                <Copy className="h-3 w-3 text-[var(--color-primary)]" />
-                <span>
-                  {p.label}: {tok}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Portal Bridge Card */}
-      <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-semibold text-[var(--color-secondary)]">
+      {/* Embedded Official Website Frame */}
+      <section className="overflow-hidden rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] shadow-sm">
+        {/* Browser Address & Controls Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-outline)] bg-[var(--color-surface-variant)]/50 px-3.5 py-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Globe className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+            <span
+              data-testid="portal-active-url"
+              className="truncate text-xs font-semibold text-[var(--color-on-surface)]"
+            >
               {currentUrl}
-            </p>
-            <h2 className="font-display text-lg font-bold text-[var(--color-on-surface)]">
-              {strings.portalOfflineTitle}
-            </h2>
-            <p className="text-sm leading-relaxed text-[var(--color-on-surface-variant)]">
-              {strings.portalOfflineBody}
-            </p>
-          </div>
-          {syncTokenTimerSeconds > 0 && syncTokenRemainingSeconds !== null && (
-            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-secondary-container)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-secondary-container)] tabular-nums">
-              <Timer className="h-3.5 w-3.5" />
-              <span>
-                {strings.syncTokenTimerNextPrefix}: {formatCountdownMmSs(syncTokenRemainingSeconds)}
+            </span>
+            {isFrameLoading && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--color-primary-container)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-on-primary-container)]">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>{strings.portalLoadingFrame}</span>
               </span>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
 
-        <div className="mt-5 flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={() =>
-              onOpenInLiveFetch(
-                getModuleMeta(activeSection).supportsNativeFetcher ? activeSection : 'nakal',
-              )
-            }
-            className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
-          >
-            <span>{strings.openNativeLookupCta}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {syncTokenTimerSeconds > 0 && syncTokenRemainingSeconds !== null && (
+              <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-secondary-container)] px-2.5 py-1 text-[11px] font-semibold text-[var(--color-on-secondary-container)] tabular-nums">
+                <Timer className="h-3 w-3" />
+                <span>{formatCountdownMmSs(syncTokenRemainingSeconds)}</span>
+              </div>
+            )}
 
-          <a
-            href={currentUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-4 py-2.5 text-sm font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
-          >
-            <ExternalLink className="h-4 w-4 text-[var(--color-primary)]" />
-            <span>{strings.portalOpenExternal}</span>
-          </a>
-
-          <button
-            type="button"
-            onClick={onOpenVault}
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-4 py-2.5 text-sm font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
-          >
-            <FolderOpen className="h-4 w-4" />
-            <span>{strings.openVaultInstead}</span>
-          </button>
-        </div>
-
-        <div className="mt-6 grid gap-2.5 border-t border-[var(--color-outline-variant)] pt-5 sm:grid-cols-2 lg:grid-cols-3">
-          {PORTAL_MODULES.filter((m) => !m.isOfflineCalculator).map((mod) => {
-            const copy = strings.services[mod.id as Exclude<PortalSectionId, 'home'>];
-            return (
-              <a
-                key={mod.id}
-                href={mod.defaultUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-between rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+            <div
+              role="group"
+              aria-label="Embed mode"
+              className="inline-flex overflow-hidden rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] text-[11px] font-semibold"
+            >
+              <button
+                type="button"
+                data-testid="portal-mode-proxy"
+                onClick={() => setEmbedMode('proxy')}
+                className={`px-2.5 py-1 transition-colors ${
+                  embedMode === 'proxy'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface-variant)]'
+                }`}
               >
-                <span className="truncate">{copy.title}</span>
-                <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              </a>
-            );
-          })}
-        </div>
-      </div>
+                {strings.portalProxyMode}
+              </button>
+              <button
+                type="button"
+                data-testid="portal-mode-direct"
+                onClick={() => setEmbedMode('direct')}
+                className={`px-2.5 py-1 transition-colors ${
+                  embedMode === 'direct'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface-variant)]'
+                }`}
+              >
+                {strings.portalDirectMode}
+              </button>
+            </div>
 
-      {/* Save Snapshot Dialog */}
-      {showCaptureModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5 shadow-xl">
-            <h2 className="font-display text-lg font-bold text-[var(--color-primary)]">
-              {strings.captureDialogTitle}
-            </h2>
-            <p className="mt-1 text-xs text-[var(--color-on-surface-variant)]">
-              {strings.captureDialogSubtitle}
-            </p>
-            <form onSubmit={handleCaptureSubmit} className="mt-4 space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                  {strings.recordTitleLabel}
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                    {strings.recordTypeLabel}
-                  </label>
-                  <select
-                    value={recordType}
-                    onChange={(e) => setRecordType(e.target.value as RecordType)}
-                    className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                  >
-                    <option value="NAKAL">NAKAL</option>
-                    <option value="MUTATION">MUTATION</option>
-                    <option value="MAP">MAP</option>
-                    <option value="DEED">DEED</option>
-                    <option value="OTHER">OTHER</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                    {strings.districtLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={district}
-                    onChange={(e) => setDistrict(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                    {strings.tehsilLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={tehsil}
-                    onChange={(e) => setTehsil(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                    {strings.villageLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={village}
-                    onChange={(e) => setVillage(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                    {strings.khewatLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={khewat}
-                    onChange={(e) => setKhewat(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                    {strings.khasraLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={khasra}
-                    onChange={(e) => setKhasra(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--color-on-surface-variant)]">
-                  {strings.ownerNameLabel}
-                </label>
-                <input
-                  type="text"
-                  value={owner}
-                  onChange={(e) => setOwner(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCaptureModal(false)}
-                  className="rounded-lg border border-[var(--color-outline)] px-4 py-2 text-sm font-medium"
-                >
-                  {strings.cancelLabel}
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-on-primary)]"
-                >
-                  {strings.saveRecordConfirm}
-                </button>
-              </div>
-            </form>
+            <a
+              href={currentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="portal-open-external-btn"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{strings.portalOpenExternal}</span>
+            </a>
           </div>
         </div>
-      )}
+
+        {/* Live Embedded Iframe */}
+        <div className="relative w-full bg-white">
+          <iframe
+            key={frameKey}
+            data-testid="portal-embed-iframe"
+            title="Jamabandi Haryana Official Website"
+            src={frameSrc}
+            sandbox="allow-forms allow-scripts allow-popups allow-downloads"
+            onLoad={() => setLoadedKey(frameKey)}
+            className="block h-[72vh] min-h-[540px] w-full border-0"
+          />
+        </div>
+      </section>
     </div>
   );
 }

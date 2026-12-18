@@ -1160,3 +1160,383 @@ export async function parseHtmlToPage(
     serverNotice: notice,
   };
 }
+
+export function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function tryValidatePortalUrl(rawUrl: string): string | null {
+  try {
+    return validatePortalUrl(rawUrl);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPortalWithSafeRedirects(
+  session: SessionRecord,
+  initialUrl: string,
+  init: {
+    method: 'GET' | 'POST';
+    headers?: Record<string, string>;
+    body?: string;
+  },
+  timeoutMs = 6000,
+): Promise<{ response: Response; finalUrl: string }> {
+  let currentUrl = validatePortalUrl(initialUrl);
+  let method = init.method;
+  let body = init.body;
+
+  for (let hop = 0; hop < 5; hop += 1) {
+    const cookieHeader = cookieHeaderForUrl(session, currentUrl);
+    const controller = new AbortController();
+    session.activeControllers.add(controller);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    let res: Response;
+    try {
+      res = await fetch(currentUrl, {
+        method,
+        headers: {
+          'User-Agent': DESKTOP_USER_AGENT,
+          'Accept-Language': 'en-US,en;q=0.9',
+          ...(init.headers || {}),
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
+        body: method === 'POST' ? body : undefined,
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+    } catch (err) {
+      if (err instanceof Error && (err.name === 'AbortError' || controller.signal.aborted)) {
+        throw new Error(
+          `Connection to jamabandi.nic.in timed out after ${Math.round(timeoutMs / 1000)}s`,
+          { cause: err },
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      session.activeControllers.delete(controller);
+    }
+
+    saveSetCookies(session, currentUrl, res.headers);
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return { response: res, finalUrl: currentUrl };
+      const nextRaw = resolveAbsUrl(currentUrl, loc);
+      if (!nextRaw) throw new Error('Invalid redirect target from portal');
+      currentUrl = validatePortalUrl(nextRaw);
+      if (res.status !== 307 && res.status !== 308) {
+        method = 'GET';
+        body = undefined;
+      }
+      continue;
+    }
+
+    return { response: res, finalUrl: currentUrl };
+  }
+
+  throw new Error('Too many redirects from jamabandi.nic.in');
+}
+
+export function rewriteHtmlForEmbed(html: string, finalUrl: string, sessionId: string): string {
+  const $ = cheerio.load(html);
+  const encSession = encodeURIComponent(sessionId);
+
+  $('meta[http-equiv]').each((_, el) => {
+    const eq = ($(el).attr('http-equiv') || '').toLowerCase();
+    if (eq === 'x-frame-options' || eq === 'content-security-policy') {
+      $(el).remove();
+    }
+  });
+  $('base').remove();
+
+  const rewriteFrameHref = (raw?: string | null): { url: string; external: boolean } | null => {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (
+      !trimmed ||
+      trimmed === '#' ||
+      trimmed.startsWith('javascript:') ||
+      trimmed.startsWith('mailto:') ||
+      trimmed.startsWith('tel:')
+    ) {
+      return null;
+    }
+    const abs = resolveAbsUrl(finalUrl, trimmed);
+    if (!abs) return null;
+    const safe = tryValidatePortalUrl(abs);
+    if (safe) {
+      return {
+        url: `/api/portal/frame?sessionId=${encSession}&url=${encodeURIComponent(safe)}`,
+        external: false,
+      };
+    }
+    return { url: abs, external: true };
+  };
+
+  const rewriteAssetUrl = (raw?: string | null): string | null => {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return null;
+    const abs = resolveAbsUrl(finalUrl, trimmed);
+    if (!abs) return null;
+    const safe = tryValidatePortalUrl(abs);
+    if (!safe) return null;
+    return `/api/portal/asset?sessionId=${encSession}&url=${encodeURIComponent(safe)}`;
+  };
+
+  $('a[href], area[href]').each((_, el) => {
+    const node = $(el);
+    const rewritten = rewriteFrameHref(node.attr('href'));
+    if (!rewritten) return;
+    node.attr('href', rewritten.url);
+    if (rewritten.external) {
+      node.attr('target', '_blank');
+      node.attr('rel', 'noopener noreferrer');
+    } else if (node.attr('target') === '_top' || node.attr('target') === '_parent') {
+      node.attr('target', '_self');
+    }
+  });
+
+  $('form').each((_, el) => {
+    const form = $(el);
+    const rawAction = form.attr('action') || finalUrl;
+    const absAction = resolveAbsUrl(finalUrl, rawAction) || finalUrl;
+    const safeAction = tryValidatePortalUrl(absAction);
+    if (safeAction) {
+      form.attr(
+        'action',
+        `/api/portal/frame?sessionId=${encSession}&url=${encodeURIComponent(safeAction)}`,
+      );
+    }
+  });
+
+  $('iframe[src], frame[src]').each((_, el) => {
+    const node = $(el);
+    const rewritten = rewriteFrameHref(node.attr('src'));
+    if (rewritten && !rewritten.external) {
+      node.attr('src', rewritten.url);
+    }
+  });
+
+  $('img[src], script[src], source[src], embed[src]').each((_, el) => {
+    const node = $(el);
+    const next = rewriteAssetUrl(node.attr('src'));
+    if (next) node.attr('src', next);
+  });
+
+  $('link[href]').each((_, el) => {
+    const node = $(el);
+    const next = rewriteAssetUrl(node.attr('href'));
+    if (next) node.attr('href', next);
+  });
+
+  return $.html();
+}
+
+export function renderFrameUnavailableHtml(params: {
+  targetUrl: string;
+  sessionId: string;
+  errorMessage: string;
+}): string {
+  const safeTarget = tryValidatePortalUrl(params.targetUrl) || PORTAL_HOME_URL;
+  const retryUrl = `/api/portal/frame?sessionId=${encodeURIComponent(params.sessionId)}&url=${encodeURIComponent(safeTarget)}`;
+  const escapedUrl = escapeHtml(safeTarget);
+  const escapedErr = escapeHtml(params.errorMessage);
+  const escapedRetry = escapeHtml(retryUrl);
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jamabandi Portal Embed</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #FAF7F0;
+        color: #1A241E;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .card {
+        max-width: 540px;
+        width: 100%;
+        background: #FDFBF6;
+        border: 1px solid #DDD4C5;
+        border-radius: 16px;
+        padding: 24px;
+      }
+      .url {
+        font-size: 12px;
+        font-weight: 600;
+        color: #9C6514;
+        word-break: break-all;
+        margin: 0 0 8px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 10px;
+        color: #145A32;
+      }
+      p {
+        font-size: 14px;
+        line-height: 1.55;
+        color: #526358;
+        margin: 0 0 12px;
+      }
+      .err {
+        background: #F0EAE0;
+        border: 1px solid #DDD4C5;
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 12px;
+        color: #1A241E;
+        margin-bottom: 18px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      a.btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 10px;
+        padding: 10px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      a.primary {
+        background: #145A32;
+        color: #FFFFFF;
+      }
+      a.secondary {
+        background: #FAF7F0;
+        color: #1A241E;
+        border: 1px solid #DDD4C5;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <p class="url">${escapedUrl}</p>
+      <h1>Unable to reach jamabandi.nic.in from server</h1>
+      <p>
+        The embedded portal attempted to load the official Haryana Jamabandi page through the server proxy,
+        but NIC Haryana may restrict non-Indian cloud server IPs or be temporarily unavailable.
+      </p>
+      <div class="err">${escapedErr}</div>
+      <div class="actions">
+        <a class="btn primary" href="${escapedRetry}">Retry Embedded Page</a>
+        <a class="btn secondary" href="${escapedUrl}" target="_blank" rel="noopener noreferrer">Open Official Site in New Tab</a>
+      </div>
+    </div>
+  </body>
+</html>`;
+}
+
+export async function fetchLiveEmbedFrame(params: {
+  session: SessionRecord;
+  sessionId: string;
+  targetUrl: string;
+  method: 'GET' | 'POST';
+  body?: string;
+}): Promise<{ contentType: string; body: string | Buffer }> {
+  const safeUrl = validatePortalUrl(params.targetUrl);
+  const { response, finalUrl } = await fetchPortalWithSafeRedirects(
+    params.session,
+    safeUrl,
+    {
+      method: params.method,
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        ...(params.method === 'POST'
+          ? {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Referer: safeUrl,
+              Origin: new URL(safeUrl).origin,
+            }
+          : {}),
+      },
+      body: params.body,
+    },
+    6000,
+  );
+
+  const rawType = (response.headers.get('content-type') || 'text/html').toLowerCase();
+  if (rawType.includes('text/html') || rawType.includes('application/xhtml+xml')) {
+    const html = await response.text();
+    return {
+      contentType: 'text/html; charset=utf-8',
+      body: rewriteHtmlForEmbed(html, finalUrl, params.sessionId),
+    };
+  }
+
+  const buf = Buffer.from(await response.arrayBuffer());
+  return {
+    contentType: response.headers.get('content-type') || 'application/octet-stream',
+    body: buf,
+  };
+}
+
+const SAFE_ASSET_PREFIXES = [
+  'text/css',
+  'application/javascript',
+  'text/javascript',
+  'application/x-javascript',
+  'image/',
+  'font/',
+  'application/font',
+  'application/vnd.ms-fontobject',
+  'application/pdf',
+];
+
+export async function fetchLivePortalAsset(
+  session: SessionRecord,
+  assetUrl: string,
+): Promise<{ contentType: string; buffer: Buffer }> {
+  const safeUrl = validatePortalUrl(assetUrl);
+  const { response } = await fetchPortalWithSafeRedirects(
+    session,
+    safeUrl,
+    {
+      method: 'GET',
+      headers: {
+        Accept: '*/*',
+        Referer: PORTAL_HOME_URL,
+      },
+    },
+    6000,
+  );
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  const rawType = (response.headers.get('content-type') || 'application/octet-stream')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (!SAFE_ASSET_PREFIXES.some((prefix) => rawType.startsWith(prefix))) {
+    throw new Error(`Blocked asset content-type: ${rawType}`);
+  }
+  const buf = Buffer.from(await response.arrayBuffer());
+  if (buf.length > 10 * 1024 * 1024) {
+    throw new Error('Asset exceeds size limit');
+  }
+  return { contentType: rawType, buffer: buf };
+}

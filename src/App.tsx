@@ -1,47 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { TopNav, type WebTab } from './components/TopNav.tsx';
-import { PlotPresetModal } from './components/PlotPresetModal.tsx';
 import { TokenRefreshDialog } from './components/TokenRefreshDialog.tsx';
-import { PdfViewerModal } from './components/PdfViewerModal.tsx';
-import { HomeScreen } from './screens/HomeScreen.tsx';
-import { LiveLookupScreen } from './screens/LiveLookupScreen.tsx';
 import { PortalScreen } from './screens/PortalScreen.tsx';
-import { VaultScreen } from './screens/VaultScreen.tsx';
-import { StampDutyScreen } from './screens/StampDutyScreen.tsx';
-import { GuideScreen } from './screens/GuideScreen.tsx';
-import {
-  getModuleMeta,
-  isErrorPageUrl,
-  PORTAL_HOME_URL,
-  resolvePortalUrl,
-} from './data/catalog.ts';
+import { SettingsScreen } from './screens/SettingsScreen.tsx';
+import { PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
 import type {
   CaptchaTokenState,
   DiscoveredMenuLink,
-  FormRadioGroup,
-  FormRadioOption,
-  FormSelectField,
-  FormSubmitButton,
-  NativePortalPage,
-  PlotPreset,
-  PortalCaptchaResponse,
   PortalMenuResponse,
-  PortalPageResponse,
   PortalSectionId,
-  SavedRecord,
 } from './shared/types.ts';
 import {
-  downloadDataUrlAsPdf,
-  generatePdfDataUrlFromTables,
   loadOrCreateSessionId,
-  loadPlotPresets,
   loadPreferences,
-  loadVaultRecords,
   savePreferences,
-  saveVaultRecords,
-  saveVaultSafePresets,
   type AppPreferences,
   type AppTheme,
 } from './utils/storage.ts';
@@ -50,31 +24,17 @@ import { clampSyncTokenTimerSeconds } from './utils/calculator.ts';
 interface ToastMessage {
   id: number;
   text: string;
-  openVault?: boolean;
 }
 
 export function App() {
   const [prefs, setPrefs] = useState<AppPreferences>(() => loadPreferences());
-  const [activeTab, setActiveTab] = useState<WebTab>('home');
-  const [records, setRecords] = useState<SavedRecord[]>(() => loadVaultRecords());
-  const [presets, setPresets] = useState<PlotPreset[]>(() => loadPlotPresets());
+  const [activeTab, setActiveTab] = useState<WebTab>('portal');
   const [sessionId] = useState<string>(() => loadOrCreateSessionId());
 
   const [discoveredMenu, setDiscoveredMenu] = useState<DiscoveredMenuLink[]>([]);
-  const [isMenuLoading, setIsMenuLoading] = useState(false);
-  const [menuError, setMenuError] = useState<string | null>(null);
-
-  const [lookupSection, setLookupSection] = useState<PortalSectionId>('nakal');
-  const [lookupPage, setLookupPage] = useState<NativePortalPage | null>(null);
-  const [selectValues, setSelectValues] = useState<Record<string, string>>({});
-  const [radioValues, setRadioValues] = useState<Record<string, string>>({});
-  const [textValues, setTextValues] = useState<Record<string, string>>({});
-  const [isLookupLoading, setIsLookupLoading] = useState(false);
-  const [isPostingBack, setIsPostingBack] = useState(false);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-
   const [portalSection, setPortalSection] = useState<PortalSectionId>('home');
   const [portalUrl, setPortalUrl] = useState<string>(PORTAL_HOME_URL);
+  const [isRefreshingToken, setIsRefreshingToken] = useState(false);
 
   const [tokenState, setTokenState] = useState<CaptchaTokenState>(() => ({
     token: '--',
@@ -83,32 +43,24 @@ export function App() {
     hasActiveSessionCookie: false,
   }));
 
-  const [showPresetModal, setShowPresetModal] = useState(false);
-  const [showStampCalculator, setShowStampCalculator] = useState(false);
-  const [activePdfRecord, setActivePdfRecord] = useState<SavedRecord | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  // Sync Token Refresh Timer state
   const timerAnchorRef = useRef<number>(0);
   const isBusyRef = useRef<boolean>(false);
 
   useEffect(() => {
-    isBusyRef.current = isLookupLoading || isPostingBack;
-  }, [isLookupLoading, isPostingBack]);
+    isBusyRef.current = isRefreshingToken;
+  }, [isRefreshingToken]);
 
   const [syncTokenRemainingSeconds, setSyncTokenRemainingSeconds] = useState<number | null>(
     prefs.syncTokenTimerSeconds > 0 ? prefs.syncTokenTimerSeconds : null,
   );
   const [showTokenRefreshPopup, setShowTokenRefreshPopup] = useState(false);
-  const requestSeqRef = useRef(0);
-
-  const effectiveTab: WebTab =
-    !prefs.webPortalEnabled && activeTab === 'portal' ? 'lookup' : activeTab;
 
   const strings = useMemo(() => stringsFor(prefs.language), [prefs.language]);
 
-  const showToast = useCallback((text: string, openVault = false) => {
-    setToast({ id: Date.now(), text, openVault });
+  const showToast = useCallback((text: string) => {
+    setToast({ id: Date.now(), text });
   }, []);
 
   useEffect(() => {
@@ -128,33 +80,7 @@ export function App() {
     savePreferences(prefs);
   }, [prefs]);
 
-  useEffect(() => {
-    saveVaultRecords(records);
-  }, [records]);
-
-  useEffect(() => {
-    saveVaultSafePresets(presets);
-  }, [presets]);
-
   // Fetch initial session token & live menu from backend on mount
-  const refreshLiveMenu = useCallback(async () => {
-    setIsMenuLoading(true);
-    setMenuError(null);
-    try {
-      const res = await fetch('/api/portal/menu');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as PortalMenuResponse;
-      setDiscoveredMenu(data.links || []);
-      if (!data.reachable) {
-        setMenuError(data.errorMessage || strings.liveMenuError);
-      }
-    } catch (err) {
-      setMenuError(err instanceof Error ? err.message : strings.liveMenuError);
-    } finally {
-      setIsMenuLoading(false);
-    }
-  }, [strings.liveMenuError]);
-
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/portal/session?sessionId=${encodeURIComponent(sessionId)}`)
@@ -168,7 +94,7 @@ export function App() {
         }
       })
       .catch(() => {
-        // Leave default until first portal interaction
+        // Leave default until next portal interaction
       });
 
     fetch('/api/portal/menu')
@@ -177,15 +103,12 @@ export function App() {
         return (await res.json()) as PortalMenuResponse;
       })
       .then((data) => {
-        if (cancelled) return;
-        setDiscoveredMenu(data.links || []);
-        if (!data.reachable) {
-          setMenuError(data.errorMessage || null);
+        if (!cancelled && data.links) {
+          setDiscoveredMenu(data.links);
         }
       })
-      .catch((err) => {
-        if (cancelled) return;
-        setMenuError(err instanceof Error ? err.message : 'Network error');
+      .catch(() => {
+        // Default catalog URLs remain active
       });
 
     return () => {
@@ -193,154 +116,10 @@ export function App() {
     };
   }, [sessionId]);
 
-  const applyServerPage = useCallback(
-    (
-      page: NativePortalPage,
-      newTokenState: CaptchaTokenState,
-      options?: { resetTimer?: boolean; preserveExistingText?: boolean; clearCaptcha?: boolean },
-    ) => {
-      setLookupPage(page);
-      setTokenState(newTokenState);
-
-      const nextSelects: Record<string, string> = {};
-      for (const f of page.selectFields) {
-        nextSelects[f.name] = f.selectedValue;
-      }
-      setSelectValues(nextSelects);
-
-      const nextRadios: Record<string, string> = {};
-      for (const g of page.radioGroups) {
-        nextRadios[g.name] = g.selectedValue;
-      }
-      setRadioValues(nextRadios);
-
-      setTextValues((prev) => {
-        const nextTexts: Record<string, string> = {};
-        for (const tf of page.textFields) {
-          if (tf.isCaptchaField) {
-            nextTexts[tf.name] =
-              !options?.clearCaptcha && options?.preserveExistingText ? prev[tf.name] || '' : '';
-          } else {
-            nextTexts[tf.name] =
-              options?.preserveExistingText && prev[tf.name] !== undefined
-                ? prev[tf.name]
-                : tf.value || '';
-          }
-        }
-        return nextTexts;
-      });
-
-      if (options?.resetTimer !== false) {
-        timerAnchorRef.current = Date.now();
-        setShowTokenRefreshPopup(false);
-        setSyncTokenRemainingSeconds(
-          prefs.syncTokenTimerSeconds > 0 ? prefs.syncTokenTimerSeconds : null,
-        );
-      }
-    },
-    [prefs.syncTokenTimerSeconds],
-  );
-
-  const loadLookupModule = useCallback(
-    async (sectionId: PortalSectionId, explicitUrl?: string, forceFresh = false) => {
-      const seq = ++requestSeqRef.current;
-      const canonicalUrl = resolvePortalUrl(sectionId, discoveredMenu);
-      const targetUrl =
-        explicitUrl && !isErrorPageUrl(explicitUrl) ? explicitUrl : canonicalUrl;
-      setLookupSection(sectionId);
-      setIsLookupLoading(true);
-      setLookupError(null);
-      try {
-        const res = await fetch('/api/portal/page', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: targetUrl, sessionId, forceFresh }),
-        });
-        const data = (await res.json()) as PortalPageResponse & { error?: string };
-        if (seq !== requestSeqRef.current) return;
-        if (data.tokenState) {
-          setTokenState(data.tokenState);
-        }
-        if (!res.ok || !data.reachable || !data.page) {
-          setLookupPage(null);
-          setSelectValues({});
-          setRadioValues({});
-          setTextValues({});
-          setLookupError(data.errorMessage || data.error || strings.lookupErrorTitle);
-          return;
-        }
-        applyServerPage(data.page, data.tokenState, { resetTimer: true });
-      } catch (err) {
-        if (seq !== requestSeqRef.current) return;
-        setLookupPage(null);
-        setLookupError(err instanceof Error ? err.message : strings.lookupErrorTitle);
-      } finally {
-        if (seq === requestSeqRef.current) {
-          setIsLookupLoading(false);
-        }
-      }
-    },
-    [applyServerPage, discoveredMenu, sessionId, strings.lookupErrorTitle],
-  );
-
-  const handleResyncApi = useCallback(async () => {
-    const seq = ++requestSeqRef.current;
-    const targetUrl = resolvePortalUrl(lookupSection, discoveredMenu);
-    setIsLookupLoading(true);
-    setIsPostingBack(false);
-    setLookupError(null);
-    try {
-      const res = await fetch('/api/portal/resync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: targetUrl, sessionId }),
-      });
-      const data = (await res.json()) as PortalPageResponse & { error?: string };
-      if (seq !== requestSeqRef.current) return;
-      if (data.tokenState) {
-        setTokenState(data.tokenState);
-      }
-      timerAnchorRef.current = Date.now();
-      setShowTokenRefreshPopup(false);
-      if (prefs.syncTokenTimerSeconds > 0) {
-        setSyncTokenRemainingSeconds(prefs.syncTokenTimerSeconds);
-      }
-      if (!res.ok || !data.reachable || !data.page) {
-        setLookupPage(null);
-        setSelectValues({});
-        setRadioValues({});
-        setTextValues({});
-        const errMsg = data.errorMessage || data.error || strings.lookupErrorTitle;
-        setLookupError(errMsg);
-        return;
-      }
-      applyServerPage(data.page, data.tokenState, { resetTimer: true });
-      showToast(`${strings.resyncApiSuccessToast} (${data.tokenState.token})`);
-    } catch (err) {
-      if (seq !== requestSeqRef.current) return;
-      setLookupPage(null);
-      const errMsg = err instanceof Error ? err.message : strings.lookupErrorTitle;
-      setLookupError(errMsg);
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setIsLookupLoading(false);
-      }
-    }
-  }, [
-    applyServerPage,
-    discoveredMenu,
-    lookupSection,
-    prefs.syncTokenTimerSeconds,
-    sessionId,
-    showToast,
-    strings.lookupErrorTitle,
-    strings.resyncApiSuccessToast,
-  ]);
-
   const handleSelectTab = useCallback(
     (tab: WebTab) => {
       setActiveTab(tab);
-      if (tab === 'lookup' || tab === 'portal') {
+      if (tab === 'portal') {
         timerAnchorRef.current = Date.now();
         setShowTokenRefreshPopup(false);
         setSyncTokenRemainingSeconds(
@@ -349,18 +128,15 @@ export function App() {
       } else {
         setShowTokenRefreshPopup(false);
       }
-      if (tab === 'lookup' && !lookupPage && !isLookupLoading) {
-        void loadLookupModule(lookupSection);
-      }
     },
-    [isLookupLoading, loadLookupModule, lookupPage, lookupSection, prefs.syncTokenTimerSeconds],
+    [prefs.syncTokenTimerSeconds],
   );
 
-  // Sync Token Refresh Timer Ticker while on Live Fetch or Web Portal
-  const isFetcherActive = effectiveTab === 'lookup' || effectiveTab === 'portal';
+  // Sync Token Refresh Timer Ticker while on Web Portal
+  const isPortalActive = activeTab === 'portal';
   useEffect(() => {
     const intervalSec = prefs.syncTokenTimerSeconds;
-    if (intervalSec <= 0 || !isFetcherActive) {
+    if (intervalSec <= 0 || !isPortalActive) {
       return;
     }
 
@@ -375,162 +151,39 @@ export function App() {
     }, 1000);
 
     return () => window.clearInterval(id);
-  }, [isFetcherActive, prefs.syncTokenTimerSeconds]);
+  }, [isPortalActive, prefs.syncTokenTimerSeconds]);
 
-  const handleSelectDropdownChange = async (field: FormSelectField, newValue: string) => {
-    if (!lookupPage) return;
-    const updatedSelects = { ...selectValues, [field.name]: newValue };
-    const changedIdx = lookupPage.selectFields.findIndex((f) => f.name === field.name);
-    if (changedIdx >= 0) {
-      for (let i = changedIdx + 1; i < lookupPage.selectFields.length; i += 1) {
-        delete updatedSelects[lookupPage.selectFields[i].name];
-      }
-    }
-    setSelectValues(updatedSelects);
-    if (!field.triggersPostBack) return;
-
-    const seq = ++requestSeqRef.current;
-    setIsPostingBack(true);
-    setLookupError(null);
-    try {
-      const res = await fetch('/api/portal/postback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId,
-          page: lookupPage,
-          eventTarget: field.name,
-          eventArgument: '',
-          selectValues: updatedSelects,
-          radioValues,
-          textValues,
-          fetchCaptchaImage: false,
-          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
-        }),
-      });
-      const data = (await res.json()) as PortalPageResponse & { error?: string };
-      if (seq !== requestSeqRef.current) return;
-      if (data.tokenState) setTokenState(data.tokenState);
-      if (!res.ok || !data.reachable || !data.page) {
-        throw new Error(data.errorMessage || data.error || `HTTP ${res.status}`);
-      }
-      applyServerPage(data.page, data.tokenState, { resetTimer: false, preserveExistingText: true });
-    } catch (err) {
-      if (seq === requestSeqRef.current) {
-        setLookupError(err instanceof Error ? err.message : 'Postback failed');
-      }
-    } finally {
-      if (seq === requestSeqRef.current) setIsPostingBack(false);
-    }
-  };
-
-  const handleSelectRadioChange = async (group: FormRadioGroup, opt: FormRadioOption) => {
-    const updatedRadios = { ...radioValues, [group.name]: opt.value };
-    setRadioValues(updatedRadios);
-    if (!lookupPage || !opt.triggersPostBack) return;
-
-    const seq = ++requestSeqRef.current;
-    setIsPostingBack(true);
-    setLookupError(null);
-    try {
-      const res = await fetch('/api/portal/postback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId,
-          page: lookupPage,
-          eventTarget: opt.postBackTarget || group.name,
-          eventArgument: '',
-          selectValues,
-          radioValues: updatedRadios,
-          textValues,
-          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
-        }),
-      });
-      const data = (await res.json()) as PortalPageResponse & { error?: string };
-      if (seq !== requestSeqRef.current) return;
-      if (data.tokenState) setTokenState(data.tokenState);
-      if (!res.ok || !data.reachable || !data.page) {
-        setLookupError(data.errorMessage || data.error || `HTTP ${res.status}`);
-        return;
-      }
-      applyServerPage(data.page, data.tokenState, { resetTimer: false, preserveExistingText: true });
-    } catch (err) {
-      if (seq === requestSeqRef.current) {
-        setLookupError(err instanceof Error ? err.message : 'Postback failed');
-      }
-    } finally {
-      if (seq === requestSeqRef.current) setIsPostingBack(false);
-    }
-  };
-
-  const handleRefreshCaptcha = async () => {
-    if (!lookupPage) return;
-    const seq = ++requestSeqRef.current;
-    setIsPostingBack(true);
+  const handleRefreshCaptchaToken = async () => {
+    setIsRefreshingToken(true);
     try {
       const res = await fetch('/api/portal/captcha', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId,
-          imageUrl: lookupPage.captchaImageUrl,
-          refererUrl: lookupPage.currentUrl,
-          page: lookupPage,
-          selectValues,
-          radioValues,
-          textValues,
+          refererUrl: portalUrl,
         }),
       });
-      const data = (await res.json()) as PortalCaptchaResponse & {
-        page?: NativePortalPage;
-        error?: string;
-      };
-      if (seq !== requestSeqRef.current) return;
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setTokenState(data.tokenState);
-      if (data.page) {
-        applyServerPage(data.page, data.tokenState, {
-          resetTimer: true,
-          preserveExistingText: true,
-          clearCaptcha: true,
-        });
-        showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
-        return;
-      }
-      setLookupPage((prev) =>
-        prev
-          ? {
-              ...prev,
-              captchaImageDataUrl: data.captchaImageDataUrl,
-              captchaRefreshToken: data.tokenState.token,
-            }
-          : prev,
-      );
-      setTextValues((prev) => {
-        const next = { ...prev };
-        for (const tf of lookupPage.textFields) {
-          if (tf.isCaptchaField) next[tf.name] = '';
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { tokenState?: CaptchaTokenState };
+      if (data.tokenState) {
+        setTokenState(data.tokenState);
+        timerAnchorRef.current = Date.now();
+        setShowTokenRefreshPopup(false);
+        if (prefs.syncTokenTimerSeconds > 0) {
+          setSyncTokenRemainingSeconds(prefs.syncTokenTimerSeconds);
         }
-        return next;
-      });
-      timerAnchorRef.current = Date.now();
-      setShowTokenRefreshPopup(false);
-      if (data.reachable && data.captchaImageDataUrl) {
         showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
-      } else {
-        showToast(data.errorMessage || strings.lookupCaptchaUnavailable);
       }
-    } catch (err) {
-      if (seq === requestSeqRef.current) {
-        showToast(err instanceof Error ? err.message : strings.lookupCaptchaUnavailable);
-      }
+    } catch {
+      showToast(strings.saveErrorToast);
     } finally {
-      if (seq === requestSeqRef.current) setIsPostingBack(false);
+      setIsRefreshingToken(false);
     }
   };
 
   const handleResetSessionToken = async () => {
+    setIsRefreshingToken(true);
     try {
       const res = await fetch('/api/portal/reset-session', {
         method: 'POST',
@@ -546,147 +199,10 @@ export function App() {
         setSyncTokenRemainingSeconds(prefs.syncTokenTimerSeconds);
       }
       showToast(`${strings.sessionTokenResetToast} (${data.tokenState.token})`);
-      if (activeTab === 'lookup' || lookupPage) {
-        await loadLookupModule(lookupSection, undefined, true);
-      }
     } catch {
       showToast(strings.saveErrorToast);
-    }
-  };
-
-  const handleSubmitLookupForm = async (button: FormSubmitButton) => {
-    if (!lookupPage) return;
-    const seq = ++requestSeqRef.current;
-    setIsPostingBack(true);
-    setLookupError(null);
-    try {
-      const res = await fetch('/api/portal/postback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId,
-          page: lookupPage,
-          eventTarget: button.isPostBackLink ? button.postBackTarget || '' : '',
-          eventArgument: button.isPostBackLink ? button.postBackArgument || '' : '',
-          selectValues,
-          radioValues,
-          textValues,
-          submitButton: button,
-          fetchCaptchaImage: true,
-          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
-        }),
-      });
-      const data = (await res.json()) as PortalPageResponse & { error?: string };
-      if (seq !== requestSeqRef.current) return;
-      if (data.tokenState) setTokenState(data.tokenState);
-      if (!res.ok || !data.reachable || !data.page) {
-        throw new Error(data.errorMessage || data.error || `HTTP ${res.status}`);
-      }
-      applyServerPage(data.page, data.tokenState, {
-        resetTimer: true,
-        preserveExistingText: true,
-        clearCaptcha: true,
-      });
-    } catch (err) {
-      if (seq === requestSeqRef.current) {
-        setLookupError(err instanceof Error ? err.message : 'Submit failed');
-      }
     } finally {
-      if (seq === requestSeqRef.current) setIsPostingBack(false);
-    }
-  };
-
-  const handleExportLookupPdf = () => {
-    if (!lookupPage || lookupPage.tables.length === 0) return;
-    const title = lookupPage.pageTitle || `Jamabandi ${lookupSection}`;
-    const { dataUrl, sizeBytes } = generatePdfDataUrlFromTables({
-      title,
-      sourceUrl: lookupPage.currentUrl,
-      tables: lookupPage.tables,
-      serverNotice: lookupPage.serverNotice,
-    });
-    const distField = lookupPage.selectFields.find((f) => f.label.toLowerCase().includes('district'));
-    const tehField = lookupPage.selectFields.find((f) => f.label.toLowerCase().includes('tehsil'));
-    const vilField = lookupPage.selectFields.find((f) => f.label.toLowerCase().includes('village'));
-    const districtLabel =
-      distField?.options.find((o) => o.value === selectValues[distField.name])?.label || '';
-    const tehsilLabel =
-      tehField?.options.find((o) => o.value === selectValues[tehField.name])?.label || '';
-    const villageLabel =
-      vilField?.options.find((o) => o.value === selectValues[vilField.name])?.label || '';
-
-    const rec: SavedRecord = {
-      id: `rec_${Date.now()}`,
-      title,
-      recordType: getModuleMeta(lookupSection).recordType,
-      district: districtLabel,
-      tehsil: tehsilLabel,
-      village: villageLabel,
-      khewatNumber: '',
-      khasraNumber: '',
-      ownerName: '',
-      sourceUrl: lookupPage.currentUrl,
-      fileSizeBytes: sizeBytes,
-      savedAtMillis: Date.now(),
-      tables: lookupPage.tables,
-      serverNotice: lookupPage.serverNotice,
-      pdfDataUrl: dataUrl,
-    };
-    setRecords((prev) => [rec, ...prev]);
-    downloadDataUrlAsPdf(dataUrl, title);
-    showToast(strings.savedSnapshotToast, true);
-  };
-
-  const handleCopyText = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Ignore clipboard permission denials in headless browsers
-    }
-    showToast(`${strings.copiedToastPrefix} ${text}`);
-  };
-
-  const handleApplyPresetInLookup = (preset: PlotPreset) => {
-    const token = preset.khasraNumber || preset.khewatNumber || preset.ownerName || preset.village;
-    if (token) void handleCopyText(token);
-    if (lookupPage) {
-      const nonCaptcha = lookupPage.textFields.find((f) => !f.isCaptchaField);
-      if (nonCaptcha && token) {
-        setTextValues((prev) => ({ ...prev, [nonCaptcha.name]: token }));
-      }
-    }
-    handleSelectTab('lookup');
-  };
-
-  const handleOpenModule = (sectionId: PortalSectionId) => {
-    const meta = getModuleMeta(sectionId);
-    if (meta.isOfflineCalculator) {
-      setShowStampCalculator(true);
-      return;
-    }
-    if (meta.supportsNativeFetcher) {
-      setActiveTab('lookup');
-      void loadLookupModule(sectionId);
-      return;
-    }
-    const resolved = resolvePortalUrl(sectionId, discoveredMenu);
-    setPortalSection(sectionId);
-    setPortalUrl(resolved);
-    if (prefs.webPortalEnabled) {
-      handleSelectTab('portal');
-    } else {
-      showToast(strings.webPortalDisabledToast);
-    }
-  };
-
-  const handleOpenPortalUrl = (url: string, sectionId: PortalSectionId) => {
-    setPortalSection(sectionId);
-    setPortalUrl(url);
-    if (prefs.webPortalEnabled) {
-      handleSelectTab('portal');
-    } else {
-      setActiveTab('lookup');
-      void loadLookupModule(sectionId, url);
+      setIsRefreshingToken(false);
     }
   };
 
@@ -696,93 +212,31 @@ export function App() {
     setShowTokenRefreshPopup(false);
     setPrefs((prev) => ({ ...prev, syncTokenTimerSeconds: clamped }));
     setSyncTokenRemainingSeconds(clamped > 0 ? clamped : null);
-    showToast(`${strings.syncTokenTimerSavedToast}: ${clamped > 0 ? `${clamped}s` : strings.syncTokenTimerOff}`);
+    showToast(
+      `${strings.syncTokenTimerSavedToast}: ${clamped > 0 ? `${clamped}s` : strings.syncTokenTimerOff}`,
+    );
   };
 
   return (
     <div className="min-h-screen bg-[var(--color-background)] text-[var(--color-on-background)]">
       <TopNav
-        activeTab={effectiveTab}
-        webPortalEnabled={prefs.webPortalEnabled}
-        language={prefs.language}
+        activeTab={activeTab}
         strings={strings}
         onSelectTab={handleSelectTab}
-        onToggleLanguage={() =>
-          setPrefs((p) => ({ ...p, language: p.language === 'en' ? 'hi' : 'en' }))
-        }
-        onOpenStampCalculator={() => setShowStampCalculator(true)}
       />
 
       <main>
-        {effectiveTab === 'home' && (
-          <HomeScreen
-            strings={strings}
-            webPortalEnabled={prefs.webPortalEnabled}
-            tokenState={tokenState}
-            syncTokenTimerSeconds={prefs.syncTokenTimerSeconds}
-            syncTokenRemainingSeconds={syncTokenRemainingSeconds}
-            presets={presets}
-            recentRecords={records}
-            discoveredMenu={discoveredMenu}
-            isMenuLoading={isMenuLoading}
-            menuError={menuError}
-            onOpenModule={handleOpenModule}
-            onOpenPortalUrl={handleOpenPortalUrl}
-            onOpenStampCalculator={() => setShowStampCalculator(true)}
-            onRefreshLiveMenu={() => void refreshLiveMenu()}
-            onResetSessionToken={() => void handleResetSessionToken()}
-            onAddPreset={() => setShowPresetModal(true)}
-            onDeletePreset={(id) => setPresets((p) => p.filter((x) => x.id !== id))}
-            onUsePresetInLookup={handleApplyPresetInLookup}
-            onOpenRecord={setActivePdfRecord}
-            onViewAllVault={() => handleSelectTab('vault')}
-            onCopyText={(txt) => void handleCopyText(txt)}
-          />
-        )}
-
-        {effectiveTab === 'lookup' && (
-          <LiveLookupScreen
-            strings={strings}
-            sectionId={lookupSection}
-            targetUrl={resolvePortalUrl(lookupSection, discoveredMenu)}
-            page={lookupPage}
-            selectValues={selectValues}
-            radioValues={radioValues}
-            textValues={textValues}
-            isLoading={isLookupLoading}
-            isPostingBack={isPostingBack}
-            errorMessage={lookupError}
-            tokenState={tokenState}
-            syncTokenTimerSeconds={prefs.syncTokenTimerSeconds}
-            syncTokenRemainingSeconds={syncTokenRemainingSeconds}
-            wideTableView={prefs.desktopViewport}
-            presets={presets}
-            onSelectModule={(id) => void loadLookupModule(id)}
-            onReloadPage={() => void loadLookupModule(lookupSection, undefined, true)}
-            onResyncApi={() => void handleResyncApi()}
-            onSelectDropdownChange={(f, val) => void handleSelectDropdownChange(f, val)}
-            onSelectRadioChange={(g, opt) => void handleSelectRadioChange(g, opt)}
-            onTextChange={(name, val) => setTextValues((p) => ({ ...p, [name]: val }))}
-            onRefreshCaptcha={() => void handleRefreshCaptcha()}
-            onResetSessionToken={() => void handleResetSessionToken()}
-            onSubmitForm={(btn) => void handleSubmitLookupForm(btn)}
-            onExportPdf={handleExportLookupPdf}
-            onOpenInWebPortal={handleOpenPortalUrl}
-            onApplyPreset={handleApplyPresetInLookup}
-            onOpenTimerSettings={() => handleSelectTab('guide')}
-          />
-        )}
-
-        {effectiveTab === 'portal' && prefs.webPortalEnabled && (
+        {activeTab === 'portal' && (
           <PortalScreen
             strings={strings}
+            sessionId={sessionId}
             currentUrl={portalUrl}
             activeSection={portalSection}
             tokenState={tokenState}
             syncTokenTimerSeconds={prefs.syncTokenTimerSeconds}
             syncTokenRemainingSeconds={syncTokenRemainingSeconds}
             desktopViewport={prefs.desktopViewport}
-            presets={presets}
+            isRefreshingToken={isRefreshingToken}
             onToggleDesktopViewport={() =>
               setPrefs((p) => ({ ...p, desktopViewport: !p.desktopViewport }))
             }
@@ -790,75 +244,17 @@ export function App() {
               setPortalSection(sec);
               setPortalUrl(resolvePortalUrl(sec, discoveredMenu));
             }}
-            onRefreshCaptchaToken={() => void handleRefreshCaptcha()}
+            onRefreshCaptchaToken={() => void handleRefreshCaptchaToken()}
             onResetSessionToken={() => void handleResetSessionToken()}
-            onOpenInLiveFetch={(sec) => {
-              setActiveTab('lookup');
-              void loadLookupModule(sec);
-            }}
-            onSaveManualRecord={(payload) => {
-              const tables = [
-                {
-                  title: payload.title,
-                  headers: ['Field', 'Value'],
-                  rows: [
-                    ['Category', payload.recordType],
-                    ['District', payload.district || '-'],
-                    ['Tehsil', payload.tehsil || '-'],
-                    ['Village', payload.village || '-'],
-                    ['Khewat No.', payload.khewat || '-'],
-                    ['Khasra No.', payload.khasra || '-'],
-                    ['Owner', payload.owner || '-'],
-                  ],
-                },
-              ];
-              const { dataUrl, sizeBytes } = generatePdfDataUrlFromTables({
-                title: payload.title,
-                sourceUrl: payload.sourceUrl,
-                tables,
-              });
-              const rec: SavedRecord = {
-                id: `rec_${Date.now()}`,
-                title: payload.title,
-                recordType: payload.recordType,
-                district: payload.district,
-                tehsil: payload.tehsil,
-                village: payload.village,
-                khewatNumber: payload.khewat,
-                khasraNumber: payload.khasra,
-                ownerName: payload.owner,
-                sourceUrl: payload.sourceUrl,
-                fileSizeBytes: sizeBytes,
-                savedAtMillis: Date.now(),
-                tables,
-                pdfDataUrl: dataUrl,
-              };
-              setRecords((prev) => [rec, ...prev]);
-              downloadDataUrlAsPdf(dataUrl, payload.title);
-              showToast(strings.savedSnapshotToast, true);
-            }}
-            onOpenVault={() => handleSelectTab('vault')}
-            onCopyText={(txt) => void handleCopyText(txt)}
           />
         )}
 
-        {effectiveTab === 'vault' && (
-          <VaultScreen
-            strings={strings}
-            records={records}
-            onOpenRecord={setActivePdfRecord}
-            onDeleteRecord={(id) => setRecords((prev) => prev.filter((r) => r.id !== id))}
-            onGoToLiveFetch={() => handleSelectTab('lookup')}
-          />
-        )}
-
-        {effectiveTab === 'guide' && (
-          <GuideScreen
+        {activeTab === 'settings' && (
+          <SettingsScreen
             strings={strings}
             language={prefs.language}
             theme={prefs.theme}
             desktopViewport={prefs.desktopViewport}
-            webPortalEnabled={prefs.webPortalEnabled}
             syncTokenTimerSeconds={prefs.syncTokenTimerSeconds}
             tokenState={tokenState}
             onSelectLanguage={(lang) => setPrefs((p) => ({ ...p, language: lang }))}
@@ -866,50 +262,11 @@ export function App() {
             onToggleDesktopViewport={(enabled) =>
               setPrefs((p) => ({ ...p, desktopViewport: enabled }))
             }
-            onToggleWebPortalEnabled={(enabled) =>
-              setPrefs((p) => ({ ...p, webPortalEnabled: enabled }))
-            }
             onUpdateSyncTokenTimer={handleUpdateSyncTokenTimer}
             onResetSessionToken={() => void handleResetSessionToken()}
           />
         )}
       </main>
-
-      {/* Modals */}
-      {showPresetModal && (
-        <PlotPresetModal
-          strings={strings}
-          onClose={() => setShowPresetModal(false)}
-          onSave={(presetData) => {
-            const newPreset: PlotPreset = {
-              ...presetData,
-              id: `preset_${Date.now()}`,
-              createdAtMillis: Date.now(),
-            };
-            setPresets((prev) => [newPreset, ...prev]);
-          }}
-        />
-      )}
-
-      {showStampCalculator && (
-        <StampDutyScreen
-          strings={strings}
-          onClose={() => setShowStampCalculator(false)}
-          onLookupCollectorRates={() => {
-            setShowStampCalculator(false);
-            setActiveTab('lookup');
-            void loadLookupModule('collector_rates');
-          }}
-        />
-      )}
-
-      {activePdfRecord && (
-        <PdfViewerModal
-          record={activePdfRecord}
-          strings={strings}
-          onClose={() => setActivePdfRecord(null)}
-        />
-      )}
 
       {showTokenRefreshPopup && (
         <TokenRefreshDialog
@@ -926,7 +283,7 @@ export function App() {
           }}
           onOpenSettings={() => {
             setShowTokenRefreshPopup(false);
-            setActiveTab('guide');
+            setActiveTab('settings');
           }}
         />
       )}
@@ -939,18 +296,6 @@ export function App() {
         >
           <CheckCircle2 className="h-4 w-4 shrink-0 text-[#7CD69D]" />
           <span className="flex-1">{toast.text}</span>
-          {toast.openVault && (
-            <button
-              type="button"
-              onClick={() => {
-                setToast(null);
-                setActiveTab('vault');
-              }}
-              className="shrink-0 font-bold text-[#7CD69D] underline"
-            >
-              {strings.navVault}
-            </button>
-          )}
         </div>
       )}
     </div>

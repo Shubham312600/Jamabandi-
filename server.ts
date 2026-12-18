@@ -5,13 +5,16 @@ import type { FormSubmitButton, NativePortalPage } from './src/shared/types.ts';
 import {
   buildTokenState,
   fetchCaptchaImageAsDataUrl,
+  fetchLiveEmbedFrame,
   fetchLiveFormPage,
+  fetchLivePortalAsset,
   fetchLivePortalMenu,
   getOrCreateSession,
   nextCaptchaToken,
   PORTAL_HOME_URL,
   PORTAL_NAKAL_URL,
   recordSessionTokenRefresh,
+  renderFrameUnavailableHtml,
   resetSessionTokens,
   resyncPortalSession,
   submitLivePostBack,
@@ -322,6 +325,97 @@ app.post('/api/portal/reset-session', (req, res) => {
   const { id, session } = getOrCreateSession(sessionId);
   const tokenState = resetSessionTokens(session);
   res.json({ sessionId: id, tokenState });
+});
+
+// Embedded web portal frame proxy (strips frame-blocking headers and rewrites portal links/forms)
+async function handlePortalFrameRequest(req: express.Request, res: express.Response) {
+  const rawUrl = typeof req.query.url === 'string' && req.query.url.trim()
+    ? req.query.url.trim()
+    : PORTAL_HOME_URL;
+  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+  const { id, session } = getOrCreateSession(sessionId);
+
+  let safeUrl: string;
+  try {
+    safeUrl = validatePortalUrl(rawUrl);
+  } catch (err) {
+    res.status(400).type('text/plain').send(err instanceof Error ? err.message : 'Invalid portal URL');
+    return;
+  }
+
+  let encodedBody: string | undefined;
+  if (req.method === 'POST' && req.body && typeof req.body === 'object') {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(req.body as Record<string, unknown>)) {
+      if (typeof v === 'string') {
+        params.append(k, v);
+      } else if (Array.isArray(v)) {
+        for (const item of v) {
+          if (typeof item === 'string') params.append(k, item);
+        }
+      }
+    }
+    encodedBody = params.toString();
+  }
+
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+
+  try {
+    const result = await fetchLiveEmbedFrame({
+      session,
+      sessionId: id,
+      targetUrl: safeUrl,
+      method: req.method === 'POST' ? 'POST' : 'GET',
+      body: encodedBody,
+    });
+    res.status(200).type(result.contentType).send(result.body);
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'Unable to reach jamabandi.nic.in from this server network.';
+    const fallbackHtml = renderFrameUnavailableHtml({
+      targetUrl: safeUrl,
+      sessionId: id,
+      errorMessage: msg,
+    });
+    res.status(200).type('text/html; charset=utf-8').send(fallbackHtml);
+  }
+}
+
+app.get('/api/portal/frame', handlePortalFrameRequest);
+app.post(
+  '/api/portal/frame',
+  express.urlencoded({ extended: false, limit: '2mb' }),
+  handlePortalFrameRequest,
+);
+
+// Embedded portal static asset proxy (CSS, JS, images, fonts, PDFs from allowlisted hosts)
+app.get('/api/portal/asset', async (req, res) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+  if (!rawUrl) {
+    res.status(400).end();
+    return;
+  }
+
+  let safeUrl: string;
+  try {
+    safeUrl = validatePortalUrl(rawUrl);
+  } catch {
+    res.status(400).end();
+    return;
+  }
+
+  const { session } = getOrCreateSession(sessionId);
+  try {
+    const asset = await fetchLivePortalAsset(session, safeUrl);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.status(200).type(asset.contentType).send(asset.buffer);
+  } catch {
+    res.status(502).end();
+  }
 });
 
 async function startServer() {

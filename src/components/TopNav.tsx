@@ -1,33 +1,22 @@
-import { BookOpen, Calculator, FolderOpen, Globe, Home, Search } from 'lucide-react';
-import type { AppLanguage } from '../shared/types.ts';
+import { Globe, Settings } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 
-export type WebTab = 'home' | 'lookup' | 'portal' | 'vault' | 'guide';
+export type WebTab = 'portal' | 'settings';
 
 interface TopNavProps {
   activeTab: WebTab;
-  webPortalEnabled: boolean;
-  language: AppLanguage;
   strings: AppStrings;
   onSelectTab: (tab: WebTab) => void;
-  onToggleLanguage: () => void;
-  onOpenStampCalculator: () => void;
 }
 
 export function TopNav({
   activeTab,
-  webPortalEnabled,
   strings,
   onSelectTab,
-  onToggleLanguage,
-  onOpenStampCalculator,
 }: TopNavProps) {
-  const navItems: { id: WebTab; label: string; icon: typeof Home }[] = [
-    { id: 'home', label: strings.navHome, icon: Home },
-    { id: 'lookup', label: strings.navLookup, icon: Search },
-    ...(webPortalEnabled ? [{ id: 'portal' as WebTab, label: strings.navPortal, icon: Globe }] : []),
-    { id: 'vault', label: strings.navVault, icon: FolderOpen },
-    { id: 'guide', label: strings.navGuide, icon: BookOpen },
+  const navItems: { id: WebTab; label: string; icon: typeof Globe }[] = [
+    { id: 'portal', label: strings.navPortal, icon: Globe },
+    { id: 'settings', label: strings.navSettings, icon: Settings },
   ];
 
   return (
@@ -37,7 +26,7 @@ export function TopNav({
           {/* Left: Brand Identity */}
           <button
             type="button"
-            onClick={() => onSelectTab('home')}
+            onClick={() => onSelectTab('portal')}
             className="flex min-w-0 items-center gap-2.5 text-left focus:outline-none"
           >
             <img
@@ -50,8 +39,8 @@ export function TopNav({
             </span>
           </button>
 
-          {/* Center: Desktop Primary Navigation */}
-          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+          {/* Right: Desktop Primary Navigation (Web Portal & Settings) */}
+          <nav aria-label="Primary" className="hidden items-center gap-1.5 md:flex">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -61,7 +50,7 @@ export function TopNav({
                   type="button"
                   data-testid={`nav-${item.id}`}
                   onClick={() => onSelectTab(item.id)}
-                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
                     isActive
                       ? 'bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]'
                       : 'text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface-variant)] hover:text-[var(--color-on-surface)]'
@@ -73,28 +62,6 @@ export function TopNav({
               );
             })}
           </nav>
-
-          {/* Right: Two compact utility actions */}
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              data-testid="nav-stamp-calc"
-              onClick={onOpenStampCalculator}
-              aria-label={strings.services.stamp_duty.title}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)]"
-            >
-              <Calculator className="h-3.5 w-3.5 text-[var(--color-secondary)]" />
-              <span className="hidden sm:inline">{strings.services.stamp_duty.title}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="lang-toggle-btn"
-              onClick={onToggleLanguage}
-              className="inline-flex items-center rounded-lg border border-[var(--color-outline)] bg-[var(--color-primary-container)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-on-primary-container)] transition-colors hover:opacity-90"
-            >
-              {strings.languageToggleLabel}
-            </button>
-          </div>
         </div>
       </header>
 

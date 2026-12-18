@@ -298,3 +298,69 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
     }
   });
 });
+
+import {
+  escapeHtml,
+  renderFrameUnavailableHtml,
+  rewriteHtmlForEmbed,
+} from '../server/portalEngine.ts';
+
+describe('Embedded Portal Frame Rewriter & Safety', () => {
+  it('rewrites allowlisted links, forms, and assets through proxy while isolating external links', () => {
+    const html = `
+      <html>
+        <head>
+          <meta http-equiv="X-Frame-Options" content="SAMEORIGIN" />
+          <base href="https://jamabandi.nic.in/" />
+          <link rel="stylesheet" href="/css/site.css" />
+        </head>
+        <body>
+          <form method="post" action="NakalRecord.aspx">
+            <img src="/images/cap.png" />
+            <a href="/land%20records/MutationStatus" target="_top">Mutations</a>
+            <a href="https://external.example.org/help">External</a>
+          </form>
+        </body>
+      </html>
+    `;
+    const rewritten = rewriteHtmlForEmbed(
+      html,
+      'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+      'sess-abc-123',
+    );
+    const $ = cheerio.load(rewritten);
+    assert.equal($('meta[http-equiv="X-Frame-Options"]').length, 0);
+    assert.equal($('base').length, 0);
+    assert.equal(
+      $('link[rel="stylesheet"]').attr('href'),
+      '/api/portal/asset?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fcss%2Fsite.css',
+    );
+    assert.equal(
+      $('img').attr('src'),
+      '/api/portal/asset?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fimages%2Fcap.png',
+    );
+    assert.equal(
+      $('form').attr('action'),
+      '/api/portal/frame?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fland%2520records%2FNakalRecord.aspx',
+    );
+    assert.equal(
+      $('a').first().attr('href'),
+      '/api/portal/frame?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fland%2520records%2FMutationStatus',
+    );
+    assert.equal($('a').first().attr('target'), '_self');
+    assert.equal($('a').eq(1).attr('href'), 'https://external.example.org/help');
+    assert.equal($('a').eq(1).attr('target'), '_blank');
+  });
+
+  it('escapes untrusted error text and sanitizes targetUrl in fallback embed page', () => {
+    assert.equal(escapeHtml('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
+    const html = renderFrameUnavailableHtml({
+      targetUrl: 'https://evil.example.com/<script>',
+      sessionId: 'sess-12345678',
+      errorMessage: '<img src=x onerror=alert(1)>',
+    });
+    assert.equal(html.includes('<img src=x'), false);
+    assert.equal(html.includes('&lt;img src=x onerror=alert(1)&gt;'), true);
+    assert.equal(html.includes('https://jamabandi.nic.in/'), true);
+  });
+});

@@ -15,7 +15,6 @@ export interface AppPreferences {
   language: AppLanguage;
   theme: AppTheme;
   desktopViewport: boolean;
-  webPortalEnabled: boolean;
   syncTokenTimerSeconds: number;
 }
 
@@ -23,7 +22,6 @@ const DEFAULT_PREFS: AppPreferences = {
   language: 'en',
   theme: 'light',
   desktopViewport: true,
-  webPortalEnabled: true,
   syncTokenTimerSeconds: 120,
 };
 
@@ -53,7 +51,6 @@ export function loadPreferences(): AppPreferences {
     language: raw.language === 'hi' ? 'hi' : 'en',
     theme: raw.theme === 'dark' ? 'dark' : 'light',
     desktopViewport: typeof raw.desktopViewport === 'boolean' ? raw.desktopViewport : DEFAULT_PREFS.desktopViewport,
-    webPortalEnabled: typeof raw.webPortalEnabled === 'boolean' ? raw.webPortalEnabled : DEFAULT_PREFS.webPortalEnabled,
     syncTokenTimerSeconds:
       typeof raw.syncTokenTimerSeconds === 'number'
         ? clampSyncTokenTimerSeconds(raw.syncTokenTimerSeconds)

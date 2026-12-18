@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import {
-  BookOpen,
   ExternalLink,
-  Globe,
   Languages,
   Monitor,
   Moon,
@@ -17,37 +15,33 @@ import type { AppTheme } from '../utils/storage.ts';
 import { PORTAL_HOME_URL } from '../data/catalog.ts';
 import { clampSyncTokenTimerSeconds } from '../utils/calculator.ts';
 
-interface GuideScreenProps {
+interface SettingsScreenProps {
   strings: AppStrings;
   language: AppLanguage;
   theme: AppTheme;
   desktopViewport: boolean;
-  webPortalEnabled: boolean;
   syncTokenTimerSeconds: number;
   tokenState: CaptchaTokenState;
   onSelectLanguage: (lang: AppLanguage) => void;
   onSelectTheme: (theme: AppTheme) => void;
   onToggleDesktopViewport: (enabled: boolean) => void;
-  onToggleWebPortalEnabled: (enabled: boolean) => void;
   onUpdateSyncTokenTimer: (seconds: number) => void;
   onResetSessionToken: () => void;
 }
 
-export function GuideScreen({
+export function SettingsScreen({
   strings,
   language,
   theme,
   desktopViewport,
-  webPortalEnabled,
   syncTokenTimerSeconds,
   tokenState,
   onSelectLanguage,
   onSelectTheme,
   onToggleDesktopViewport,
-  onToggleWebPortalEnabled,
   onUpdateSyncTokenTimer,
   onResetSessionToken,
-}: GuideScreenProps) {
+}: SettingsScreenProps) {
   const [draftCustomSeconds, setDraftCustomSeconds] = useState<string | null>(null);
   const customSecondsInput =
     draftCustomSeconds !== null
@@ -76,9 +70,9 @@ export function GuideScreen({
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 pb-24 md:pb-10">
       <div>
         <h1 className="font-display text-2xl font-bold text-[var(--color-primary)]">
-          {strings.guideTitle}
+          {strings.settingsTitle}
         </h1>
-        <p className="text-sm text-[var(--color-on-surface-variant)]">{strings.guideSubtitle}</p>
+        <p className="text-sm text-[var(--color-on-surface-variant)]">{strings.settingsSubtitle}</p>
       </div>
 
       {/* Preferences & Settings Card */}
@@ -101,7 +95,7 @@ export function GuideScreen({
               <button
                 key={lang}
                 type="button"
-                data-testid={`guide-lang-${lang}`}
+                data-testid={`settings-lang-${lang}`}
                 onClick={() => onSelectLanguage(lang)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                   language === lang
@@ -137,7 +131,7 @@ export function GuideScreen({
               <button
                 key={mode}
                 type="button"
-                data-testid={`guide-theme-${mode}`}
+                data-testid={`settings-theme-${mode}`}
                 onClick={() => onSelectTheme(mode)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                   theme === mode
@@ -151,7 +145,7 @@ export function GuideScreen({
           </div>
         </div>
 
-        {/* Wide Table Fit */}
+        {/* Wide Table / Desktop View */}
         <div className="flex items-center justify-between gap-4 p-4">
           <div className="flex items-start gap-3">
             <Monitor className="mt-0.5 h-5 w-5 text-[var(--color-primary)]" />
@@ -169,6 +163,7 @@ export function GuideScreen({
             role="switch"
             aria-checked={desktopViewport}
             aria-label={strings.desktopSettingTitle}
+            data-testid="settings-desktop-switch"
             onClick={() => onToggleDesktopViewport(!desktopViewport)}
             className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
               desktopViewport ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-outline)]'
@@ -177,38 +172,6 @@ export function GuideScreen({
             <span
               className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
                 desktopViewport ? 'translate-x-5' : 'translate-x-0.5'
-              }`}
-            />
-          </button>
-        </div>
-
-        {/* Enable Web Portal */}
-        <div className="flex items-center justify-between gap-4 p-4">
-          <div className="flex items-start gap-3">
-            <Globe className="mt-0.5 h-5 w-5 text-[var(--color-primary)]" />
-            <div>
-              <h2 className="text-sm font-bold text-[var(--color-on-surface)]">
-                {strings.webPortalSettingTitle}
-              </h2>
-              <p className="text-xs text-[var(--color-on-surface-variant)]">
-                {strings.webPortalSettingSubtitle}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={webPortalEnabled}
-            aria-label={strings.webPortalSettingTitle}
-            data-testid="guide-webportal-switch"
-            onClick={() => onToggleWebPortalEnabled(!webPortalEnabled)}
-            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
-              webPortalEnabled ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-outline)]'
-            }`}
-          >
-            <span
-              className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                webPortalEnabled ? 'translate-x-5' : 'translate-x-0.5'
               }`}
             />
           </button>
@@ -229,6 +192,7 @@ export function GuideScreen({
           </div>
           <button
             type="button"
+            data-testid="settings-reset-token-btn"
             onClick={onResetSessionToken}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--color-surface-variant)]"
           >
@@ -256,7 +220,7 @@ export function GuideScreen({
               <button
                 key={preset.seconds}
                 type="button"
-                data-testid={`guide-timer-preset-${preset.seconds}`}
+                data-testid={`settings-timer-preset-${preset.seconds}`}
                 onClick={() => {
                   setDraftCustomSeconds(null);
                   onUpdateSyncTokenTimer(preset.seconds);
@@ -278,7 +242,7 @@ export function GuideScreen({
             </label>
             <input
               id="custom-sync-timer-input"
-              data-testid="guide-timer-custom-input"
+              data-testid="settings-timer-custom-input"
               type="text"
               inputMode="numeric"
               value={customSecondsInput}
@@ -290,57 +254,12 @@ export function GuideScreen({
             />
             <button
               type="submit"
-              data-testid="guide-timer-apply-btn"
+              data-testid="settings-timer-apply-btn"
               className="rounded-lg bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
             >
               {strings.syncTokenTimerApply}
             </button>
           </form>
-        </div>
-      </section>
-
-      {/* Step-by-Step How-To Guide */}
-      <section className="space-y-4 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5">
-        <div className="flex items-center gap-2">
-          <BookOpen className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="font-display text-lg font-bold text-[var(--color-on-surface)]">
-            {strings.howToLookupTitle}
-          </h2>
-        </div>
-        <ol className="space-y-3">
-          {strings.howToSteps.map((step, idx) => (
-            <li key={idx} className="flex items-start gap-3">
-              <span className="tabular-nums flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary-container)] text-xs font-bold text-[var(--color-on-primary-container)]">
-                {idx + 1}
-              </span>
-              <span className="text-sm leading-relaxed text-[var(--color-on-surface)]">{step}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      {/* Revenue Glossary */}
-      <section className="space-y-3">
-        <h2 className="font-display text-xl font-bold text-[var(--color-on-surface)]">
-          {strings.glossaryTitle}
-        </h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {strings.glossaryTerms.map((g) => (
-            <div
-              key={g.term}
-              className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="font-display text-sm font-bold text-[var(--color-primary)]">{g.term}</h3>
-                <span className="text-xs font-semibold text-[var(--color-secondary)]">
-                  {g.regionalTerm}
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
-                {g.summary}
-              </p>
-            </div>
-          ))}
         </div>
       </section>
 

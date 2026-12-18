@@ -5,7 +5,7 @@ import type {
   ServiceCategory,
 } from '../shared/types.ts';
 
-export const PORTAL_HOME_URL = 'https://jamabandi.nic.in/DefaultPages/Default.aspx';
+export const PORTAL_HOME_URL = 'https://jamabandi.nic.in/';
 export const PORTAL_NAKAL_URL = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
 
 export function isErrorPageUrl(rawUrl?: string | null): boolean {
@@ -143,6 +143,9 @@ export function resolvePortalUrl(
   sectionId: PortalSectionId,
   discoveredMenu: DiscoveredMenuLink[] = [],
 ): string {
+  if (sectionId === 'home') {
+    return PORTAL_HOME_URL;
+  }
   const mod = getModuleMeta(sectionId);
   if (mod.discoveryKeywords.length === 0 || discoveredMenu.length === 0) {
     return mod.defaultUrl;

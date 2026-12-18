@@ -19,6 +19,7 @@ export interface AppStrings {
   navPortal: string;
   navVault: string;
   navGuide: string;
+  navSettings: string;
   languageToggleLabel: string;
   heroBadge: string;
   heroTitle: string;
@@ -111,6 +112,10 @@ export interface AppStrings {
   portalHomeShortcut: string;
   portalRefreshCaptchaChip: string;
   portalOpenExternal: string;
+  portalReloadFrame: string;
+  portalLoadingFrame: string;
+  portalProxyMode: string;
+  portalDirectMode: string;
   captureDialogTitle: string;
   captureDialogSubtitle: string;
   recordTitleLabel: string;
@@ -151,6 +156,8 @@ export interface AppStrings {
   // Guide & Settings
   guideTitle: string;
   guideSubtitle: string;
+  settingsTitle: string;
+  settingsSubtitle: string;
   languageSettingTitle: string;
   languageSettingSubtitle: string;
   themeSettingTitle: string;
@@ -190,6 +197,7 @@ const ENGLISH_STRINGS: AppStrings = {
   navPortal: 'Web Portal',
   navVault: 'Vault',
   navGuide: 'Guide',
+  navSettings: 'Settings',
   languageToggleLabel: 'हिन्दी',
   heroBadge: 'LIVE HARYANA BACKEND',
   heroTitle: 'Every Jamabandi Service in One Place',
@@ -266,7 +274,7 @@ const ENGLISH_STRINGS: AppStrings = {
   viewAllButton: 'View All',
   transparencyTitle: 'Independent Civic Utility',
   transparencyBody:
-    'Connects directly to the official Haryana Revenue Department portal (jamabandi.nic.in). Not an official government app. Saved PDFs remain stored locally in your browser.',
+    'Connects directly to the official Haryana Revenue Department portal (jamabandi.nic.in). Not an official government app.',
   lookupTitle: 'Live Backend Fetcher',
   lookupSubtitle: 'Real-time ASP.NET form & table engine',
   lookupLiveBadge: 'Live ASP.NET Session',
@@ -321,7 +329,7 @@ const ENGLISH_STRINGS: AppStrings = {
   portalLiveBadge: 'jamabandi.nic.in',
   portalOfflineTitle: 'Portal Bridge Mode',
   portalOfflineBody:
-    'Official jamabandi.nic.in restricts direct embedding in third-party browser frames. Use Quick Shortcuts below, Live Fetch, or open directly on jamabandi.nic.in.',
+    'Official jamabandi.nic.in restricts direct embedding in third-party browser frames. Select a service shortcut above or open directly on jamabandi.nic.in.',
   retryConnection: 'Retry Live Portal',
   openVaultInstead: 'Open Offline Vault',
   quickToolsToggle: 'Tools',
@@ -334,7 +342,11 @@ const ENGLISH_STRINGS: AppStrings = {
   portalRefreshDesc: 'Reload portal page',
   portalHomeShortcut: 'Portal Home',
   portalRefreshCaptchaChip: 'Refresh Captcha',
-  portalOpenExternal: 'Open jamabandi.nic.in',
+  portalOpenExternal: 'Open in New Tab',
+  portalReloadFrame: 'Reload Website',
+  portalLoadingFrame: 'Loading jamabandi.nic.in...',
+  portalProxyMode: 'Embedded Proxy',
+  portalDirectMode: 'Direct Frame',
   captureDialogTitle: 'Save Record as Offline PDF',
   captureDialogSubtitle: 'Stores the record metadata and downloadable PDF in your local Vault.',
   recordTitleLabel: 'Record Title',
@@ -375,6 +387,8 @@ const ENGLISH_STRINGS: AppStrings = {
   saveErrorToast: 'Could not save PDF right now.',
   guideTitle: 'Haryana Land Guide & Settings',
   guideSubtitle: 'Bilingual revenue terms, sync token refresh timer, and display preferences',
+  settingsTitle: 'Settings',
+  settingsSubtitle: 'Language, appearance, viewport, and sync token refresh timer',
   languageSettingTitle: 'App Language / भाषा',
   languageSettingSubtitle: 'Switch interface labels between English and हिन्दी',
   themeSettingTitle: 'Appearance Theme',
@@ -389,7 +403,7 @@ const ENGLISH_STRINGS: AppStrings = {
   webPortalDisabledToast: 'Web Portal tab is turned off in Guide & Settings.',
   syncTokenTimerTitle: 'Sync Token Refresh Timer',
   syncTokenTimerSubtitle:
-    'Set how often the token refresh pop-up appears while using the fetching system',
+    'Set how often the token refresh pop-up appears while using the Web Portal',
   syncTokenTimerOff: 'Off',
   syncTokenTimerCustomHint: 'Custom seconds (10–3600)',
   syncTokenTimerApply: 'Apply',
@@ -470,6 +484,7 @@ const HINDI_STRINGS: AppStrings = {
   navPortal: 'वेब पोर्टल',
   navVault: 'वॉल्ट',
   navGuide: 'गाइड',
+  navSettings: 'सेटिंग्स',
   languageToggleLabel: 'English',
   heroBadge: 'लाइव हरियाणा बैकएंड',
   heroTitle: 'जमाबंदी की हर सेवा अब एक स्थान पर',
@@ -545,7 +560,7 @@ const HINDI_STRINGS: AppStrings = {
   viewAllButton: 'सभी देखें',
   transparencyTitle: 'स्वतंत्र नागरिक उपयोगिता ऐप',
   transparencyBody:
-    'यह ऐप सीधे हरियाणा राजस्व विभाग के आधिकारिक पोर्टल (jamabandi.nic.in) से जुड़ता है। यह सरकारी ऐप नहीं है। सेव PDF आपके ब्राउज़र में निजी रहती हैं।',
+    'यह ऐप सीधे हरियाणा राजस्व विभाग के आधिकारिक पोर्टल (jamabandi.nic.in) से जुड़ता है। यह सरकारी ऐप नहीं है।',
   lookupTitle: 'लाइव बैकएंड फ़ेचर',
   lookupSubtitle: 'रीयल-टाइम ASP.NET फ़ॉर्म और तालिका इंजन',
   lookupLiveBadge: 'लाइव ASP.NET सत्र',
@@ -600,7 +615,7 @@ const HINDI_STRINGS: AppStrings = {
   portalLiveBadge: 'jamabandi.nic.in',
   portalOfflineTitle: 'पोर्टल ब्रिज मोड',
   portalOfflineBody:
-    'आधिकारिक jamabandi.nic.in थर्ड-पार्टी फ़्रेम में सीधे एम्बेड होने से रोकता है। नीचे के शॉर्टकट, लाइव फ़ेच या सीधे jamabandi.nic.in का उपयोग करें।',
+    'आधिकारिक jamabandi.nic.in थर्ड-पार्टी फ़्रेम में सीधे एम्बेड होने से रोकता है। ऊपर से सेवा चुनें या सीधे jamabandi.nic.in खोलें।',
   retryConnection: 'पुनः प्रयास करें',
   openVaultInstead: 'वॉल्ट खोलें',
   quickToolsToggle: 'टूल',
@@ -613,7 +628,11 @@ const HINDI_STRINGS: AppStrings = {
   portalRefreshDesc: 'पेज रीलोड करें',
   portalHomeShortcut: 'पोर्टल होम',
   portalRefreshCaptchaChip: 'कैप्चा बदलें',
-  portalOpenExternal: 'jamabandi.nic.in खोलें',
+  portalOpenExternal: 'नए टैब में खोलें',
+  portalReloadFrame: 'वेबसाइट रीलोड',
+  portalLoadingFrame: 'jamabandi.nic.in लोड हो रहा है...',
+  portalProxyMode: 'एम्बेडेड प्रॉक्सी',
+  portalDirectMode: 'डायरेक्ट फ़्रेम',
   captureDialogTitle: 'रिकॉर्ड को ऑफ़लाइन PDF में सेव करें',
   captureDialogSubtitle: 'मौजूदा रिकॉर्ड विवरण और PDF को आपके लोकल वॉल्ट में सुरक्षित करता है।',
   recordTitleLabel: 'रिकॉर्ड का नाम',
@@ -652,6 +671,8 @@ const HINDI_STRINGS: AppStrings = {
   saveErrorToast: 'अभी PDF सेव नहीं हो सकी।',
   guideTitle: 'हरियाणा भूमि गाइड व सेटिंग्स',
   guideSubtitle: 'राजस्व शब्दावली, सिंक टोकन रीफ़्रेश टाइमर और दृश्य सेटिंग्स',
+  settingsTitle: 'सेटिंग्स',
+  settingsSubtitle: 'भाषा, थीम, दृश्य आकार और सिंक टोकन रीफ़्रेश टाइमर',
   languageSettingTitle: 'ऐप भाषा / App Language',
   languageSettingSubtitle: 'English और हिन्दी के बीच तुरंत बदलें',
   themeSettingTitle: 'ऐप थीम',
@@ -665,7 +686,7 @@ const HINDI_STRINGS: AppStrings = {
   webPortalDisabledToast: 'वेब पोर्टल टैब गाइड और सेटिंग्स में बंद है।',
   syncTokenTimerTitle: 'सिंक टोकन रीफ़्रेश टाइमर',
   syncTokenTimerSubtitle:
-    'लाइव फ़ेचिंग सिस्टम के लिए टोकन रीफ़्रेश पॉप-अप कितनी देर में दिखे, यह समय तय करें',
+    'वेब पोर्टल उपयोग करते समय टोकन रीफ़्रेश पॉप-अप कितनी देर में दिखे, यह समय तय करें',
   syncTokenTimerOff: 'बंद',
   syncTokenTimerCustomHint: 'कस्टम सेकंड (10–3600)',
   syncTokenTimerApply: 'लागू करें',
