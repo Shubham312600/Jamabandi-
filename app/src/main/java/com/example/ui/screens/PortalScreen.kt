@@ -398,19 +398,12 @@ fun PortalScreen(
                     )
 
                     // Branded Loading / Reloading Card Overlay while navigating/reloading
-                    AnimatedVisibility(
+                    PortalBrandedLoadingHost(
                         visible = showBrandedLoading && !showOfflineOrErrorOverlay && isDeviceOnline,
-                        enter = fadeIn(animationSpec = tween(160)),
-                        exit = fadeOut(animationSpec = tween(240))
-                    ) {
-                        PortalLoadingOverlay(
-                            title = strings.loadingScreenTitle,
-                            subtitle = strings.loadingScreenSubtitle,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("portal_branded_loading_overlay")
-                        )
-                    }
+                        title = strings.loadingScreenTitle,
+                        subtitle = strings.loadingScreenSubtitle,
+                        modifier = Modifier.fillMaxSize()
+                    )
 
                     if (showOfflineOrErrorOverlay) {
                         val offline = !isDeviceOnline
@@ -490,6 +483,29 @@ fun PortalScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PortalBrandedLoadingHost(
+    visible: Boolean,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(animationSpec = tween(160)),
+        exit = fadeOut(animationSpec = tween(240))
+    ) {
+        PortalLoadingOverlay(
+            title = title,
+            subtitle = subtitle,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("portal_branded_loading_overlay")
+        )
     }
 }
 
