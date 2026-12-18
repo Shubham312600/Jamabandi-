@@ -104,6 +104,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var activePdfRecord by remember { mutableStateOf<SavedRecordEntity?>(null) }
     var lastLoadedRequestId by remember { mutableLongStateOf(0L) }
+    var reloadNonce by remember { mutableLongStateOf(0L) }
     var browserState by remember { mutableStateOf(PortalBrowserSnapshot()) }
 
     val portalWebView = remember {
@@ -178,6 +179,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val resetTokensEverywhere: () -> Unit = {
         portalWebView.clearCache(false)
         viewModel.resetSessionAndCaptchaToken(strings.sessionTokenResetToast)
+        reloadNonce = System.currentTimeMillis()
         portalWebView.reload()
     }
 
@@ -361,6 +363,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         webView = portalWebView,
                         strings = strings,
                         portalCommand = portalCommand,
+                        reloadNonce = reloadNonce,
                         desktopViewport = desktopViewport,
                         isPortalVisible = currentRoute == ROUTE_PORTAL,
                         lastLoadedRequestId = lastLoadedRequestId,

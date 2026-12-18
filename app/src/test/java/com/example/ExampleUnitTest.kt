@@ -212,5 +212,20 @@ class ExampleUnitTest {
             assertTrue(com.example.ui.components.drawerActionLabel(action, en).isNotBlank())
             assertTrue(com.example.ui.components.drawerActionLabel(action, hi).isNotBlank())
         }
+
+        assertTrue(en.loadingScreenTitle.isNotBlank())
+        assertTrue(en.loadingScreenSubtitle.isNotBlank())
+        assertTrue(hi.loadingScreenTitle.isNotBlank())
+        assertTrue(hi.loadingScreenSubtitle.isNotBlank())
+
+        // Edge swipe open: quick rightward flick or >= 12% drag stays open cleanly
+        assertTrue(com.example.ui.components.resolveEdgeSwipeOpenTarget(progress = 0.05f, velocityPxPerSec = 350f))
+        assertTrue(com.example.ui.components.resolveEdgeSwipeOpenTarget(progress = 0.14f, velocityPxPerSec = 0f))
+        assertFalse(com.example.ui.components.resolveEdgeSwipeOpenTarget(progress = 0.04f, velocityPxPerSec = 50f))
+
+        // Panel swipe close: strong leftward flick or dragging past 28% closes; small jitters keep open
+        assertTrue(com.example.ui.components.resolvePanelSwipeKeepOpen(progress = 0.90f, velocityPxPerSec = 0f))
+        assertFalse(com.example.ui.components.resolvePanelSwipeKeepOpen(progress = 0.90f, velocityPxPerSec = -500f))
+        assertFalse(com.example.ui.components.resolvePanelSwipeKeepOpen(progress = 0.60f, velocityPxPerSec = 0f))
     }
 }

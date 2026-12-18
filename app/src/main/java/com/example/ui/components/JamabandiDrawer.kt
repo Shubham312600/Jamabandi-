@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -84,6 +86,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.portal.PortalSection
 import com.example.i18n.AppStrings
 import com.example.ui.ROUTE_GUIDE
@@ -155,6 +158,16 @@ fun drawerActionLabel(action: DrawerAction, strings: AppStrings): String = when 
     DrawerAction.SETTINGS -> strings.navSettings
 }
 
+fun resolveEdgeSwipeOpenTarget(progress: Float, velocityPxPerSec: Float): Boolean =
+    velocityPxPerSec >= 280f || progress >= 0.12f
+
+fun resolvePanelSwipeKeepOpen(progress: Float, velocityPxPerSec: Float): Boolean =
+    when {
+        velocityPxPerSec <= -350f -> false
+        velocityPxPerSec >= 350f -> true
+        else -> progress >= 0.72f
+    }
+
 private fun drawerActionIcon(action: DrawerAction): ImageVector = when (action) {
     DrawerAction.PORTAL_HOME -> Icons.Filled.Home
     DrawerAction.NAKAL -> Icons.Filled.Description
@@ -196,10 +209,10 @@ fun JamabandiSwipeDrawerOverlay(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val progress = remember { Animatable(0f) }
-    var isDraggingEdge by remember { mutableStateOf(false) }
+    var isDraggingDrawer by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isOpen) {
-        if (!isDraggingEdge) {
+    LaunchedEffect(isOpen, isDraggingDrawer) {
+        if (!isDraggingDrawer) {
             progress.animateTo(
                 targetValue = if (isOpen) 1f else 0f,
                 animationSpec = tween(durationMillis = 220)
@@ -215,59 +228,17 @@ fun JamabandiSwipeDrawerOverlay(
         val drawerWidth = min(maxWidth * 0.84f, 340.dp)
         val drawerWidthPx = with(density) { drawerWidth.toPx().coerceAtLeast(1f) }
 
-        // Dedicated 24.dp left-edge swipe strip when drawer is closed so normal WebView
-        // scrolling, table panning, pinching, and text selection are never intercepted.
-        if (!isOpen) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .width(24.dp)
-                    .testTag("drawer_edge_swipe_strip")
-                    .pointerInput(drawerWidthPx) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                isDraggingEdge = true
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                scope.launch {
-                                    val next = (progress.value + dragAmount / drawerWidthPx).coerceIn(0f, 1f)
-                                    progress.snapTo(next)
-                                }
-                            },
-                            onDragEnd = {
-                                isDraggingEdge = false
-                                val shouldOpen = progress.value >= 0.22f
-                                onOpenChange(shouldOpen)
-                                scope.launch {
-                                    progress.animateTo(
-                                        targetValue = if (shouldOpen) 1f else 0f,
-                                        animationSpec = tween(durationMillis = 200)
-                                    )
-                                }
-                            },
-                            onDragCancel = {
-                                isDraggingEdge = false
-                                onOpenChange(false)
-                                scope.launch {
-                                    progress.animateTo(0f, animationSpec = tween(180))
-                                }
-                            }
-                        )
-                    }
-            )
-        }
-
-        if (progress.value > 0.005f || isDraggingEdge) {
-            // Dimmed background scrim
+        if (progress.value > 0.005f || isDraggingDrawer || isOpen) {
+            // Dimmed background scrim behind the drawer panel
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .zIndex(1f)
                     .background(Color(0xFF030E21).copy(alpha = 0.56f * progress.value))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        enabled = isOpen && !isDraggingDrawer,
                         onClickLabel = strings.drawerCloseDesc
                     ) {
                         onOpenChange(false)
@@ -275,11 +246,12 @@ fun JamabandiSwipeDrawerOverlay(
                     .testTag("drawer_scrim")
             )
 
-            // Left drawer panel
+            // Left drawer panel with swipe-left-to-close support
             Surface(
                 modifier = Modifier
                     .width(drawerWidth)
                     .fillMaxHeight()
+                    .zIndex(2f)
                     .offset { IntOffset((-drawerWidthPx * (1f - progress.value)).roundToInt(), 0) }
                     .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
                     .border(
@@ -288,20 +260,24 @@ fun JamabandiSwipeDrawerOverlay(
                         shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
                     )
                     .pointerInput(drawerWidthPx) {
+                        val velocityTracker = VelocityTracker()
                         detectHorizontalDragGestures(
                             onDragStart = {
-                                isDraggingEdge = true
+                                isDraggingDrawer = true
+                                velocityTracker.resetTracking()
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 scope.launch {
                                     val next = (progress.value + dragAmount / drawerWidthPx).coerceIn(0f, 1f)
                                     progress.snapTo(next)
                                 }
                             },
                             onDragEnd = {
-                                isDraggingEdge = false
-                                val keepOpen = progress.value >= 0.65f
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                val keepOpen = resolvePanelSwipeKeepOpen(progress.value, velocityX)
+                                isDraggingDrawer = false
                                 onOpenChange(keepOpen)
                                 scope.launch {
                                     progress.animateTo(
@@ -311,9 +287,14 @@ fun JamabandiSwipeDrawerOverlay(
                                 }
                             },
                             onDragCancel = {
-                                isDraggingEdge = false
+                                isDraggingDrawer = false
+                                val keepOpen = isOpen && progress.value >= 0.5f
+                                onOpenChange(keepOpen)
                                 scope.launch {
-                                    progress.animateTo(if (isOpen) 1f else 0f, animationSpec = tween(180))
+                                    progress.animateTo(
+                                        targetValue = if (keepOpen) 1f else 0f,
+                                        animationSpec = tween(durationMillis = 180)
+                                    )
                                 }
                             }
                         )
@@ -493,6 +474,62 @@ fun JamabandiSwipeDrawerOverlay(
                     }
                 }
             }
+        }
+
+        // Dedicated 40.dp left-edge touch strip kept above WebView when drawer is closed
+        // with systemGestureExclusion + velocity tracking so left-to-right swipes open cleanly
+        // without fighting OS edge-back or shutting prematurely on quick flicks.
+        if (!isOpen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(40.dp)
+                    .zIndex(3f)
+                    .systemGestureExclusion()
+                    .testTag("drawer_edge_swipe_strip")
+                    .pointerInput(drawerWidthPx) {
+                        val velocityTracker = VelocityTracker()
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDraggingDrawer = true
+                                velocityTracker.resetTracking()
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                scope.launch {
+                                    val next = (progress.value + dragAmount / drawerWidthPx).coerceIn(0f, 1f)
+                                    progress.snapTo(next)
+                                }
+                            },
+                            onDragEnd = {
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                val shouldOpen = resolveEdgeSwipeOpenTarget(progress.value, velocityX)
+                                isDraggingDrawer = false
+                                onOpenChange(shouldOpen)
+                                scope.launch {
+                                    progress.animateTo(
+                                        targetValue = if (shouldOpen) 1f else 0f,
+                                        animationSpec = tween(durationMillis = 200)
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                val shouldOpen = resolveEdgeSwipeOpenTarget(progress.value, velocityX)
+                                isDraggingDrawer = false
+                                onOpenChange(shouldOpen)
+                                scope.launch {
+                                    progress.animateTo(
+                                        targetValue = if (shouldOpen) 1f else 0f,
+                                        animationSpec = tween(durationMillis = 180)
+                                    )
+                                }
+                            }
+                        )
+                    }
+            )
         }
     }
 }

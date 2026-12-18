@@ -19,8 +19,19 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,11 +44,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
@@ -63,15 +76,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.local.RecordType
 import com.example.data.portal.PortalSection
 import com.example.i18n.AppStrings
 import com.example.ui.PortalLoadCommand
+import kotlinx.coroutines.delay
 
 data class PortalBrowserSnapshot(
     val currentUrl: String = PortalSection.HOME.defaultUrl,
@@ -88,6 +111,7 @@ fun PortalScreen(
     webView: WebView,
     strings: AppStrings,
     portalCommand: PortalLoadCommand,
+    reloadNonce: Long,
     desktopViewport: Boolean,
     isPortalVisible: Boolean,
     lastLoadedRequestId: Long,
@@ -111,6 +135,7 @@ fun PortalScreen(
     var isLoading by remember { mutableStateOf(webView.url == null || webView.progress < 100) }
     var hasLoadError by remember { mutableStateOf(false) }
     var hasSuccessfulLoad by remember { mutableStateOf(webView.url != null && webView.progress == 100) }
+    var showBrandedLoading by remember { mutableStateOf(webView.url == null || webView.progress < 80) }
     var canGoBack by remember { mutableStateOf(webView.canGoBack()) }
     var isDeviceOnline by remember { mutableStateOf(isNetworkCurrentlyAvailable(context)) }
     var viewAttached by remember { mutableStateOf(false) }
@@ -126,6 +151,24 @@ fun PortalScreen(
                 hasSuccessfulLoad = hasSuccessfulLoad
             )
         )
+    }
+
+    // Safety cap so slow sub-resources never keep the branded loading overlay up forever
+    LaunchedEffect(showBrandedLoading) {
+        if (showBrandedLoading) {
+            delay(5_500L)
+            showBrandedLoading = false
+        }
+    }
+
+    // Trigger branded reloading screen cleanly on explicit reload/session refresh
+    LaunchedEffect(reloadNonce) {
+        if (reloadNonce > 0L) {
+            hasLoadError = false
+            isLoading = true
+            loadProgress = 10
+            showBrandedLoading = true
+        }
     }
 
     // Observe active network availability truthfully without blocking loaded pages
@@ -193,6 +236,7 @@ fun PortalScreen(
             }
         }
         if (changed && webView.url != null) {
+            showBrandedLoading = true
             webView.reload()
         }
     }
@@ -202,6 +246,9 @@ fun PortalScreen(
         if (portalCommand.requestId != lastLoadedRequestId || webView.url == null) {
             onMarkRequestHandled(portalCommand.requestId)
             hasLoadError = false
+            isLoading = true
+            loadProgress = 10
+            showBrandedLoading = true
             isDeviceOnline = isNetworkCurrentlyAvailable(context)
             webView.post {
                 webView.loadUrl(portalCommand.url)
@@ -246,9 +293,17 @@ fun PortalScreen(
                 canGoBack = view.canGoBack()
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (!hasLoadError) {
+                    showBrandedLoading = false
+                }
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
                 isLoading = false
                 loadProgress = 100
+                showBrandedLoading = false
                 if (!hasLoadError) {
                     hasSuccessfulLoad = true
                 }
@@ -265,6 +320,7 @@ fun PortalScreen(
             ) {
                 if (request.isForMainFrame) {
                     isLoading = false
+                    showBrandedLoading = false
                     hasLoadError = true
                     isDeviceOnline = isNetworkCurrentlyAvailable(context)
                 }
@@ -275,6 +331,9 @@ fun PortalScreen(
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 loadProgress = newProgress
                 isLoading = newProgress < 100
+                if (newProgress >= 80) {
+                    showBrandedLoading = false
+                }
             }
         }
 
@@ -309,7 +368,7 @@ fun PortalScreen(
                     .fillMaxSize()
                     .clip(cardShape)
             ) {
-                if (isLoading && !showOfflineOrErrorOverlay) {
+                if (isLoading && !showOfflineOrErrorOverlay && !showBrandedLoading) {
                     LinearProgressIndicator(
                         progress = { (loadProgress / 100f).coerceIn(0.06f, 1f) },
                         modifier = Modifier
@@ -337,6 +396,21 @@ fun PortalScreen(
                             .fillMaxSize()
                             .testTag("portal_webview")
                     )
+
+                    // Branded Loading / Reloading Card Overlay while navigating/reloading
+                    AnimatedVisibility(
+                        visible = showBrandedLoading && !showOfflineOrErrorOverlay && isDeviceOnline,
+                        enter = fadeIn(animationSpec = tween(160)),
+                        exit = fadeOut(animationSpec = tween(240))
+                    ) {
+                        PortalLoadingOverlay(
+                            title = strings.loadingScreenTitle,
+                            subtitle = strings.loadingScreenSubtitle,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("portal_branded_loading_overlay")
+                        )
+                    }
 
                     if (showOfflineOrErrorOverlay) {
                         val offline = !isDeviceOnline
@@ -389,6 +463,7 @@ fun PortalScreen(
                                             isDeviceOnline = isNetworkCurrentlyAvailable(context)
                                             hasLoadError = false
                                             isLoading = true
+                                            showBrandedLoading = true
                                             val target = currentUrl.ifBlank { portalCommand.url }
                                             webView.loadUrl(target)
                                         },
@@ -414,6 +489,236 @@ fun PortalScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PortalLoadingOverlay(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "portal_loading_spinner")
+    val spinnerAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spinner_rotation"
+    )
+
+    Box(
+        modifier = modifier.background(
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFE5F3FF),
+                    Color(0xFFFFFFFF),
+                    Color(0xFFF3F9FF),
+                    Color(0xFFDCF0FF)
+                )
+            )
+        )
+    ) {
+        // Soft top & bottom wave ribbons + subtle civic skyline horizon artwork
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            // Soft upper wave accent
+            val topWave = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(w, 0f)
+                lineTo(w, h * 0.14f)
+                cubicTo(w * 0.72f, h * 0.22f, w * 0.35f, h * 0.05f, 0f, h * 0.18f)
+                close()
+            }
+            drawPath(
+                path = topWave,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xFF8FD5FF).copy(alpha = 0.28f),
+                        Color(0xFF12D8E8).copy(alpha = 0.14f)
+                    )
+                )
+            )
+
+            // Back bottom wave
+            val backWave = Path().apply {
+                moveTo(0f, h)
+                lineTo(0f, h * 0.78f)
+                cubicTo(w * 0.28f, h * 0.70f, w * 0.65f, h * 0.88f, w, h * 0.75f)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(
+                path = backWave,
+                color = Color(0xFF6BC4FF).copy(alpha = 0.28f)
+            )
+
+            // Front civic skyline / layered architectural horizon silhouette
+            val skylineBaseY = h * 0.90f
+            val skyline = Path().apply {
+                moveTo(0f, h)
+                lineTo(0f, skylineBaseY)
+                lineTo(w * 0.08f, skylineBaseY)
+                lineTo(w * 0.08f, skylineBaseY - h * 0.045f)
+                lineTo(w * 0.17f, skylineBaseY - h * 0.045f)
+                lineTo(w * 0.17f, skylineBaseY - h * 0.02f)
+                lineTo(w * 0.24f, skylineBaseY - h * 0.06f)
+                lineTo(w * 0.33f, skylineBaseY - h * 0.06f)
+                lineTo(w * 0.33f, skylineBaseY - h * 0.03f)
+                lineTo(w * 0.44f, skylineBaseY - h * 0.055f)
+                lineTo(w * 0.56f, skylineBaseY - h * 0.055f)
+                lineTo(w * 0.56f, skylineBaseY - h * 0.02f)
+                lineTo(w * 0.62f, skylineBaseY - h * 0.095f)
+                lineTo(w * 0.68f, skylineBaseY - h * 0.095f)
+                lineTo(w * 0.68f, skylineBaseY - h * 0.025f)
+                lineTo(w * 0.76f, skylineBaseY - h * 0.06f)
+                lineTo(w * 0.86f, skylineBaseY - h * 0.06f)
+                lineTo(w * 0.86f, skylineBaseY - h * 0.03f)
+                lineTo(w * 0.94f, skylineBaseY - h * 0.045f)
+                lineTo(w, skylineBaseY - h * 0.02f)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(
+                path = skyline,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF0A66C2).copy(alpha = 0.78f),
+                        Color(0xFF063B83).copy(alpha = 0.92f)
+                    ),
+                    startY = skylineBaseY - h * 0.10f,
+                    endY = h
+                )
+            )
+
+            // Crisp turquoise water ribbon along very bottom
+            val ribbon = Path().apply {
+                moveTo(0f, h)
+                lineTo(0f, h * 0.93f)
+                cubicTo(w * 0.35f, h * 0.89f, w * 0.70f, h * 0.96f, w, h * 0.91f)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(
+                path = ribbon,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xFF12D8E8).copy(alpha = 0.75f),
+                        Color(0xFF0877D1).copy(alpha = 0.80f),
+                        Color(0xFF12D8E8).copy(alpha = 0.75f)
+                    )
+                )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            // Civic Emblem Seal
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF0856B8), Color(0xFF062559))
+                        )
+                    )
+                    .border(2.dp, Color(0xFF12D8E8).copy(alpha = 0.75f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AccountBalance,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(42.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF061D45),
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Thin divider with centered diamond accent
+            Row(
+                modifier = Modifier.fillMaxWidth(0.72f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(Color(0xFF0877D1).copy(alpha = 0.45f))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .rotate(45f)
+                        .background(Color(0xFF063B83))
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(Color(0xFF0877D1).copy(alpha = 0.45f))
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyLarge,
+                fontSize = 15.sp,
+                color = Color(0xFF1C3557),
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(26.dp))
+
+            // Smooth Cyan-to-Royal-Blue Rotating Ring Spinner
+            Canvas(modifier = Modifier.size(56.dp)) {
+                val strokeWidth = 5.5.dp.toPx()
+                drawCircle(
+                    color = Color(0xFFD5E9FA),
+                    style = Stroke(width = strokeWidth)
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color(0x0012D8E8),
+                            Color(0xFF12D8E8),
+                            Color(0xFF0877D1),
+                            Color(0xFF063B83)
+                        ),
+                        center = Offset(size.width / 2f, size.height / 2f)
+                    ),
+                    startAngle = spinnerAngle,
+                    sweepAngle = 275f,
+                    useCenter = false,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(36.dp))
         }
     }
 }
