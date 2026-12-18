@@ -407,9 +407,10 @@ fun PortalScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Unboxed Session Metadata Strip
-                        val timerText = if (syncTokenRefreshSeconds > 0 && syncTokenRemainingSeconds != null) {
-                            val mins = syncTokenRemainingSeconds / 60
-                            val secs = syncTokenRemainingSeconds % 60
+                        val remainingSeconds = syncTokenRemainingSeconds
+                        val timerText = if (syncTokenRefreshSeconds > 0 && remainingSeconds != null) {
+                            val mins = remainingSeconds / 60
+                            val secs = remainingSeconds % 60
                             "  •  ${strings.syncTokenTimerNextPrefix}: ${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
                         } else {
                             ""

@@ -21,7 +21,7 @@ enum class PortalSection(
 ) {
     HOME(
         id = "home",
-        defaultUrl = PORTAL_HOME_URL,
+        defaultUrl = "https://jamabandi.nic.in/",
         recordType = RecordType.OTHER,
         category = ServiceCategory.LAND_RECORDS,
         supportsNativeFetcher = false,
