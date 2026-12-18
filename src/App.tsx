@@ -6,13 +6,9 @@ import { PortalScreen } from './screens/PortalScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
-import type {
-  CaptchaTokenState,
-  DiscoveredMenuLink,
-  PortalMenuResponse,
-  PortalSectionId,
-} from './shared/types.ts';
+import type { CaptchaTokenState, PortalSectionId } from './shared/types.ts';
 import {
+  DEFAULT_PREFERENCES,
   loadOrCreateSessionId,
   loadPreferences,
   savePreferences,
@@ -31,7 +27,6 @@ export function App() {
   const [activeTab, setActiveTab] = useState<WebTab>('portal');
   const [sessionId] = useState<string>(() => loadOrCreateSessionId());
 
-  const [discoveredMenu, setDiscoveredMenu] = useState<DiscoveredMenuLink[]>([]);
   const [portalSection, setPortalSection] = useState<PortalSectionId>('home');
   const [portalUrl, setPortalUrl] = useState<string>(PORTAL_HOME_URL);
   const [isRefreshingToken, setIsRefreshingToken] = useState(false);
@@ -69,9 +64,10 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Sync dark mode class on <html>
+  // Sync dark mode class, document language, and local preferences
   useEffect(() => {
     const root = document.documentElement;
+    root.lang = prefs.language;
     if (prefs.theme === 'dark') {
       root.classList.add('dark');
     } else {
@@ -80,7 +76,7 @@ export function App() {
     savePreferences(prefs);
   }, [prefs]);
 
-  // Fetch initial session token & live menu from backend on mount
+  // Fetch initial session token state from backend on mount
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/portal/session?sessionId=${encodeURIComponent(sessionId)}`)
@@ -95,20 +91,6 @@ export function App() {
       })
       .catch(() => {
         // Leave default until next portal interaction
-      });
-
-    fetch('/api/portal/menu')
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as PortalMenuResponse;
-      })
-      .then((data) => {
-        if (!cancelled && data.links) {
-          setDiscoveredMenu(data.links);
-        }
-      })
-      .catch(() => {
-        // Default catalog URLs remain active
       });
 
     return () => {
@@ -170,9 +152,9 @@ export function App() {
         setTokenState(data.tokenState);
         timerAnchorRef.current = Date.now();
         setShowTokenRefreshPopup(false);
-        if (prefs.syncTokenTimerSeconds > 0) {
-          setSyncTokenRemainingSeconds(prefs.syncTokenTimerSeconds);
-        }
+        setSyncTokenRemainingSeconds(
+          prefs.syncTokenTimerSeconds > 0 ? prefs.syncTokenTimerSeconds : null,
+        );
         showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
       }
     } catch {
@@ -195,9 +177,9 @@ export function App() {
       setTokenState(data.tokenState);
       timerAnchorRef.current = Date.now();
       setShowTokenRefreshPopup(false);
-      if (prefs.syncTokenTimerSeconds > 0) {
-        setSyncTokenRemainingSeconds(prefs.syncTokenTimerSeconds);
-      }
+      setSyncTokenRemainingSeconds(
+        prefs.syncTokenTimerSeconds > 0 ? prefs.syncTokenTimerSeconds : null,
+      );
       showToast(`${strings.sessionTokenResetToast} (${data.tokenState.token})`);
     } catch {
       showToast(strings.saveErrorToast);
@@ -217,18 +199,28 @@ export function App() {
     );
   };
 
+  const handleResetDefaults = () => {
+    timerAnchorRef.current = Date.now();
+    setShowTokenRefreshPopup(false);
+    setPrefs({ ...DEFAULT_PREFERENCES });
+    setSyncTokenRemainingSeconds(
+      DEFAULT_PREFERENCES.syncTokenTimerSeconds > 0
+        ? DEFAULT_PREFERENCES.syncTokenTimerSeconds
+        : null,
+    );
+    showToast(stringsFor(DEFAULT_PREFERENCES.language).settingsResetDefaultsToast);
+  };
+
   return (
     <div className="min-h-screen bg-[var(--color-background)] text-[var(--color-on-background)]">
-      <TopNav
-        activeTab={activeTab}
-        strings={strings}
-        onSelectTab={handleSelectTab}
-      />
+      <TopNav activeTab={activeTab} strings={strings} onSelectTab={handleSelectTab} />
 
       <main>
         {activeTab === 'portal' && (
           <PortalScreen
             strings={strings}
+            language={prefs.language}
+            theme={prefs.theme}
             sessionId={sessionId}
             currentUrl={portalUrl}
             activeSection={portalSection}
@@ -242,7 +234,7 @@ export function App() {
             }
             onSelectSection={(sec) => {
               setPortalSection(sec);
-              setPortalUrl(resolvePortalUrl(sec, discoveredMenu));
+              setPortalUrl(resolvePortalUrl(sec));
             }}
             onRefreshCaptchaToken={() => void handleRefreshCaptchaToken()}
             onResetSessionToken={() => void handleResetSessionToken()}
@@ -257,6 +249,7 @@ export function App() {
             desktopViewport={prefs.desktopViewport}
             syncTokenTimerSeconds={prefs.syncTokenTimerSeconds}
             tokenState={tokenState}
+            isRefreshingToken={isRefreshingToken}
             onSelectLanguage={(lang) => setPrefs((p) => ({ ...p, language: lang }))}
             onSelectTheme={(t: AppTheme) => setPrefs((p) => ({ ...p, theme: t }))}
             onToggleDesktopViewport={(enabled) =>
@@ -264,6 +257,7 @@ export function App() {
             }
             onUpdateSyncTokenTimer={handleUpdateSyncTokenTimer}
             onResetSessionToken={() => void handleResetSessionToken()}
+            onResetDefaults={handleResetDefaults}
           />
         )}
       </main>
@@ -273,6 +267,7 @@ export function App() {
           strings={strings}
           tokenState={tokenState}
           intervalSeconds={prefs.syncTokenTimerSeconds}
+          isRefreshing={isRefreshingToken}
           onRefreshNow={() => void handleResetSessionToken()}
           onSnooze={() => {
             timerAnchorRef.current = Date.now();
@@ -292,9 +287,11 @@ export function App() {
       {toast && (
         <div
           role="status"
-          className="fixed right-4 bottom-20 z-40 flex max-w-sm items-center gap-3 rounded-xl border border-[var(--color-outline)] bg-[var(--color-on-surface)] px-4 py-3 text-xs font-medium text-[var(--color-surface)] shadow-lg md:bottom-6"
+          aria-live="polite"
+          data-testid="app-toast"
+          className="no-print fixed right-4 bottom-20 z-40 flex max-w-sm items-center gap-2.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-on-surface)] px-4 py-3 text-xs font-medium text-[var(--color-surface)] shadow-lg md:bottom-6"
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#7CD69D]" />
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#7CD69D]" aria-hidden="true" />
           <span className="flex-1">{toast.text}</span>
         </div>
       )}

@@ -22,7 +22,7 @@ const ALLOWED_PORTAL_HOSTS = new Set([
   'halris.jamabandi.nic.in',
 ]);
 
-export const PORTAL_HOME_URL = 'https://jamabandi.nic.in/DefaultPages/Default.aspx';
+export const PORTAL_HOME_URL = 'https://jamabandi.nic.in/';
 export const PORTAL_NAKAL_URL = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
 
 const WARM_NAKAL_TTL_MS = 45_000;
@@ -1311,7 +1311,18 @@ export function rewriteHtmlForEmbed(html: string, finalUrl: string, sessionId: s
     const rawAction = form.attr('action') || finalUrl;
     const absAction = resolveAbsUrl(finalUrl, rawAction) || finalUrl;
     const safeAction = tryValidatePortalUrl(absAction);
-    if (safeAction) {
+    if (!safeAction) return;
+
+    const method = (form.attr('method') || 'get').trim().toLowerCase();
+    if (method === 'get') {
+      // HTML GET forms strip query parameters from `action`, so pass proxy params as hidden inputs
+      form.attr('action', '/api/portal/frame');
+      form.find('input[name="sessionId"], input[name="url"]').remove();
+      form.prepend(
+        `<input type="hidden" name="sessionId" value="${escapeHtml(sessionId)}" />` +
+          `<input type="hidden" name="url" value="${escapeHtml(safeAction)}" />`,
+      );
+    } else {
       form.attr(
         'action',
         `/api/portal/frame?sessionId=${encSession}&url=${encodeURIComponent(safeAction)}`,
@@ -1339,6 +1350,16 @@ export function rewriteHtmlForEmbed(html: string, finalUrl: string, sessionId: s
     if (next) node.attr('href', next);
   });
 
+  $('style').each((_, el) => {
+    const css = $(el).html();
+    if (!css) return;
+    const rewrittenCss = css.replace(/url\(\s*(['"]?)([^)'"\s]+)\1\s*\)/gi, (full, quote, raw) => {
+      const next = rewriteAssetUrl(raw);
+      return next ? `url(${quote}${next}${quote})` : full;
+    });
+    $(el).html(rewrittenCss);
+  });
+
   return $.html();
 }
 
@@ -1346,15 +1367,41 @@ export function renderFrameUnavailableHtml(params: {
   targetUrl: string;
   sessionId: string;
   errorMessage: string;
+  lang?: 'en' | 'hi';
+  theme?: 'light' | 'dark';
 }): string {
   const safeTarget = tryValidatePortalUrl(params.targetUrl) || PORTAL_HOME_URL;
-  const retryUrl = `/api/portal/frame?sessionId=${encodeURIComponent(params.sessionId)}&url=${encodeURIComponent(safeTarget)}`;
+  const lang = params.lang === 'hi' ? 'hi' : 'en';
+  const isDark = params.theme === 'dark';
+  const retryUrl = `/api/portal/frame?sessionId=${encodeURIComponent(params.sessionId)}&url=${encodeURIComponent(safeTarget)}&lang=${lang}&theme=${isDark ? 'dark' : 'light'}`;
   const escapedUrl = escapeHtml(safeTarget);
   const escapedErr = escapeHtml(params.errorMessage);
   const escapedRetry = escapeHtml(retryUrl);
 
+  const heading =
+    lang === 'hi'
+      ? 'सर्वर से jamabandi.nic.in तक संपर्क नहीं हो सका'
+      : 'Unable to reach jamabandi.nic.in from server';
+  const body =
+    lang === 'hi'
+      ? 'एम्बेडेड पोर्टल ने आधिकारिक हरियाणा जमाबंदी पेज लोड करने का प्रयास किया, लेकिन NIC हरियाणा भारत के बाहर के क्लाउड सर्वर IP को सीमित कर सकता है या पोर्टल अस्थायी रूप से अनुपलब्ध हो सकता है।'
+      : 'The embedded portal attempted to load the official Haryana Jamabandi page through the server proxy, but NIC Haryana may restrict non-Indian cloud server IPs or be temporarily unavailable.';
+  const retryLabel = lang === 'hi' ? 'एम्बेडेड पेज पुनः प्रयास करें' : 'Retry Embedded Page';
+  const openLabel = lang === 'hi' ? 'नए टैब में आधिकारिक साइट खोलें' : 'Open Official Site in New Tab';
+
+  const bg = isDark ? '#0F1712' : '#FAF7F0';
+  const cardBg = isDark ? '#16201A' : '#FDFBF6';
+  const border = isDark ? '#2F4035' : '#DDD4C5';
+  const titleColor = isDark ? '#7CD69D' : '#145A32';
+  const textColor = isDark ? '#A7B8AD' : '#526358';
+  const urlColor = isDark ? '#E8BA6E' : '#9C6514';
+  const errBg = isDark ? '#212E26' : '#F0EAE0';
+  const errColor = isDark ? '#E8EFE9' : '#1A241E';
+  const btnPrimaryBg = isDark ? '#7CD69D' : '#145A32';
+  const btnPrimaryText = isDark ? '#072814' : '#FFFFFF';
+
   return `<!doctype html>
-<html lang="en">
+<html lang="${lang}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -1363,8 +1410,8 @@ export function renderFrameUnavailableHtml(params: {
       body {
         margin: 0;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        background: #FAF7F0;
-        color: #1A241E;
+        background: ${bg};
+        color: ${errColor};
         display: flex;
         min-height: 100vh;
         align-items: center;
@@ -1375,36 +1422,36 @@ export function renderFrameUnavailableHtml(params: {
       .card {
         max-width: 540px;
         width: 100%;
-        background: #FDFBF6;
-        border: 1px solid #DDD4C5;
+        background: ${cardBg};
+        border: 1px solid ${border};
         border-radius: 16px;
         padding: 24px;
       }
       .url {
         font-size: 12px;
         font-weight: 600;
-        color: #9C6514;
+        color: ${urlColor};
         word-break: break-all;
         margin: 0 0 8px;
       }
       h1 {
         font-size: 20px;
         margin: 0 0 10px;
-        color: #145A32;
+        color: ${titleColor};
       }
       p {
         font-size: 14px;
         line-height: 1.55;
-        color: #526358;
-        margin: 0 0 12px;
+        color: ${textColor};
+        margin: 0 0 14px;
       }
       .err {
-        background: #F0EAE0;
-        border: 1px solid #DDD4C5;
+        background: ${errBg};
+        border: 1px solid ${border};
         border-radius: 10px;
         padding: 10px 12px;
         font-size: 12px;
-        color: #1A241E;
+        color: ${errColor};
         margin-bottom: 18px;
       }
       .actions {
@@ -1423,28 +1470,25 @@ export function renderFrameUnavailableHtml(params: {
         text-decoration: none;
       }
       a.primary {
-        background: #145A32;
-        color: #FFFFFF;
+        background: ${btnPrimaryBg};
+        color: ${btnPrimaryText};
       }
       a.secondary {
-        background: #FAF7F0;
-        color: #1A241E;
-        border: 1px solid #DDD4C5;
+        background: ${bg};
+        color: ${errColor};
+        border: 1px solid ${border};
       }
     </style>
   </head>
   <body>
     <div class="card">
       <p class="url">${escapedUrl}</p>
-      <h1>Unable to reach jamabandi.nic.in from server</h1>
-      <p>
-        The embedded portal attempted to load the official Haryana Jamabandi page through the server proxy,
-        but NIC Haryana may restrict non-Indian cloud server IPs or be temporarily unavailable.
-      </p>
+      <h1>${heading}</h1>
+      <p>${body}</p>
       <div class="err">${escapedErr}</div>
       <div class="actions">
-        <a class="btn primary" href="${escapedRetry}">Retry Embedded Page</a>
-        <a class="btn secondary" href="${escapedUrl}" target="_blank" rel="noopener noreferrer">Open Official Site in New Tab</a>
+        <a class="btn primary" href="${escapedRetry}">${retryLabel}</a>
+        <a class="btn secondary" href="${escapedUrl}" target="_blank" rel="noopener noreferrer">${openLabel}</a>
       </div>
     </div>
   </body>

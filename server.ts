@@ -333,6 +333,8 @@ async function handlePortalFrameRequest(req: express.Request, res: express.Respo
     ? req.query.url.trim()
     : PORTAL_HOME_URL;
   const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+  const lang = req.query.lang === 'hi' ? 'hi' : 'en';
+  const theme = req.query.theme === 'dark' ? 'dark' : 'light';
   const { id, session } = getOrCreateSession(sessionId);
 
   let safeUrl: string;
@@ -341,6 +343,18 @@ async function handlePortalFrameRequest(req: express.Request, res: express.Respo
   } catch (err) {
     res.status(400).type('text/plain').send(err instanceof Error ? err.message : 'Invalid portal URL');
     return;
+  }
+
+  // Forward extra query parameters from rewritten GET forms to the upstream target URL
+  if (req.method === 'GET') {
+    const parsedTarget = new URL(safeUrl);
+    for (const [k, v] of Object.entries(req.query)) {
+      if (k === 'url' || k === 'sessionId' || k === '_r' || k === 'lang' || k === 'theme') continue;
+      if (typeof v === 'string') {
+        parsedTarget.searchParams.set(k, v);
+      }
+    }
+    safeUrl = validatePortalUrl(parsedTarget.toString());
   }
 
   let encodedBody: string | undefined;
@@ -379,6 +393,8 @@ async function handlePortalFrameRequest(req: express.Request, res: express.Respo
       targetUrl: safeUrl,
       sessionId: id,
       errorMessage: msg,
+      lang,
+      theme,
     });
     res.status(200).type('text/html; charset=utf-8').send(fallbackHtml);
   }
@@ -387,7 +403,7 @@ async function handlePortalFrameRequest(req: express.Request, res: express.Respo
 app.get('/api/portal/frame', handlePortalFrameRequest);
 app.post(
   '/api/portal/frame',
-  express.urlencoded({ extended: false, limit: '2mb' }),
+  express.urlencoded({ extended: false, limit: '2mb', parameterLimit: 5000 }),
   handlePortalFrameRequest,
 );
 

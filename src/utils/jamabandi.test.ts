@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as cheerio from 'cheerio';
 import {
   calculateHaryanaRegFee,
   calculateStampDuty,
@@ -7,7 +8,6 @@ import {
   formatCountdownMmSs,
   sanitizeDecimalInput,
 } from './calculator.ts';
-import * as cheerio from 'cheerio';
 import {
   isErrorPageUrl,
   PORTAL_MODULES,
@@ -16,6 +16,7 @@ import {
 } from '../data/catalog.ts';
 import { stringsFor } from '../i18n/strings.ts';
 import {
+  escapeHtml,
   fetchLiveFormPage,
   getOrCreateSession,
   isNakalPriorityUrl,
@@ -23,10 +24,16 @@ import {
   isPortalErrorPage,
   parseHtmlToPage,
   PortalErrorPageError,
+  renderFrameUnavailableHtml,
   resyncPortalSession,
+  rewriteHtmlForEmbed,
   validatePortalUrl,
 } from '../server/portalEngine.ts';
-import { loadPlotPresets } from './storage.ts';
+import {
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  savePreferences,
+} from './storage.ts';
 
 describe('Haryana Stamp Duty & Calculator Utilities', () => {
   it('sanitizes malformed decimal inputs without dropping leading decimals', () => {
@@ -96,8 +103,8 @@ describe('Sync Token Refresh Timer Calculations', () => {
   });
 });
 
-describe('Zero Dummy Data & Catalog Verification', () => {
-  it('returns empty plot presets when storage is empty and strips legacy demo preset', () => {
+describe('Preferences Storage, Strings & Catalog Verification', () => {
+  it('loads default preferences, clamps persisted values, and saves safely', () => {
     const store = new Map<string, string>();
     (globalThis as unknown as { window?: unknown }).window = {
       localStorage: {
@@ -105,19 +112,37 @@ describe('Zero Dummy Data & Catalog Verification', () => {
         setItem: (k: string, v: string) => store.set(k, v),
       },
     };
-    assert.deepEqual(loadPlotPresets(), []);
+    try {
+      assert.deepEqual(loadPreferences(), DEFAULT_PREFERENCES);
 
-    store.set(
-      'jamabandi_plot_presets_v1',
-      JSON.stringify([
-        { id: 'preset_demo_palwal', label: 'Demo', district: 'Palwal' },
-        { id: 'preset_user_1', label: 'North Field', village: 'Sector 4', district: 'Karnal' },
-      ]),
-    );
-    const loaded = loadPlotPresets();
-    assert.equal(loaded.length, 1);
-    assert.equal(loaded[0].id, 'preset_user_1');
-    delete (globalThis as unknown as { window?: unknown }).window;
+      savePreferences({
+        language: 'hi',
+        theme: 'dark',
+        desktopViewport: false,
+        syncTokenTimerSeconds: 45,
+      });
+      const loaded = loadPreferences();
+      assert.equal(loaded.language, 'hi');
+      assert.equal(loaded.theme, 'dark');
+      assert.equal(loaded.desktopViewport, false);
+      assert.equal(loaded.syncTokenTimerSeconds, 45);
+
+      store.set(
+        'jamabandi_preferences_v1',
+        JSON.stringify({
+          language: 'fr',
+          theme: 'unknown',
+          syncTokenTimerSeconds: 99999,
+        }),
+      );
+      const clamped = loadPreferences();
+      assert.equal(clamped.language, 'en');
+      assert.equal(clamped.theme, 'light');
+      assert.equal(clamped.desktopViewport, true);
+      assert.equal(clamped.syncTokenTimerSeconds, 3600);
+    } finally {
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
   });
 
   it('resolves NAKAL URL without accidentally matching Nakal Verification', () => {
@@ -134,6 +159,7 @@ describe('Zero Dummy Data & Catalog Verification', () => {
     assert.equal(en.glossaryTerms.length, hi.glossaryTerms.length);
     assert.equal(en.howToSteps.length, hi.howToSteps.length);
     assert.ok(en.syncTokenTimerTitle.length > 0 && hi.syncTokenTimerTitle.length > 0);
+    assert.ok(en.settingsResetDefaults.length > 0 && hi.settingsResetDefaults.length > 0);
   });
 });
 
@@ -299,26 +325,24 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
   });
 });
 
-import {
-  escapeHtml,
-  renderFrameUnavailableHtml,
-  rewriteHtmlForEmbed,
-} from '../server/portalEngine.ts';
-
 describe('Embedded Portal Frame Rewriter & Safety', () => {
-  it('rewrites allowlisted links, forms, and assets through proxy while isolating external links', () => {
+  it('rewrites allowlisted links, POST/GET forms, assets, and inline CSS urls cleanly', () => {
     const html = `
       <html>
         <head>
           <meta http-equiv="X-Frame-Options" content="SAMEORIGIN" />
           <base href="https://jamabandi.nic.in/" />
           <link rel="stylesheet" href="/css/site.css" />
+          <style>.hero { background: url('/images/bg.png'); }</style>
         </head>
         <body>
-          <form method="post" action="NakalRecord.aspx">
+          <form id="postForm" method="post" action="NakalRecord.aspx">
             <img src="/images/cap.png" />
             <a href="/land%20records/MutationStatus" target="_top">Mutations</a>
             <a href="https://external.example.org/help">External</a>
+          </form>
+          <form id="getForm" method="get" action="/search">
+            <input type="text" name="q" value="ambala" />
           </form>
         </body>
       </html>
@@ -336,13 +360,22 @@ describe('Embedded Portal Frame Rewriter & Safety', () => {
       '/api/portal/asset?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fcss%2Fsite.css',
     );
     assert.equal(
+      $('style').html()?.includes(
+        '/api/portal/asset?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fimages%2Fbg.png',
+      ),
+      true,
+    );
+    assert.equal(
       $('img').attr('src'),
       '/api/portal/asset?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fimages%2Fcap.png',
     );
     assert.equal(
-      $('form').attr('action'),
+      $('#postForm').attr('action'),
       '/api/portal/frame?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fland%2520records%2FNakalRecord.aspx',
     );
+    assert.equal($('#getForm').attr('action'), '/api/portal/frame');
+    assert.equal($('#getForm input[name="sessionId"]').attr('value'), 'sess-abc-123');
+    assert.equal($('#getForm input[name="url"]').attr('value'), 'https://jamabandi.nic.in/search');
     assert.equal(
       $('a').first().attr('href'),
       '/api/portal/frame?sessionId=sess-abc-123&url=https%3A%2F%2Fjamabandi.nic.in%2Fland%2520records%2FMutationStatus',
@@ -352,15 +385,19 @@ describe('Embedded Portal Frame Rewriter & Safety', () => {
     assert.equal($('a').eq(1).attr('target'), '_blank');
   });
 
-  it('escapes untrusted error text and sanitizes targetUrl in fallback embed page', () => {
+  it('escapes untrusted error text and honors Hindi + dark theme in fallback embed page', () => {
     assert.equal(escapeHtml('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
     const html = renderFrameUnavailableHtml({
       targetUrl: 'https://evil.example.com/<script>',
       sessionId: 'sess-12345678',
       errorMessage: '<img src=x onerror=alert(1)>',
+      lang: 'hi',
+      theme: 'dark',
     });
     assert.equal(html.includes('<img src=x'), false);
     assert.equal(html.includes('&lt;img src=x onerror=alert(1)&gt;'), true);
     assert.equal(html.includes('https://jamabandi.nic.in/'), true);
+    assert.equal(html.includes('नए टैब में आधिकारिक साइट खोलें'), true);
+    assert.equal(html.includes('#0F1712'), true);
   });
 });

@@ -116,6 +116,9 @@ export interface AppStrings {
   portalLoadingFrame: string;
   portalProxyMode: string;
   portalDirectMode: string;
+  portalDirectFrameHint: string;
+  portalSwitchToProxy: string;
+  portalSessionMeta: string;
   captureDialogTitle: string;
   captureDialogSubtitle: string;
   recordTitleLabel: string;
@@ -166,6 +169,8 @@ export interface AppStrings {
   themeDarkLabel: string;
   desktopSettingTitle: string;
   desktopSettingSubtitle: string;
+  layoutWideLabel: string;
+  layoutCompactLabel: string;
   webPortalSettingTitle: string;
   webPortalSettingSubtitle: string;
   webPortalDisabledToast: string;
@@ -174,6 +179,7 @@ export interface AppStrings {
   syncTokenTimerSubtitle: string;
   syncTokenTimerOff: string;
   syncTokenTimerCustomHint: string;
+  syncTokenTimerRangeHint: string;
   syncTokenTimerApply: string;
   syncTokenTimerSavedToast: string;
   syncTokenTimerNextPrefix: string;
@@ -182,6 +188,9 @@ export interface AppStrings {
   syncTokenPopupRefreshNow: string;
   syncTokenPopupSnooze: string;
   syncTokenPopupSettings: string;
+  settingsResetDefaults: string;
+  settingsResetDefaultsSubtitle: string;
+  settingsResetDefaultsToast: string;
   howToLookupTitle: string;
   howToSteps: string[];
   glossaryTitle: string;
@@ -191,7 +200,7 @@ export interface AppStrings {
 
 const ENGLISH_STRINGS: AppStrings = {
   appTitle: 'Jamabandi Haryana',
-  appSubtitle: 'Live ASP.NET Fetcher · Portal · Offline Vault',
+  appSubtitle: 'Official Haryana Land Records Web Portal',
   navHome: 'Services',
   navLookup: 'Live Fetch',
   navPortal: 'Web Portal',
@@ -335,8 +344,8 @@ const ENGLISH_STRINGS: AppStrings = {
   quickToolsToggle: 'Tools',
   savePdfAction: 'Save PDF',
   printAction: 'Print',
-  desktopViewOn: 'Wide Table Fit',
-  desktopViewOff: 'Compact Fit',
+  desktopViewOn: 'Wide Portal Layout',
+  desktopViewOff: 'Compact Layout',
   copyToPasteHint: 'Tap a preset to copy:',
   copiedToastPrefix: 'Copied to clipboard:',
   portalRefreshDesc: 'Reload portal page',
@@ -347,6 +356,10 @@ const ENGLISH_STRINGS: AppStrings = {
   portalLoadingFrame: 'Loading jamabandi.nic.in...',
   portalProxyMode: 'Embedded Proxy',
   portalDirectMode: 'Direct Frame',
+  portalDirectFrameHint:
+    'Direct Frame loads jamabandi.nic.in directly without proxying. If the official site blocks framing or stays blank, switch to Embedded Proxy or Open in New Tab.',
+  portalSwitchToProxy: 'Use Embedded Proxy',
+  portalSessionMeta: 'Session Token',
   captureDialogTitle: 'Save Record as Offline PDF',
   captureDialogSubtitle: 'Stores the record metadata and downloadable PDF in your local Vault.',
   recordTitleLabel: 'Record Title',
@@ -388,15 +401,17 @@ const ENGLISH_STRINGS: AppStrings = {
   guideTitle: 'Haryana Land Guide & Settings',
   guideSubtitle: 'Bilingual revenue terms, sync token refresh timer, and display preferences',
   settingsTitle: 'Settings',
-  settingsSubtitle: 'Language, appearance, viewport, and sync token refresh timer',
+  settingsSubtitle: 'Language, appearance theme, portal layout width, and token refresh timer',
   languageSettingTitle: 'App Language / भाषा',
   languageSettingSubtitle: 'Switch interface labels between English and हिन्दी',
   themeSettingTitle: 'Appearance Theme',
   themeSettingSubtitle: 'Switch between Warm Parchment Light and Forest Dark mode',
   themeLightLabel: 'Light',
   themeDarkLabel: 'Dark',
-  desktopSettingTitle: 'Default to Wide Table View',
-  desktopSettingSubtitle: 'Helps wide Jamabandi Nakal columns fit neatly on screen',
+  desktopSettingTitle: 'Portal Layout Width',
+  desktopSettingSubtitle: 'Expand the embedded portal workspace across wide desktop screens',
+  layoutWideLabel: 'Wide',
+  layoutCompactLabel: 'Compact',
   webPortalSettingTitle: 'Enable Web Portal Tab',
   webPortalSettingSubtitle:
     'Turn off to keep navigation focused on Live Fetch, Stamp Duty Calculator, and Vault',
@@ -405,16 +420,21 @@ const ENGLISH_STRINGS: AppStrings = {
   syncTokenTimerSubtitle:
     'Set how often the token refresh pop-up appears while using the Web Portal',
   syncTokenTimerOff: 'Off',
-  syncTokenTimerCustomHint: 'Custom seconds (10–3600)',
+  syncTokenTimerCustomHint: 'Seconds (10–3600)',
+  syncTokenTimerRangeHint: 'Valid range: 10 to 3600 seconds',
   syncTokenTimerApply: 'Apply',
   syncTokenTimerSavedToast: 'Sync token refresh timer updated',
   syncTokenTimerNextPrefix: 'Next prompt',
   syncTokenPopupTitle: 'Sync Token Refresh Due',
   syncTokenPopupBody:
-    'Your configured timer elapsed for the fetching session. Refresh the session & captcha token now to keep ASP.NET dropdowns and verification active.',
+    'Your configured timer elapsed for the web portal session. Refresh your portal session token now to keep ASP.NET views active.',
   syncTokenPopupRefreshNow: 'Refresh Token Now',
   syncTokenPopupSnooze: 'Remind Later',
   syncTokenPopupSettings: 'Timer Settings',
+  settingsResetDefaults: 'Reset to Defaults',
+  settingsResetDefaultsSubtitle:
+    'Restore English language, Light theme, Wide portal layout, and 120s token timer',
+  settingsResetDefaultsToast: 'Settings restored to defaults',
   howToLookupTitle: 'How to Fetch Live Jamabandi Records',
   howToSteps: [
     'Choose any module (Nakal, Mutation, Collector Rates, Court Cases, Deeds, or Slots) from Services.',
@@ -478,7 +498,7 @@ const ENGLISH_STRINGS: AppStrings = {
 
 const HINDI_STRINGS: AppStrings = {
   appTitle: 'जमाबंदी हरियाणा',
-  appSubtitle: 'लाइव बैकएंड फ़ेचर · वेब पोर्टल · ऑफ़लाइन वॉल्ट',
+  appSubtitle: 'आधिकारिक हरियाणा भूमि अभिलेख वेब पोर्टल',
   navHome: 'सेवाएं',
   navLookup: 'लाइव फ़ेच',
   navPortal: 'वेब पोर्टल',
@@ -621,8 +641,8 @@ const HINDI_STRINGS: AppStrings = {
   quickToolsToggle: 'टूल',
   savePdfAction: 'PDF सेव',
   printAction: 'प्रिंट',
-  desktopViewOn: 'चौड़ी तालिका फ़िट',
-  desktopViewOff: 'कॉम्पैक्ट फ़िट',
+  desktopViewOn: 'चौड़ा पोर्टल लेआउट',
+  desktopViewOff: 'कॉम्पैक्ट लेआउट',
   copyToPasteHint: 'कॉपी करने के लिए प्रीसेट टैप करें:',
   copiedToastPrefix: 'क्लिपबोर्ड पर कॉपी हुआ:',
   portalRefreshDesc: 'पेज रीलोड करें',
@@ -633,6 +653,10 @@ const HINDI_STRINGS: AppStrings = {
   portalLoadingFrame: 'jamabandi.nic.in लोड हो रहा है...',
   portalProxyMode: 'एम्बेडेड प्रॉक्सी',
   portalDirectMode: 'डायरेक्ट फ़्रेम',
+  portalDirectFrameHint:
+    'डायरेक्ट फ़्रेम बिना प्रॉक्सी के सीधे jamabandi.nic.in लोड करता है। यदि साइट ब्लॉक करे या खाली दिखे, तो एम्बेडेड प्रॉक्सी चुनें या नए टैब में खोलें।',
+  portalSwitchToProxy: 'एम्बेडेड प्रॉक्सी चुनें',
+  portalSessionMeta: 'सत्र टोकन',
   captureDialogTitle: 'रिकॉर्ड को ऑफ़लाइन PDF में सेव करें',
   captureDialogSubtitle: 'मौजूदा रिकॉर्ड विवरण और PDF को आपके लोकल वॉल्ट में सुरक्षित करता है।',
   recordTitleLabel: 'रिकॉर्ड का नाम',
@@ -672,15 +696,17 @@ const HINDI_STRINGS: AppStrings = {
   guideTitle: 'हरियाणा भूमि गाइड व सेटिंग्स',
   guideSubtitle: 'राजस्व शब्दावली, सिंक टोकन रीफ़्रेश टाइमर और दृश्य सेटिंग्स',
   settingsTitle: 'सेटिंग्स',
-  settingsSubtitle: 'भाषा, थीम, दृश्य आकार और सिंक टोकन रीफ़्रेश टाइमर',
+  settingsSubtitle: 'भाषा, थीम, पोर्टल लेआउट और सिंक टोकन रीफ़्रेश टाइमर',
   languageSettingTitle: 'ऐप भाषा / App Language',
   languageSettingSubtitle: 'English और हिन्दी के बीच तुरंत बदलें',
   themeSettingTitle: 'ऐप थीम',
   themeSettingSubtitle: 'वॉर्म लाइट और फ़ॉरेस्ट डार्क मोड के बीच चुनें',
   themeLightLabel: 'लाइट',
   themeDarkLabel: 'डार्क',
-  desktopSettingTitle: 'चौड़ी तालिका (डेस्कटॉप) व्यू',
-  desktopSettingSubtitle: 'जमाबंदी नकल की बड़ी तालिकाओं को स्क्रीन पर साफ़ देखने में मददगार',
+  desktopSettingTitle: 'पोर्टल लेआउट चौड़ाई',
+  desktopSettingSubtitle: 'बड़ी स्क्रीन पर एम्बेडेड पोर्टल कार्यक्षेत्र को चौड़ा रखें',
+  layoutWideLabel: 'चौड़ा',
+  layoutCompactLabel: 'कॉम्पैक्ट',
   webPortalSettingTitle: 'वेब पोर्टल टैब सक्षम करें',
   webPortalSettingSubtitle: 'बंद करने पर केवल लाइव फ़ेच, कैलकुलेटर और वॉल्ट दिखेंगे',
   webPortalDisabledToast: 'वेब पोर्टल टैब गाइड और सेटिंग्स में बंद है।',
@@ -689,15 +715,20 @@ const HINDI_STRINGS: AppStrings = {
     'वेब पोर्टल उपयोग करते समय टोकन रीफ़्रेश पॉप-अप कितनी देर में दिखे, यह समय तय करें',
   syncTokenTimerOff: 'बंद',
   syncTokenTimerCustomHint: 'कस्टम सेकंड (10–3600)',
+  syncTokenTimerRangeHint: 'मान्य सीमा: 10 से 3600 सेकंड',
   syncTokenTimerApply: 'लागू करें',
   syncTokenTimerSavedToast: 'सिंक टोकन रीफ़्रेश टाइमर अपडेट हो गया',
   syncTokenTimerNextPrefix: 'अगला पॉप-अप',
   syncTokenPopupTitle: 'सिंक टोकन रीफ़्रेश समय',
   syncTokenPopupBody:
-    'लाइव फ़ेचिंग सत्र के लिए तय टाइमर पूरा हो गया है। ASP.NET विकल्प और कैप्चा सक्रिय रखने के लिए अभी टोकन रीफ़्रेश करें।',
+    'वेब पोर्टल सत्र के लिए तय टाइमर पूरा हो गया है। ASP.NET सत्र सक्रिय रखने के लिए अभी टोकन रीफ़्रेश करें।',
   syncTokenPopupRefreshNow: 'अभी रीफ़्रेश करें',
   syncTokenPopupSnooze: 'बाद में याद दिलाएं',
   syncTokenPopupSettings: 'टाइमर सेटिंग्स',
+  settingsResetDefaults: 'डिफ़ॉल्ट रीसेट करें',
+  settingsResetDefaultsSubtitle:
+    'डिफ़ॉल्ट अंग्रेजी भाषा, लाइट थीम, चौड़ा लेआउट और 120 सेकंड टाइमर वापस लागू करें',
+  settingsResetDefaultsToast: 'सेटिंग्स डिफ़ॉल्ट पर रीसेट हो गई हैं',
   howToLookupTitle: 'लाइव जमाबंदी रिकॉर्ड कैसे प्राप्त करें',
   howToSteps: [
     'सेवाएं टैब से कोई भी मॉड्यूल (नकल, इंतकाल, कलेक्टर रेट, कोर्ट केस, डीड या स्लॉट) चुनें।',
