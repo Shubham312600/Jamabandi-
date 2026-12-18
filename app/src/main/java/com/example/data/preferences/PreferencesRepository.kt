@@ -56,7 +56,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val syncTokenRefreshSecondsFlow: Flow<Int> = context.jamabandiDataStore.data.map { prefs ->
-        (prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] ?: 120).coerceIn(0, 3600)
+        (prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] ?: 0).coerceIn(0, 3600)
     }
 
     suspend fun setLanguage(language: AppLanguage) {
@@ -96,7 +96,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.THEME_MODE] = AppThemeMode.SYSTEM.code
             prefs[Keys.DESKTOP_VIEWPORT] = true
             prefs[Keys.WEB_PORTAL_ENABLED] = true
-            prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] = 120
+            prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] = 0
         }
     }
 }

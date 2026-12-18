@@ -17,7 +17,9 @@ import {
 import { stringsFor } from '../i18n/strings.ts';
 import {
   escapeHtml,
+  fetchLiveEmbedFrame,
   fetchLiveFormPage,
+  fetchLivePortalAsset,
   getOrCreateSession,
   isNakalPriorityUrl,
   isOfficialMenuUrl,
@@ -27,6 +29,7 @@ import {
   renderFrameUnavailableHtml,
   resyncPortalSession,
   rewriteHtmlForEmbed,
+  submitLivePostBack,
   validatePortalUrl,
 } from '../server/portalEngine.ts';
 import {
@@ -400,4 +403,208 @@ describe('Embedded Portal Frame Rewriter & Safety', () => {
     assert.equal(html.includes('नए टैब में आधिकारिक साइट खोलें'), true);
     assert.equal(html.includes('#0F1712'), true);
   });
+
+  it('rewrites input[src], inline styles, and injects XHR/fetch/CAPTCHA runtime shim', () => {
+    const html = `
+      <html>
+        <head><title>Nakal Form</title></head>
+        <body>
+          <div style="background-image: url('/images/crest.png')"></div>
+          <input type="image" src="/images/btn_refresh.png" alt="Refresh" />
+        </body>
+      </html>
+    `;
+    const rewritten = rewriteHtmlForEmbed(
+      html,
+      'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+      'sess-shim-001',
+    );
+    const $ = cheerio.load(rewritten);
+    assert.equal($('script[data-jamabandi-shim="1"]').length, 1);
+    assert.equal(
+      $('input[type="image"]').attr('src'),
+      '/api/portal/asset?sessionId=sess-shim-001&url=https%3A%2F%2Fjamabandi.nic.in%2Fimages%2Fbtn_refresh.png',
+    );
+    assert.equal(
+      $('div[style]').attr('style')?.includes(
+        '/api/portal/asset?sessionId=sess-shim-001&url=https%3A%2F%2Fjamabandi.nic.in%2Fimages%2Fcrest.png',
+      ),
+      true,
+    );
+  });
 });
+
+describe('Jamabandi Nakal ASP.NET Session & CAPTCHA End-to-End Lookup', () => {
+  it('completes Nakal lookup with preserved ASP.NET_SessionId and distinguishes invalid vs valid CAPTCHA', async () => {
+    const { id, session } = getOrCreateSession('nakal-e2e-session-01');
+    const expectedSessionId = 'ASPNET_PALWAL_7788';
+    const expectedCaptcha = '7K9P2';
+    const pngStub = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const observedCookieHeaders: string[] = [];
+
+    const buildNakalHtml = (opts: {
+      district: string;
+      tehsil: string;
+      notice?: string;
+      showResult?: boolean;
+    }) => `
+      <html>
+        <head><title>Jamabandi Nakal</title></head>
+        <body>
+          <form id="form1" action="NakalRecord.aspx" method="post">
+            <input type="hidden" name="__VIEWSTATE" value="VS_${opts.district}_${opts.tehsil}" />
+            <input type="hidden" name="__EVENTVALIDATION" value="EV_001" />
+            <select name="ctl00$ContentPlaceHolder1$ddlDistrict" onchange="__doPostBack('ctl00$ContentPlaceHolder1$ddlDistrict','')">
+              <option value="-1"${opts.district === '-1' ? ' selected' : ''}>--Select--</option>
+              <option value="19"${opts.district === '19' ? ' selected' : ''}>पलवल</option>
+            </select>
+            <select name="ctl00$ContentPlaceHolder1$ddlTehsil" onchange="__doPostBack('ctl00$ContentPlaceHolder1$ddlTehsil','')">
+              <option value="-1"${opts.tehsil === '-1' ? ' selected' : ''}>--Select--</option>
+              ${opts.district === '19' ? `<option value="101"${opts.tehsil === '101' ? ' selected' : ''}>पलवल</option>` : ''}
+            </select>
+            <img id="imgCaptcha" src="/land%20records/CImage.aspx" />
+            <input type="text" id="txtCaptcha" name="ctl00$ContentPlaceHolder1$txtCaptcha" value="" />
+            <input type="submit" name="ctl00$ContentPlaceHolder1$btnSearch" value="Nakal" />
+            ${opts.notice ? `<span id="lblError" style="color:red">${opts.notice}</span>` : ''}
+            ${
+              opts.showResult
+                ? `<table id="gvNakal">
+                     <tr><th>Khewat</th><th>Khasra</th><th>Owner</th></tr>
+                     <tr><td>42</td><td>18//4</td><td>Ramesh Kumar</td></tr>
+                   </table>`
+                : ''
+            }
+          </form>
+        </body>
+      </html>
+    `;
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const headers = new Headers(init?.headers);
+      const cookie = headers.get('cookie') || '';
+      observedCookieHeaders.push(`${init?.method || 'GET'} ${new URL(url).pathname} :: ${cookie}`);
+
+      if (url.includes('CImage.aspx')) {
+        assert.ok(cookie.includes(`ASP.NET_SessionId=${expectedSessionId}`));
+        return new Response(pngStub, {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        });
+      }
+
+      if ((init?.method || 'GET').toUpperCase() === 'GET') {
+        return new Response(buildNakalHtml({ district: '-1', tehsil: '-1' }), {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'set-cookie': `ASP.NET_SessionId=${expectedSessionId}; path=/; HttpOnly`,
+          },
+        });
+      }
+
+      const rawBody = typeof init?.body === 'string' ? init.body : '';
+      const params = new URLSearchParams(rawBody);
+      const district = params.get('ctl00$ContentPlaceHolder1$ddlDistrict') || '-1';
+      const tehsil = params.get('ctl00$ContentPlaceHolder1$ddlTehsil') || '-1';
+      const target = params.get('__EVENTTARGET') || '';
+      const captchaInput = params.get('ctl00$ContentPlaceHolder1$txtCaptcha') || '';
+
+      if (!cookie.includes(`ASP.NET_SessionId=${expectedSessionId}`)) {
+        return new Response(
+          buildNakalHtml({ district, tehsil, notice: 'Invalid CAPTCHA. Please try again.' }),
+          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+        );
+      }
+
+      if (target) {
+        return new Response(buildNakalHtml({ district, tehsil }), {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      }
+
+      if (captchaInput !== expectedCaptcha) {
+        return new Response(
+          buildNakalHtml({ district, tehsil, notice: 'Invalid CAPTCHA. Please try again.' }),
+          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+        );
+      }
+
+      return new Response(
+        buildNakalHtml({ district, tehsil, showResult: true }),
+        { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+      );
+    };
+
+    try {
+      // 1. Initial GET via proxy frame + CAPTCHA asset load share the exact same ASP.NET_SessionId
+      const frameRes = await fetchLiveEmbedFrame({
+        session,
+        sessionId: id,
+        targetUrl: PORTAL_NAKAL_URL,
+        method: 'GET',
+      });
+      assert.ok(typeof frameRes.body === 'string' && frameRes.body.includes('/api/portal/asset'));
+
+      const capRes = await fetchLivePortalAsset(
+        session,
+        'https://jamabandi.nic.in/land%20records/CImage.aspx',
+      );
+      assert.equal(capRes.contentType, 'image/png');
+      assert.ok(capRes.buffer.length > 0);
+
+      // 2. Native ASP.NET form + cascading District -> Tehsil -> Wrong Captcha -> Valid Captcha Nakal search
+      const initialPage = await fetchLiveFormPage(session, PORTAL_NAKAL_URL, { forceFresh: true });
+      assert.ok(initialPage.captchaImageDataUrl?.startsWith('data:image/png;base64,'));
+
+      const afterDistrict = await submitLivePostBack(session, initialPage, {
+        eventTarget: 'ctl00$ContentPlaceHolder1$ddlDistrict',
+        eventArgument: '',
+        selectValues: { 'ctl00$ContentPlaceHolder1$ddlDistrict': '19' },
+        radioValues: {},
+        textValues: {},
+      });
+      assert.equal(afterDistrict.selectFields[1].options.length, 2);
+
+      const wrongCaptchaPage = await submitLivePostBack(session, afterDistrict, {
+        eventTarget: '',
+        eventArgument: '',
+        selectValues: {
+          'ctl00$ContentPlaceHolder1$ddlDistrict': '19',
+          'ctl00$ContentPlaceHolder1$ddlTehsil': '101',
+        },
+        radioValues: {},
+        textValues: { 'ctl00$ContentPlaceHolder1$txtCaptcha': 'WRONG1' },
+        submitButton: afterDistrict.submitButtons[0],
+        fetchCaptchaImage: true,
+      });
+      assert.equal(wrongCaptchaPage.serverNotice, 'Invalid CAPTCHA. Please try again.');
+      assert.equal(wrongCaptchaPage.tables.length, 0);
+
+      const nakalResultPage = await submitLivePostBack(session, wrongCaptchaPage, {
+        eventTarget: '',
+        eventArgument: '',
+        selectValues: {
+          'ctl00$ContentPlaceHolder1$ddlDistrict': '19',
+          'ctl00$ContentPlaceHolder1$ddlTehsil': '101',
+        },
+        radioValues: {},
+        textValues: { 'ctl00$ContentPlaceHolder1$txtCaptcha': expectedCaptcha },
+        submitButton: wrongCaptchaPage.submitButtons[0],
+        fetchCaptchaImage: false,
+      });
+      assert.equal(nakalResultPage.serverNotice, null);
+      assert.equal(nakalResultPage.tables.length, 1);
+      assert.deepEqual(nakalResultPage.tables[0].rows[0], ['42', '18//4', 'Ramesh Kumar']);
+      assert.ok(observedCookieHeaders.length >= 6);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+

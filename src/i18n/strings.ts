@@ -300,8 +300,8 @@ const ENGLISH_STRINGS: AppStrings = {
   lookupCaptchaInputHint: 'Enter Captcha text shown above',
   captchaTokenLabel: 'Captcha Token',
   captchaTokenRefreshedToast: 'Captcha & session token refreshed',
-  resetSessionTokenAction: 'Refresh Session Token',
-  sessionTokenResetToast: 'Portal session & captcha tokens refreshed',
+  resetSessionTokenAction: 'Reset Session',
+  sessionTokenResetToast: 'Portal session & captcha tokens reset',
   resyncApiAction: 'Resync API',
   resyncApiSuccessToast: 'Reconnected & resynced with jamabandi.nic.in',
   priorityFastestBadge: 'Priority • Fastest',
@@ -433,7 +433,7 @@ const ENGLISH_STRINGS: AppStrings = {
   syncTokenPopupSettings: 'Timer Settings',
   settingsResetDefaults: 'Reset to Defaults',
   settingsResetDefaultsSubtitle:
-    'Restore English language, Light theme, Wide portal layout, and 120s token timer',
+    'Restore English language, Light theme, Wide portal layout, and Off token timer',
   settingsResetDefaultsToast: 'Settings restored to defaults',
   howToLookupTitle: 'How to Fetch Live Jamabandi Records',
   howToSteps: [
@@ -597,8 +597,8 @@ const HINDI_STRINGS: AppStrings = {
   lookupCaptchaInputHint: 'ऊपर दिख रहा कैप्चा कोड लिखें',
   captchaTokenLabel: 'कैप्चा टोकन',
   captchaTokenRefreshedToast: 'कैप्चा और सत्र टोकन रीफ़्रेश हो गया',
-  resetSessionTokenAction: 'सत्र टोकन रीसेट',
-  sessionTokenResetToast: 'पोर्टल सत्र और कैप्चा टोकन रीफ़्रेश हो गए',
+  resetSessionTokenAction: 'सत्र रीसेट',
+  sessionTokenResetToast: 'पोर्टल सत्र और कैप्चा टोकन रीसेट हो गए',
   resyncApiAction: 'रीसिंक API',
   resyncApiSuccessToast: 'jamabandi.nic.in से नया सत्र जुड़ गया',
   priorityFastestBadge: 'प्राथमिकता • सबसे तेज़',
@@ -727,7 +727,7 @@ const HINDI_STRINGS: AppStrings = {
   syncTokenPopupSettings: 'टाइमर सेटिंग्स',
   settingsResetDefaults: 'डिफ़ॉल्ट रीसेट करें',
   settingsResetDefaultsSubtitle:
-    'डिफ़ॉल्ट अंग्रेजी भाषा, लाइट थीम, चौड़ा लेआउट और 120 सेकंड टाइमर वापस लागू करें',
+    'डिफ़ॉल्ट अंग्रेजी भाषा, लाइट थीम, चौड़ा लेआउट और बंद टाइमर वापस लागू करें',
   settingsResetDefaultsToast: 'सेटिंग्स डिफ़ॉल्ट पर रीसेट हो गई हैं',
   howToLookupTitle: 'लाइव जमाबंदी रिकॉर्ड कैसे प्राप्त करें',
   howToSteps: [

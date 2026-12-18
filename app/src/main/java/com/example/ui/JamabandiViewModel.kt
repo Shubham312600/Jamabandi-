@@ -79,7 +79,7 @@ class JamabandiViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val syncTokenRefreshSeconds: StateFlow<Int> = preferences.syncTokenRefreshSecondsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 120)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val allRecords: StateFlow<List<SavedRecordEntity>> = repository.allRecords
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -156,18 +156,6 @@ class JamabandiViewModel(
     private var warmupNakalJob: Job? = null
 
     init {
-        // Highest-priority background pre-warm for Jamabandi Nakal (runs off menuMutex)
-        warmupNakalJob = viewModelScope.launch {
-            val result = AspNetPortalClient.warmupNakalPage(PortalSection.NAKAL.defaultUrl)
-            result.onSuccess { page ->
-                syncCaptchaTokenState(page.captchaRefreshToken, incrementCount = false)
-                runCatching {
-                    val selects = page.selectFields.associate { it.name to it.selectedValue }
-                    repository.cachePageDropdowns(PortalSection.NAKAL.id, page.selectFields, selects)
-                }
-            }
-        }
-
         viewModelScope.launch {
             while (isActive) {
                 delay(1_000L)
@@ -284,7 +272,6 @@ class JamabandiViewModel(
 
     fun launchPortalSection(section: PortalSection, explicitUrl: String? = null) {
         val resolved = explicitUrl ?: section.resolveUrl(_discoveredMenu.value)
-        AspNetPortalClient.syncCookiesToWebView(resolved)
         _portalCommand.value = PortalLoadCommand(
             url = resolved,
             section = section,

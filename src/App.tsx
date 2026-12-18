@@ -275,7 +275,7 @@ export function App() {
           tokenState={tokenState}
           intervalSeconds={prefs.syncTokenTimerSeconds}
           isRefreshing={isRefreshingToken}
-          onRefreshNow={() => void handleResetSessionToken()}
+          onRefreshNow={() => void handleRefreshCaptchaToken()}
           onSnooze={() => {
             timerAnchorRef.current = Date.now();
             setShowTokenRefreshPopup(false);

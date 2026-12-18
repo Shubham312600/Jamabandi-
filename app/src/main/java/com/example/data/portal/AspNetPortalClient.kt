@@ -358,6 +358,10 @@ object AspNetPortalClient {
             val host = URL(url).host
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
+            val existingCookies = cm.getCookie(url)
+            if (!existingCookies.isNullOrBlank()) {
+                return
+            }
             cookieJar.getAllCookiesForHost(host).forEach { cookie ->
                 val cookieHeader = "${cookie.name}=${cookie.value}; path=${cookie.path}"
                 cm.setCookie(url, cookieHeader)

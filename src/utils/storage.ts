@@ -19,7 +19,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   language: 'en',
   theme: 'light',
   desktopViewport: true,
-  syncTokenTimerSeconds: 120,
+  syncTokenTimerSeconds: 0,
 };
 
 function safeReadJson<T>(key: string, fallback: T): T {

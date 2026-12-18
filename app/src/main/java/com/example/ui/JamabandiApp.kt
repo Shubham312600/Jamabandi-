@@ -4,24 +4,26 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Public
@@ -30,14 +32,7 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -52,59 +47,64 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import com.example.data.local.SavedRecordEntity
+import com.example.data.portal.AspNetPortalClient
+import com.example.data.portal.PortalPdfEngine
+import com.example.data.portal.PortalSection
 import com.example.i18n.stringsFor
+import com.example.ui.components.AboutAppDialog
+import com.example.ui.components.AppBottomDestination
+import com.example.ui.components.DrawerAction
+import com.example.ui.components.JamabandiAppHeader
+import com.example.ui.components.JamabandiBottomNav
+import com.example.ui.components.JamabandiNavRail
+import com.example.ui.components.JamabandiSwipeDrawerOverlay
+import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.components.RateAppUnavailableDialog
+import com.example.ui.components.drawerActionToPortalSection
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.PdfReaderScreen
+import com.example.ui.screens.PortalBrowserSnapshot
 import com.example.ui.screens.PortalScreen
+import com.example.ui.screens.SavePortalPdfDialog
+import com.example.ui.screens.refreshWebViewCaptcha
 import kotlinx.coroutines.launch
 
 const val ROUTE_PORTAL = "portal"
 const val ROUTE_GUIDE = "guide"
 
-private data class NavDestination(
-    val route: String,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
-    val tag: String
-)
-
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun JamabandiApp(viewModel: JamabandiViewModel) {
     val context = LocalContext.current
-    val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     val language by viewModel.language.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val desktopViewport by viewModel.desktopViewport.collectAsStateWithLifecycle()
-    val presets by viewModel.plotPresets.collectAsStateWithLifecycle()
     val portalCommand by viewModel.portalCommand.collectAsStateWithLifecycle()
     val isCapturingPdf by viewModel.isCapturingPdf.collectAsStateWithLifecycle()
     val captchaTokenState by viewModel.captchaTokenState.collectAsStateWithLifecycle()
     val syncTokenRefreshSeconds by viewModel.syncTokenRefreshSeconds.collectAsStateWithLifecycle()
-    val syncTokenRemainingSeconds by viewModel.syncTokenRemainingSeconds.collectAsStateWithLifecycle()
     val showTokenRefreshPrompt by viewModel.showTokenRefreshPrompt.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
+    var currentRoute by rememberSaveable { mutableStateOf(ROUTE_PORTAL) }
+    var isDrawerOpen by remember { mutableStateOf(false) }
+    var showSavePdfDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var showRateUnavailableDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
     var activePdfRecord by remember { mutableStateOf<SavedRecordEntity?>(null) }
     var lastLoadedRequestId by remember { mutableLongStateOf(0L) }
+    var browserState by remember { mutableStateOf(PortalBrowserSnapshot()) }
 
     val portalWebView = remember {
         WebView(context).apply {
@@ -112,6 +112,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
             val webViewRef = this
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
@@ -121,13 +124,23 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             settings.apply {
                 javaScriptEnabled = true
                 javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(false)
                 domStorageEnabled = true
+                databaseEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+                @Suppress("DEPRECATION")
+                saveFormData = false
                 builtInZoomControls = true
                 displayZoomControls = false
                 setSupportZoom(true)
                 useWideViewPort = desktopViewport
                 loadWithOverviewMode = desktopViewport
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                userAgentString = if (desktopViewport) {
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                } else {
+                    WebSettings.getDefaultUserAgent(context)
+                }
             }
         }
     }
@@ -139,13 +152,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     }
 
     val navigateToRoute: (String) -> Unit = { route ->
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
-        }
+        currentRoute = route
     }
 
     LaunchedEffect(Unit) {
@@ -164,9 +171,6 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         }
     }
 
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_PORTAL
-
     LaunchedEffect(currentRoute) {
         viewModel.setFetcherScreenActive(currentRoute == ROUTE_PORTAL)
     }
@@ -174,21 +178,93 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val resetTokensEverywhere: () -> Unit = {
         portalWebView.clearCache(false)
         viewModel.resetSessionAndCaptchaToken(strings.sessionTokenResetToast)
-        if (currentRoute == ROUTE_PORTAL) {
-            portalWebView.reload()
+        portalWebView.reload()
+    }
+
+    val shareAppViaSystemSheet: () -> Unit = {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, strings.headerTitle)
+            putExtra(Intent.EXTRA_TEXT, strings.shareAppMessage)
+        }
+        val chooser = Intent.createChooser(shareIntent, strings.shareAppChooserTitle)
+        runCatching {
+            context.startActivity(chooser)
+        }.onFailure {
+            scope.launch {
+                snackbarHostState.showSnackbar(strings.shareUnavailableToast)
+            }
+        }
+    }
+
+    // Centralized drawer & header action handler
+    val handleDrawerAction: (DrawerAction) -> Unit = { action ->
+        val targetSection = drawerActionToPortalSection(action)
+        if (targetSection != null) {
+            navigateToRoute(ROUTE_PORTAL)
+            viewModel.launchPortalSection(targetSection)
+        } else {
+            when (action) {
+                DrawerAction.REFRESH_SESSION -> {
+                    navigateToRoute(ROUTE_PORTAL)
+                    resetTokensEverywhere()
+                }
+                DrawerAction.DESKTOP_FIT -> {
+                    val next = !desktopViewport
+                    viewModel.setDesktopViewport(next)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (next) strings.desktopFitEnabledToast else strings.desktopFitDisabledToast
+                        )
+                    }
+                }
+                DrawerAction.PRINT -> {
+                    if (browserState.hasLoadError || portalWebView.url.isNullOrBlank()) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(strings.portalPageNotReadyToast)
+                        }
+                    } else {
+                        navigateToRoute(ROUTE_PORTAL)
+                        PortalPdfEngine.printLiveWebView(
+                            context = context,
+                            webView = portalWebView,
+                            jobName = browserState.pageTitle.ifBlank { strings.headerTitle }
+                        )
+                    }
+                }
+                DrawerAction.PDF -> {
+                    if (browserState.hasLoadError || portalWebView.url.isNullOrBlank()) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(strings.portalPageNotReadyToast)
+                        }
+                    } else {
+                        navigateToRoute(ROUTE_PORTAL)
+                        showSavePdfDialog = true
+                    }
+                }
+                DrawerAction.ABOUT -> showAboutDialog = true
+                DrawerAction.RATE -> showRateUnavailableDialog = true
+                DrawerAction.SHARE -> shareAppViaSystemSheet()
+                DrawerAction.PRIVACY -> showPrivacyDialog = true
+                DrawerAction.SETTINGS -> navigateToRoute(ROUTE_GUIDE)
+                DrawerAction.PORTAL_HOME,
+                DrawerAction.NAKAL,
+                DrawerAction.INTKAL,
+                DrawerAction.NAKSHA -> Unit
+            }
         }
     }
 
     val destinations = remember(strings) {
         listOf(
-            NavDestination(
+            AppBottomDestination(
                 route = ROUTE_PORTAL,
                 label = strings.navPortal,
                 selectedIcon = Icons.Filled.Public,
                 unselectedIcon = Icons.Outlined.Public,
                 tag = "nav_portal"
             ),
-            NavDestination(
+            AppBottomDestination(
                 route = ROUTE_GUIDE,
                 label = strings.navSettings,
                 selectedIcon = Icons.Filled.Settings,
@@ -198,48 +274,66 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         )
     }
 
+    // Back button priority (drawer BackHandler inside JamabandiSwipeDrawerOverlay runs first):
+    // Settings -> return to Web Portal; Web Portal with history -> portalWebView.goBack()
+    BackHandler(
+        enabled = !isDrawerOpen &&
+            !showSavePdfDialog &&
+            !showAboutDialog &&
+            !showRateUnavailableDialog &&
+            !showPrivacyDialog &&
+            activePdfRecord == null &&
+            (currentRoute == ROUTE_GUIDE || browserState.canGoBack)
+    ) {
+        if (currentRoute == ROUTE_GUIDE) {
+            navigateToRoute(ROUTE_PORTAL)
+        } else if (portalWebView.canGoBack()) {
+            portalWebView.goBack()
+        }
+    }
+
+    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || browserState.canGoBack
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                    )
+                )
+            },
+            topBar = {
+                JamabandiAppHeader(
+                    title = strings.headerTitle,
+                    subtitle = strings.headerSubtitle,
+                    canNavigateBack = canHeaderNavigateBack,
+                    backContentDescription = strings.headerBackDesc,
+                    homeContentDescription = strings.headerHomeDesc,
+                    menuContentDescription = strings.headerMenuDesc,
+                    onBackClick = {
+                        if (currentRoute == ROUTE_GUIDE) {
+                            navigateToRoute(ROUTE_PORTAL)
+                        } else if (portalWebView.canGoBack()) {
+                            portalWebView.goBack()
+                        }
+                    },
+                    onHomeClick = { handleDrawerAction(DrawerAction.PORTAL_HOME) },
+                    onMenuClick = { isDrawerOpen = true }
+                )
+            },
             bottomBar = {
                 if (!useNavigationRail) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToRoute(dest.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = dest.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag(dest.tag)
-                            )
-                        }
-                    }
+                    JamabandiBottomNav(
+                        destinations = destinations,
+                        currentRoute = currentRoute,
+                        onSelectDestination = navigateToRoute
+                    )
                 }
             }
         ) { innerPadding ->
@@ -249,124 +343,58 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     .padding(innerPadding)
             ) {
                 if (useNavigationRail) {
-                    NavigationRail(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .windowInsetsPadding(WindowInsets.statusBars),
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateToRoute(dest.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = dest.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag(dest.tag)
-                            )
-                        }
-                    }
+                    JamabandiNavRail(
+                        destinations = destinations,
+                        currentRoute = currentRoute,
+                        onSelectDestination = navigateToRoute
+                    )
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = ROUTE_PORTAL,
-                        enterTransition = { EnterTransition.None },
-                        exitTransition = { ExitTransition.None },
-                        popEnterTransition = { EnterTransition.None },
-                        popExitTransition = { ExitTransition.None }
-                    ) {
-                        composable(ROUTE_PORTAL) {
-                            PortalScreen(
-                                webView = portalWebView,
-                                strings = strings,
-                                language = language,
-                                portalCommand = portalCommand,
-                                captchaTokenState = captchaTokenState,
-                                syncTokenRefreshSeconds = syncTokenRefreshSeconds,
-                                syncTokenRemainingSeconds = syncTokenRemainingSeconds,
-                                desktopViewport = desktopViewport,
-                                presets = presets,
-                                isCapturingPdf = isCapturingPdf,
-                                lastLoadedRequestId = lastLoadedRequestId,
-                                onMarkRequestHandled = { lastLoadedRequestId = it },
-                                onToggleDesktopViewport = viewModel::setDesktopViewport,
-                                onSelectSection = { section ->
-                                    viewModel.launchPortalSection(section)
-                                },
-                                onCaptchaTokenRefreshed = { token ->
-                                    viewModel.notifyCaptchaTokenRefreshed(
-                                        token = token,
-                                        toastMessage = strings.captchaTokenRefreshedToast
-                                    )
-                                },
-                                onResetSessionToken = resetTokensEverywhere,
-                                onCapturePdf = { webView, title, type, district, tehsil, village, khewat, khasra, owner, sourceUrl ->
-                                    viewModel.captureCurrentPageToPdf(
-                                        context = context,
-                                        webView = webView,
-                                        title = title,
-                                        recordType = type,
-                                        district = district,
-                                        tehsil = tehsil,
-                                        village = village,
-                                        khewat = khewat,
-                                        khasra = khasra,
-                                        owner = owner,
-                                        sourceUrl = sourceUrl,
-                                        successMessage = strings.savedSnapshotToast,
-                                        errorMessage = strings.saveErrorToast
-                                    )
-                                },
-                                onPortalDownload = { url, userAgent, contentDisposition, mimeType, section ->
-                                    viewModel.handlePortalFileDownload(
-                                        context = context,
-                                        url = url,
-                                        userAgent = userAgent,
-                                        contentDisposition = contentDisposition,
-                                        mimeType = mimeType,
-                                        section = section,
-                                        toastPrefix = strings.downloadedFromPortalToast,
-                                        errorToast = strings.saveErrorToast
-                                    )
-                                },
-                                onOpenExternal = { url ->
-                                    val parsed = runCatching { Uri.parse(url) }.getOrNull()
-                                    val scheme = parsed?.scheme?.lowercase()
-                                    if (parsed != null && (scheme == "https" || scheme == "http")) {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
-                                        }
-                                    }
-                                },
-                                onShowMessage = { msg ->
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(msg)
-                                    }
-                                }
+                // Keep PortalScreen & single WebView mounted across destination switches so active
+                // Haryana Jamabandi forms, CAPTCHA, cookies, and scroll state remain 100% intact.
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    PortalScreen(
+                        webView = portalWebView,
+                        strings = strings,
+                        portalCommand = portalCommand,
+                        desktopViewport = desktopViewport,
+                        isPortalVisible = currentRoute == ROUTE_PORTAL,
+                        lastLoadedRequestId = lastLoadedRequestId,
+                        onMarkRequestHandled = { lastLoadedRequestId = it },
+                        onBrowserStateChanged = { browserState = it },
+                        onPortalDownload = { url, userAgent, contentDisposition, mimeType, section ->
+                            viewModel.handlePortalFileDownload(
+                                context = context,
+                                url = url,
+                                userAgent = userAgent,
+                                contentDisposition = contentDisposition,
+                                mimeType = mimeType,
+                                section = section,
+                                toastPrefix = strings.downloadedFromPortalToast,
+                                errorToast = strings.saveErrorToast
                             )
+                        },
+                        onOpenExternal = { url ->
+                            val parsed = runCatching { Uri.parse(url) }.getOrNull()
+                            val scheme = parsed?.scheme?.lowercase()
+                            if (parsed != null && (scheme == "https" || scheme == "http")) {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                                }
+                            }
                         }
+                    )
 
-                        composable(ROUTE_GUIDE) {
+                    if (currentRoute == ROUTE_GUIDE) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
                             GuideScreen(
                                 strings = strings,
                                 language = language,
@@ -389,6 +417,66 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             }
         }
 
+        // Swipeable Left Navigation Drawer Overlay
+        JamabandiSwipeDrawerOverlay(
+            isOpen = isDrawerOpen,
+            onOpenChange = { isDrawerOpen = it },
+            strings = strings,
+            currentRoute = currentRoute,
+            currentSection = portalCommand.section,
+            desktopViewport = desktopViewport,
+            isCapturingPdf = isCapturingPdf,
+            onAction = handleDrawerAction
+        )
+
+        if (showSavePdfDialog) {
+            SavePortalPdfDialog(
+                strings = strings,
+                defaultTitle = browserState.pageTitle.take(40),
+                defaultType = portalCommand.section.recordType,
+                onDismiss = { showSavePdfDialog = false },
+                onSave = { title, type, district, tehsil, village, khewat, khasra, owner ->
+                    showSavePdfDialog = false
+                    viewModel.captureCurrentPageToPdf(
+                        context = context,
+                        webView = portalWebView,
+                        title = title,
+                        recordType = type,
+                        district = district,
+                        tehsil = tehsil,
+                        village = village,
+                        khewat = khewat,
+                        khasra = khasra,
+                        owner = owner,
+                        sourceUrl = browserState.currentUrl,
+                        successMessage = strings.savedSnapshotToast,
+                        errorMessage = strings.saveErrorToast
+                    )
+                }
+            )
+        }
+
+        if (showAboutDialog) {
+            AboutAppDialog(
+                strings = strings,
+                onDismiss = { showAboutDialog = false }
+            )
+        }
+
+        if (showRateUnavailableDialog) {
+            RateAppUnavailableDialog(
+                strings = strings,
+                onDismiss = { showRateUnavailableDialog = false }
+            )
+        }
+
+        if (showPrivacyDialog) {
+            PrivacyPolicyDialog(
+                strings = strings,
+                onDismiss = { showPrivacyDialog = false }
+            )
+        }
+
         if (showTokenRefreshPrompt) {
             AlertDialog(
                 onDismissRequest = viewModel::snoozeTokenRefreshPrompt,
@@ -406,7 +494,14 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 confirmButton = {
                     Button(
                         onClick = {
-                            resetTokensEverywhere()
+                            val token = AspNetPortalClient.nextCaptchaToken()
+                            if (currentRoute == ROUTE_PORTAL) {
+                                refreshWebViewCaptcha(portalWebView, token)
+                            }
+                            viewModel.notifyCaptchaTokenRefreshed(
+                                token = token,
+                                toastMessage = strings.captchaTokenRefreshedToast
+                            )
                             viewModel.snoozeTokenRefreshPrompt()
                         }
                     ) {

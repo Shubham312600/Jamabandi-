@@ -122,4 +122,95 @@ class ExampleUnitTest {
         )
         assertEquals(PortalSection.NAKAL.defaultUrl, PortalSection.NAKAL.resolveUrl(discoveredWithError))
     }
+
+    @Test
+    fun drawerActions_matchExactRequestedOrderAndMappings() {
+        val primary = com.example.ui.components.drawerOrderedPrimaryActions()
+        val secondary = com.example.ui.components.drawerOrderedSecondaryActions()
+
+        assertEquals(
+            listOf(
+                com.example.ui.components.DrawerAction.PORTAL_HOME,
+                com.example.ui.components.DrawerAction.NAKAL,
+                com.example.ui.components.DrawerAction.INTKAL,
+                com.example.ui.components.DrawerAction.NAKSHA,
+                com.example.ui.components.DrawerAction.REFRESH_SESSION,
+                com.example.ui.components.DrawerAction.DESKTOP_FIT,
+                com.example.ui.components.DrawerAction.PRINT,
+                com.example.ui.components.DrawerAction.PDF
+            ),
+            primary
+        )
+        assertEquals(
+            listOf(
+                com.example.ui.components.DrawerAction.ABOUT,
+                com.example.ui.components.DrawerAction.RATE,
+                com.example.ui.components.DrawerAction.SHARE,
+                com.example.ui.components.DrawerAction.PRIVACY,
+                com.example.ui.components.DrawerAction.SETTINGS
+            ),
+            secondary
+        )
+
+        assertEquals(
+            PortalSection.HOME,
+            com.example.ui.components.drawerActionToPortalSection(com.example.ui.components.DrawerAction.PORTAL_HOME)
+        )
+        assertEquals(
+            PortalSection.NAKAL,
+            com.example.ui.components.drawerActionToPortalSection(com.example.ui.components.DrawerAction.NAKAL)
+        )
+        assertEquals(
+            PortalSection.MUTATION,
+            com.example.ui.components.drawerActionToPortalSection(com.example.ui.components.DrawerAction.INTKAL)
+        )
+        assertEquals(
+            PortalSection.MAP,
+            com.example.ui.components.drawerActionToPortalSection(com.example.ui.components.DrawerAction.NAKSHA)
+        )
+        assertEquals(
+            null,
+            com.example.ui.components.drawerActionToPortalSection(com.example.ui.components.DrawerAction.PDF)
+        )
+
+        assertTrue(
+            com.example.ui.components.isDrawerActionSelected(
+                action = com.example.ui.components.DrawerAction.NAKAL,
+                currentRoute = com.example.ui.ROUTE_PORTAL,
+                currentSection = PortalSection.NAKAL,
+                desktopViewport = false
+            )
+        )
+        assertTrue(
+            com.example.ui.components.isDrawerActionSelected(
+                action = com.example.ui.components.DrawerAction.DESKTOP_FIT,
+                currentRoute = com.example.ui.ROUTE_PORTAL,
+                currentSection = PortalSection.HOME,
+                desktopViewport = true
+            )
+        )
+        assertTrue(
+            com.example.ui.components.isDrawerActionSelected(
+                action = com.example.ui.components.DrawerAction.SETTINGS,
+                currentRoute = com.example.ui.ROUTE_GUIDE,
+                currentSection = PortalSection.HOME,
+                desktopViewport = false
+            )
+        )
+
+        val en = stringsFor(AppLanguage.ENGLISH)
+        val hi = stringsFor(AppLanguage.HINDI)
+        assertEquals("Haryana Land Records", en.drawerFooterText)
+        assertEquals("Haryana Land Records", hi.drawerFooterText)
+        assertEquals("Jamabandi", en.headerTitle)
+        assertEquals("Haryana Land Record Documents", en.headerSubtitle)
+        assertEquals(
+            "PDF",
+            com.example.ui.components.drawerActionLabel(com.example.ui.components.DrawerAction.PDF, en)
+        )
+        (primary + secondary).forEach { action ->
+            assertTrue(com.example.ui.components.drawerActionLabel(action, en).isNotBlank())
+            assertTrue(com.example.ui.components.drawerActionLabel(action, hi).isNotBlank())
+        }
+    }
 }

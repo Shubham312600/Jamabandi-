@@ -160,6 +160,17 @@ export function PortalScreen({
             disabled={isRefreshingToken}
             onClick={() => {
               onRefreshCaptchaToken();
+              if (embedMode === 'proxy') {
+                try {
+                  iframeRef.current?.contentWindow?.postMessage(
+                    { type: 'jamabandi:refresh-captcha', token: tokenState.token },
+                    window.location.origin,
+                  );
+                  return;
+                } catch {
+                  // Fallback to reload only if frame messaging is unavailable
+                }
+              }
               handleReloadFrame();
             }}
             className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:bg-[var(--color-surface-variant)] disabled:opacity-50"

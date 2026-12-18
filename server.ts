@@ -375,6 +375,12 @@ async function handlePortalFrameRequest(req: express.Request, res: express.Respo
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
 
+  const extraHeaders: Record<string, string> = {};
+  const msAjax = req.get('x-microsoftajax');
+  const reqWith = req.get('x-requested-with');
+  if (msAjax) extraHeaders['X-MicrosoftAjax'] = msAjax;
+  if (reqWith) extraHeaders['X-Requested-With'] = reqWith;
+
   try {
     const result = await fetchLiveEmbedFrame({
       session,
@@ -382,6 +388,7 @@ async function handlePortalFrameRequest(req: express.Request, res: express.Respo
       targetUrl: safeUrl,
       method: req.method === 'POST' ? 'POST' : 'GET',
       body: encodedBody,
+      extraHeaders,
     });
     res.status(200).type(result.contentType).send(result.body);
   } catch (err) {
