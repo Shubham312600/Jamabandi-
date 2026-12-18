@@ -98,4 +98,28 @@ class ExampleUnitTest {
         )
         assertEquals("nakal::ctl00\$ddltehsil::ctl00\$ddlDistrict=19", key)
     }
+
+    @Test
+    fun nakalPriority_andErrorPageRejection_workAsExpected() {
+        assertEquals(PortalSection.NAKAL, PortalSection.catalogModules.first())
+        assertTrue(PortalSection.NAKAL.isHighestPriority)
+        assertFalse(PortalSection.MUTATION.isHighestPriority)
+
+        assertTrue(PortalSection.isErrorPageUrl("https://jamabandi.nic.in/ErrorPage.aspx"))
+        assertTrue(PortalSection.isErrorPageUrl("https://jamabandi.nic.in/land%20records/Error.aspx?aspxerrorpath=/NakalRecord.aspx"))
+        assertFalse(PortalSection.isErrorPageUrl("https://jamabandi.nic.in/land%20records/NakalRecord.aspx"))
+
+        val errorDoc = org.jsoup.Jsoup.parse("<html><head><title>Error Page</title></head><body><div>An unexpected error has occurred.</div></body></html>")
+        assertTrue(AspNetPortalClient.isPortalErrorPage(errorDoc, "https://jamabandi.nic.in/land%20records/NakalRecord.aspx"))
+
+        val validDoc = org.jsoup.Jsoup.parse(
+            "<html><head><title>WEB-HALRIS Haryana</title></head><body><form><select name='ddlDistrict'><option value='01'>Ambala</option></select></form></body></html>"
+        )
+        assertFalse(AspNetPortalClient.isPortalErrorPage(validDoc, "https://jamabandi.nic.in/land%20records/NakalRecord.aspx"))
+
+        val discoveredWithError = listOf(
+            DiscoveredMenuLink(title = "Jamabandi Nakal", url = "https://jamabandi.nic.in/ErrorPage.aspx")
+        )
+        assertEquals(PortalSection.NAKAL.defaultUrl, PortalSection.NAKAL.resolveUrl(discoveredWithError))
+    }
 }

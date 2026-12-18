@@ -140,10 +140,16 @@ enum class PortalSection(
         navigationHintHi = "डीड टेम्पलेट और संपत्ति पंजीकरण प्रक्रिया गाइड देखें"
     );
 
+    val isHighestPriority: Boolean
+        get() = this == NAKAL
+
     fun resolveUrl(discoveredMenu: List<DiscoveredMenuLink>): String {
         val scored = discoveredMenu.mapNotNull { link ->
             val titleLower = link.title.lowercase()
             val urlLower = link.url.lowercase()
+            if (isErrorPageUrl(link.url)) {
+                return@mapNotNull null
+            }
             if (this == NAKAL && (titleLower.contains("verif") || urlLower.contains("verif"))) {
                 return@mapNotNull null
             }
@@ -158,6 +164,15 @@ enum class PortalSection(
     companion object {
         const val PORTAL_HOST = "jamabandi.nic.in"
         const val PORTAL_HOME_URL = "https://jamabandi.nic.in/"
+
+        fun isErrorPageUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val lower = url.lowercase()
+            return lower.contains("/errorpage") ||
+                lower.contains("/error.aspx") ||
+                lower.contains("/customerror") ||
+                lower.contains("aspxerrorpath=")
+        }
 
         val catalogModules: List<PortalSection> = listOf(
             NAKAL,

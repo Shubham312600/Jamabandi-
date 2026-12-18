@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.webkit.CookieManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -124,10 +125,59 @@ object AspNetPortalClient {
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
+    private const val WARM_NAKAL_TTL_MS = 45_000L
+
     private val cookieJar = SessionCookieJar()
     private val sessionMutex = Mutex()
+    private val menuMutex = Mutex()
     private val captchaTokenSeq = AtomicLong(0L)
     private val captchaRefreshCount = AtomicInteger(0)
+
+    @Volatile
+    private var warmNakalCache: Pair<Long, NativePortalPage>? = null
+
+    @Volatile
+    private var inFlightNakalUrl: String? = null
+
+    @Volatile
+    private var inFlightNakalDeferred: CompletableDeferred<Result<NativePortalPage>>? = null
+
+    class PortalErrorPageException(message: String) : IllegalStateException(message)
+
+    fun isNakalPriorityUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase()
+        return lower.contains("nakalrecord") ||
+            (lower.contains("nakal") && !lower.contains("verif"))
+    }
+
+    fun isPortalErrorPage(doc: Document, currentUrl: String): Boolean {
+        if (PortalSection.isErrorPageUrl(currentUrl)) return true
+        val title = doc.title().replace(Regex("\\s+"), " ").trim().lowercase()
+        if (title == "error page" ||
+            title.contains("error page") ||
+            title.contains("runtime error") ||
+            title.contains("server error") ||
+            title.contains("session expired") ||
+            title.contains("service unavailable") ||
+            title.contains("404 - file")
+        ) {
+            return true
+        }
+        val bodyText = doc.body()?.text()?.replace(Regex("\\s+"), " ")?.trim()?.lowercase().orEmpty()
+        val hasErrorCue = bodyText.contains("server error in '/' application") ||
+            bodyText.contains("an error has occurred") ||
+            bodyText.contains("unexpected error occurred") ||
+            bodyText.contains("session has expired") ||
+            bodyText.contains("customerror")
+        if (!hasErrorCue && !title.contains("error")) return false
+
+        val hasInteractiveControls = doc.select("select, input[type=submit i], button[type=submit i]").isNotEmpty()
+        val hasDataTable = doc.select("table").any { t ->
+            t.select("table, select").isEmpty() && t.select("tr").size >= 2
+        }
+        return !hasInteractiveControls && !hasDataTable
+    }
 
     fun nextCaptchaToken(): String {
         val seq = captchaTokenSeq.incrementAndGet()
@@ -159,6 +209,7 @@ object AspNetPortalClient {
     }
 
     fun resetAllSessionAndCaptchaTokens(): CaptchaTokenState {
+        warmNakalCache = null
         cookieJar.clearAll()
         runCatching {
             val cm = CookieManager.getInstance()
@@ -173,6 +224,26 @@ object AspNetPortalClient {
             lastRefreshedAtMillis = System.currentTimeMillis(),
             hasActiveSessionCookie = false
         )
+    }
+
+    fun cancelLowerPriorityRequests() {
+        runCatching { menuClient.dispatcher.cancelAll() }
+    }
+
+    fun forceHardResync(): CaptchaTokenState {
+        warmNakalCache = null
+        inFlightNakalDeferred?.cancel()
+        inFlightNakalDeferred = null
+        inFlightNakalUrl = null
+        runCatching { nakalPriorityClient.dispatcher.cancelAll() }
+        runCatching { client.dispatcher.cancelAll() }
+        runCatching { imageClient.dispatcher.cancelAll() }
+        runCatching { menuClient.dispatcher.cancelAll() }
+        runCatching { nakalPriorityClient.connectionPool.evictAll() }
+        runCatching { client.connectionPool.evictAll() }
+        runCatching { imageClient.connectionPool.evictAll() }
+        runCatching { menuClient.connectionPool.evictAll() }
+        return resetAllSessionAndCaptchaTokens()
     }
 
     fun isCaptchaRejectedNotice(notice: String?): Boolean {
@@ -207,19 +278,55 @@ object AspNetPortalClient {
         }
     }
 
+    // Dedicated HTTP/1.1 fast-lane client exclusively for highest-priority Jamabandi Nakal & cascading calls
+    private val nakalPriorityClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(cookieJar)
+            .dns(ipv4FirstDns)
+            .proxySelector(ProxySelector.getDefault())
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+            .connectionPool(ConnectionPool(4, 5, TimeUnit.SECONDS))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(cookieJar)
             .dns(ipv4FirstDns)
             .proxySelector(ProxySelector.getDefault())
-            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(4, 5, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(18, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val menuClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(cookieJar)
+            .dns(ipv4FirstDns)
+            .proxySelector(ProxySelector.getDefault())
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+            .connectionPool(ConnectionPool(2, 5, TimeUnit.SECONDS))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -230,13 +337,13 @@ object AspNetPortalClient {
             .cookieJar(cookieJar)
             .dns(ipv4FirstDns)
             .proxySelector(ProxySelector.getDefault())
-            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(2, 20, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(2, 5, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -278,7 +385,10 @@ object AspNetPortalClient {
         })
     }
 
-    private suspend fun executeGetWithFallback(url: String): Pair<String, String> {
+    private suspend fun executeGetWithFallback(
+        url: String,
+        httpClient: OkHttpClient = client
+    ): Pair<String, String> {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_USER_AGENT)
@@ -290,7 +400,7 @@ object AspNetPortalClient {
         var lastError: Exception? = null
         for (attempt in 0..1) {
             try {
-                client.newCall(request).awaitResponse().use { response ->
+                httpClient.newCall(request).awaitResponse().use { response ->
                     if (!response.isSuccessful) {
                         val code = response.code
                         if (code in 400..499) throw NonRetryableHttpException(code)
@@ -306,8 +416,8 @@ object AspNetPortalClient {
             } catch (e: Exception) {
                 lastError = e
                 if (attempt == 0) {
-                    client.connectionPool.evictAll()
-                    delay(200)
+                    httpClient.connectionPool.evictAll()
+                    delay(120)
                 }
             }
         }
@@ -319,7 +429,8 @@ object AspNetPortalClient {
     private suspend fun executePostWithFallback(
         postUrl: String,
         refererUrl: String,
-        formPairs: List<Pair<String, String>>
+        formPairs: List<Pair<String, String>>,
+        httpClient: OkHttpClient = client
     ): Pair<String, String> {
         val formBuilder = FormBody.Builder()
         formPairs.forEach { (k, v) -> formBuilder.add(k, v) }
@@ -332,13 +443,14 @@ object AspNetPortalClient {
             .header("Origin", extractOrigin(refererUrl))
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Connection", "close")
             .post(body)
             .build()
 
         var lastError: Exception? = null
         for (attempt in 0..1) {
             try {
-                client.newCall(request).awaitResponse().use { response ->
+                httpClient.newCall(request).awaitResponse().use { response ->
                     if (!response.isSuccessful) {
                         val code = response.code
                         if (code in 400..499) throw NonRetryableHttpException(code)
@@ -354,21 +466,34 @@ object AspNetPortalClient {
             } catch (e: Exception) {
                 lastError = e
                 if (attempt == 0) {
-                    client.connectionPool.evictAll()
-                    delay(200)
+                    httpClient.connectionPool.evictAll()
+                    delay(120)
                 }
             }
         }
         throw (lastError ?: IllegalStateException("Server postback failed"))
     }
 
+    private inline fun <T> runPortalCatching(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun fetchLivePortalMenu(
         homeUrl: String = PortalSection.PORTAL_HOME_URL
     ): Result<List<DiscoveredMenuLink>> = withContext(Dispatchers.IO) {
-        sessionMutex.withLock {
-            runCatching {
-                val (html, finalUrl) = executeGetWithFallback(homeUrl)
+        menuMutex.withLock {
+            runPortalCatching {
+                val (html, finalUrl) = executeGetWithFallback(homeUrl, httpClient = menuClient)
                 val doc = Jsoup.parse(html, finalUrl)
+                if (isPortalErrorPage(doc, finalUrl)) {
+                    throw PortalErrorPageException("Portal home returned Error Page")
+                }
 
                 val seenUrls = linkedSetOf<String>()
                 val links = mutableListOf<DiscoveredMenuLink>()
@@ -383,7 +508,8 @@ object AspNetPortalClient {
                         rawHref == "#" ||
                         rawHref.startsWith("javascript:", ignoreCase = true) ||
                         rawHref.startsWith("mailto:", ignoreCase = true) ||
-                        rawHref.startsWith("tel:", ignoreCase = true)
+                        rawHref.startsWith("tel:", ignoreCase = true) ||
+                        PortalSection.isErrorPageUrl(absUrl)
                     ) {
                         return@forEach
                     }
@@ -419,23 +545,112 @@ object AspNetPortalClient {
         }
     }
 
+    private suspend fun fetchCleanDocument(
+        targetUrl: String,
+        httpClient: OkHttpClient
+    ): Pair<Document, String> {
+        val (html, finalUrl) = try {
+            executeGetWithFallback(targetUrl, httpClient = httpClient)
+        } catch (err: Exception) {
+            if (!targetUrl.endsWith(".aspx", ignoreCase = true) && err.message?.contains("HTTP 404") == true) {
+                executeGetWithFallback("$targetUrl.aspx", httpClient = httpClient)
+            } else {
+                throw err
+            }
+        }
+        val doc = Jsoup.parse(html, finalUrl)
+        if (!isPortalErrorPage(doc, finalUrl)) {
+            return doc to finalUrl
+        }
+
+        // Auto-recover once from IIS ASP.NET Error Page by clearing stale cookies/pool and hitting targetUrl cleanly
+        cookieJar.clearAll()
+        httpClient.connectionPool.evictAll()
+        delay(100)
+        val (retryHtml, retryUrl) = executeGetWithFallback(targetUrl, httpClient = httpClient)
+        val retryDoc = Jsoup.parse(retryHtml, retryUrl)
+        if (isPortalErrorPage(retryDoc, retryUrl)) {
+            throw PortalErrorPageException("jamabandi.nic.in returned an ASP.NET Error Page — tap Resync API to establish a fresh session.")
+        }
+        return retryDoc to retryUrl
+    }
+
+    suspend fun warmupNakalPage(
+        url: String = PortalSection.NAKAL.defaultUrl
+    ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
+        val target = if (PortalSection.isErrorPageUrl(url)) PortalSection.NAKAL.defaultUrl else url
+        warmNakalCache?.let { (cachedAt, cachedPage) ->
+            if (System.currentTimeMillis() - cachedAt <= WARM_NAKAL_TTL_MS && hasActiveSessionForPortal()) {
+                return@withContext Result.success(cachedPage)
+            }
+        }
+        val existingDeferred = inFlightNakalDeferred
+        if (existingDeferred != null && existingDeferred.isActive && inFlightNakalUrl == target) {
+            return@withContext existingDeferred.await()
+        }
+
+        val deferred = CompletableDeferred<Result<NativePortalPage>>()
+        inFlightNakalUrl = target
+        inFlightNakalDeferred = deferred
+
+        val result = sessionMutex.withLock {
+            runPortalCatching {
+                val startMs = System.currentTimeMillis()
+                val (doc, finalUrl) = fetchCleanDocument(target, nakalPriorityClient)
+                val token = nextCaptchaToken()
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                val parsed = parseDocumentToPage(
+                    doc = doc,
+                    currentUrl = finalUrl,
+                    captchaToken = token,
+                    fetchCaptchaImage = true,
+                    fetchDurationMs = elapsed
+                )
+                if (parsed.selectFields.isNotEmpty() || parsed.textFields.isNotEmpty() || parsed.submitButtons.isNotEmpty()) {
+                    warmNakalCache = System.currentTimeMillis() to parsed
+                }
+                parsed
+            }
+        }
+        deferred.complete(result)
+        result
+    }
+
     suspend fun loadFormPage(
         url: String,
-        fetchCaptchaImage: Boolean = true
+        fetchCaptchaImage: Boolean = true,
+        forceFresh: Boolean = false
     ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
-        sessionMutex.withLock {
-            runCatching {
-                val startMs = System.currentTimeMillis()
-                val (html, finalUrl) = try {
-                    executeGetWithFallback(url)
-                } catch (err: Exception) {
-                    if (!url.endsWith(".aspx", ignoreCase = true) && err.message?.contains("HTTP 404") == true) {
-                        executeGetWithFallback("$url.aspx")
-                    } else {
-                        throw err
+        val cleanTarget = if (PortalSection.isErrorPageUrl(url)) PortalSection.NAKAL.defaultUrl else url
+        val priorityNakal = isNakalPriorityUrl(cleanTarget)
+
+        if (priorityNakal) {
+            cancelLowerPriorityRequests()
+            if (!forceFresh) {
+                warmNakalCache?.let { (cachedAt, cachedPage) ->
+                    if (System.currentTimeMillis() - cachedAt <= WARM_NAKAL_TTL_MS && hasActiveSessionForPortal()) {
+                        warmNakalCache = null
+                        return@withContext Result.success(cachedPage)
                     }
                 }
-                val doc = Jsoup.parse(html, finalUrl)
+                val existingDeferred = inFlightNakalDeferred
+                if (existingDeferred != null && existingDeferred.isActive && inFlightNakalUrl == cleanTarget) {
+                    val awaited = existingDeferred.await()
+                    if (awaited.isSuccess) {
+                        warmNakalCache = null
+                        return@withContext awaited
+                    }
+                }
+            } else {
+                warmNakalCache = null
+            }
+        }
+
+        val httpClient = if (priorityNakal) nakalPriorityClient else client
+        sessionMutex.withLock {
+            runPortalCatching {
+                val startMs = System.currentTimeMillis()
+                val (doc, finalUrl) = fetchCleanDocument(cleanTarget, httpClient)
                 val token = nextCaptchaToken()
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 parseDocumentToPage(
@@ -449,6 +664,49 @@ object AspNetPortalClient {
         }
     }
 
+    private fun buildPostBackFormPairs(
+        page: NativePortalPage,
+        eventTarget: String,
+        eventArgument: String,
+        selectValues: Map<String, String>,
+        radioValues: Map<String, String>,
+        textValues: Map<String, String>,
+        submitButton: FormSubmitButton?
+    ): List<Pair<String, String>> {
+        val formPairs = mutableListOf<Pair<String, String>>()
+        page.hiddenFields.forEach { (k, v) ->
+            when (k) {
+                "__EVENTTARGET" -> formPairs.add(k to eventTarget)
+                "__EVENTARGUMENT" -> formPairs.add(k to eventArgument)
+                else -> formPairs.add(k to v)
+            }
+        }
+        if (!page.hiddenFields.containsKey("__EVENTTARGET")) {
+            formPairs.add("__EVENTTARGET" to eventTarget)
+        }
+        if (!page.hiddenFields.containsKey("__EVENTARGUMENT")) {
+            formPairs.add("__EVENTARGUMENT" to eventArgument)
+        }
+        page.selectFields.forEach { select ->
+            val value = selectValues[select.name] ?: select.selectedValue
+            formPairs.add(select.name to value)
+        }
+        page.radioGroups.forEach { group ->
+            val value = radioValues[group.name] ?: group.selectedValue
+            if (value.isNotBlank()) {
+                formPairs.add(group.name to value)
+            }
+        }
+        page.textFields.forEach { field ->
+            val value = textValues[field.name] ?: field.value
+            formPairs.add(field.name to value)
+        }
+        if (submitButton != null && !submitButton.isPostBackLink && submitButton.name.isNotBlank()) {
+            formPairs.add(submitButton.name to submitButton.value)
+        }
+        return formPairs
+    }
+
     suspend fun submitPostBack(
         page: NativePortalPage,
         eventTarget: String,
@@ -457,56 +715,89 @@ object AspNetPortalClient {
         radioValues: Map<String, String>,
         textValues: Map<String, String>,
         submitButton: FormSubmitButton? = null,
-        fetchCaptchaImage: Boolean = false
+        fetchCaptchaImage: Boolean = false,
+        sourceModuleUrl: String = page.currentUrl
     ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
+        val canonicalUrl = if (PortalSection.isErrorPageUrl(sourceModuleUrl)) {
+            PortalSection.NAKAL.defaultUrl
+        } else {
+            sourceModuleUrl.ifBlank { PortalSection.NAKAL.defaultUrl }
+        }
+        val priorityNakal = isNakalPriorityUrl(canonicalUrl) || isNakalPriorityUrl(page.currentUrl)
+        if (priorityNakal) {
+            cancelLowerPriorityRequests()
+        }
+        val httpClient = if (priorityNakal) nakalPriorityClient else client
+
         sessionMutex.withLock {
-            runCatching {
+            runPortalCatching {
                 val startMs = System.currentTimeMillis()
-                val formPairs = mutableListOf<Pair<String, String>>()
-
-                // Carry all hidden ASP.NET state tokens (__VIEWSTATE, __EVENTVALIDATION, etc.)
-                page.hiddenFields.forEach { (k, v) ->
-                    when (k) {
-                        "__EVENTTARGET" -> formPairs.add(k to eventTarget)
-                        "__EVENTARGUMENT" -> formPairs.add(k to eventArgument)
-                        else -> formPairs.add(k to v)
-                    }
-                }
-                if (!page.hiddenFields.containsKey("__EVENTTARGET")) {
-                    formPairs.add("__EVENTTARGET" to eventTarget)
-                }
-                if (!page.hiddenFields.containsKey("__EVENTARGUMENT")) {
-                    formPairs.add("__EVENTARGUMENT" to eventArgument)
-                }
-
-                page.selectFields.forEach { select ->
-                    val value = selectValues[select.name] ?: select.selectedValue
-                    formPairs.add(select.name to value)
-                }
-
-                page.radioGroups.forEach { group ->
-                    val value = radioValues[group.name] ?: group.selectedValue
-                    if (value.isNotBlank()) {
-                        formPairs.add(group.name to value)
-                    }
-                }
-
-                page.textFields.forEach { field ->
-                    val value = textValues[field.name] ?: field.value
-                    formPairs.add(field.name to value)
-                }
-
-                if (submitButton != null && !submitButton.isPostBackLink && submitButton.name.isNotBlank()) {
-                    formPairs.add(submitButton.name to submitButton.value)
-                }
-
-                val postUrl = page.formActionUrl.ifBlank { page.currentUrl }
-                val (html, finalUrl) = executePostWithFallback(
-                    postUrl = postUrl,
-                    refererUrl = page.currentUrl,
-                    formPairs = formPairs
+                val formPairs = buildPostBackFormPairs(
+                    page = page,
+                    eventTarget = eventTarget,
+                    eventArgument = eventArgument,
+                    selectValues = selectValues,
+                    radioValues = radioValues,
+                    textValues = textValues,
+                    submitButton = submitButton
                 )
-                val doc = Jsoup.parse(html, finalUrl)
+
+                val postUrl = if (PortalSection.isErrorPageUrl(page.formActionUrl)) {
+                    canonicalUrl
+                } else {
+                    page.formActionUrl.ifBlank { canonicalUrl }
+                }
+                val refererUrl = if (PortalSection.isErrorPageUrl(page.currentUrl)) canonicalUrl else page.currentUrl
+
+                var (html, finalUrl) = executePostWithFallback(
+                    postUrl = postUrl,
+                    refererUrl = refererUrl,
+                    formPairs = formPairs,
+                    httpClient = httpClient
+                )
+                var doc = Jsoup.parse(html, finalUrl)
+
+                // If ASP.NET returned Error Page or dropped session/form state during cascading postback,
+                // resync fresh cookies + __VIEWSTATE from canonical module URL and replay the selection once.
+                val droppedForm = doc.select("form").isEmpty() ||
+                    (page.hiddenFields.containsKey("__VIEWSTATE") &&
+                        doc.select("input[name=__VIEWSTATE]").isEmpty())
+                if (isPortalErrorPage(doc, finalUrl) || droppedForm) {
+                    cookieJar.clearAll()
+                    httpClient.connectionPool.evictAll()
+                    delay(100)
+                    val (freshDoc, freshUrl) = fetchCleanDocument(canonicalUrl, httpClient)
+                    val freshPage = parseDocumentToPage(
+                        doc = freshDoc,
+                        currentUrl = freshUrl,
+                        captchaToken = nextCaptchaToken(),
+                        fetchCaptchaImage = false,
+                        fetchDurationMs = 1L
+                    )
+                    val replayPairs = buildPostBackFormPairs(
+                        page = freshPage,
+                        eventTarget = eventTarget,
+                        eventArgument = eventArgument,
+                        selectValues = selectValues,
+                        radioValues = radioValues,
+                        textValues = textValues,
+                        submitButton = submitButton
+                    )
+                    val replayAction = freshPage.formActionUrl.ifBlank { canonicalUrl }
+                    val replayed = executePostWithFallback(
+                        postUrl = replayAction,
+                        refererUrl = freshPage.currentUrl,
+                        formPairs = replayPairs,
+                        httpClient = httpClient
+                    )
+                    html = replayed.first
+                    finalUrl = replayed.second
+                    doc = Jsoup.parse(html, finalUrl)
+                    if (isPortalErrorPage(doc, finalUrl)) {
+                        throw PortalErrorPageException("jamabandi.nic.in returned Error Page on postback — tap Resync API to start a fresh session.")
+                    }
+                }
+
                 val token = nextCaptchaToken()
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 parseDocumentToPage(
@@ -526,7 +817,7 @@ object AspNetPortalClient {
         refreshToken: String = nextCaptchaToken()
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
-            runCatching {
+            runPortalCatching {
                 if (imageUrl.startsWith("data:image", ignoreCase = true)) {
                     decodeDataUriImage(imageUrl) ?: error("Invalid data URI captcha")
                 } else {
@@ -569,8 +860,8 @@ object AspNetPortalClient {
         return runCatching {
             conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
-                connectTimeout = 6_000
-                readTimeout = 8_000
+                connectTimeout = 3_000
+                readTimeout = 4_000
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
                 setRequestProperty("Referer", refererUrl)
@@ -600,16 +891,19 @@ object AspNetPortalClient {
         }.getOrNull()
     }
 
-    private fun parseDocumentToPage(
+    fun parseDocumentToPage(
         doc: Document,
         currentUrl: String,
         captchaToken: String = nextCaptchaToken(),
         fetchCaptchaImage: Boolean = true,
         fetchDurationMs: Long = 0L
     ): NativePortalPage {
+        if (isPortalErrorPage(doc, currentUrl)) {
+            throw PortalErrorPageException("jamabandi.nic.in returned an Error Page — tap Resync API to reconnect.")
+        }
         val pageTitle = doc.title().trim().ifBlank { "Jamabandi Haryana" }
         val form = doc.selectFirst("form#aspnetForm, form#form1, form[method=post i], form")
-        val formActionUrl = form?.absUrl("action")?.takeIf { it.isNotBlank() } ?: currentUrl
+        val formActionUrl = form?.absUrl("action")?.takeIf { it.isNotBlank() && !PortalSection.isErrorPageUrl(it) } ?: currentUrl
         val formScope: Element = form ?: doc
 
         // 1. Hidden ASP.NET fields

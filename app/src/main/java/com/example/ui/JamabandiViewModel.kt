@@ -149,8 +149,21 @@ class JamabandiViewModel(
     val events = _events.asSharedFlow()
 
     private var activeLookupJob: Job? = null
+    private var warmupNakalJob: Job? = null
 
     init {
+        // Highest-priority background pre-warm for Jamabandi Nakal (runs off menuMutex)
+        warmupNakalJob = viewModelScope.launch {
+            val result = AspNetPortalClient.warmupNakalPage(PortalSection.NAKAL.defaultUrl)
+            result.onSuccess { page ->
+                syncCaptchaTokenState(page.captchaRefreshToken, incrementCount = false)
+                runCatching {
+                    val selects = page.selectFields.associate { it.name to it.selectedValue }
+                    repository.cachePageDropdowns(PortalSection.NAKAL.id, page.selectFields, selects)
+                }
+            }
+        }
+
         viewModelScope.launch {
             while (isActive) {
                 delay(1_000L)
@@ -167,6 +180,15 @@ class JamabandiViewModel(
                     _showTokenRefreshPrompt.value = true
                 }
             }
+        }
+    }
+
+    private fun sanitizeModuleUrl(section: PortalSection, candidateUrl: String?): String {
+        val trimmed = candidateUrl?.trim().orEmpty()
+        return if (trimmed.isBlank() || PortalSection.isErrorPageUrl(trimmed)) {
+            section.resolveUrl(_discoveredMenu.value)
+        } else {
+            trimmed
         }
     }
 
@@ -251,8 +273,15 @@ class JamabandiViewModel(
         )
     }
 
-    fun openNativeLookup(section: PortalSection, explicitUrl: String? = null) {
-        val resolved = explicitUrl ?: section.resolveUrl(_discoveredMenu.value)
+    fun openNativeLookup(
+        section: PortalSection,
+        explicitUrl: String? = null,
+        forceFresh: Boolean = false
+    ) {
+        val resolved = sanitizeModuleUrl(section, explicitUrl)
+        if (!section.isHighestPriority || forceFresh) {
+            warmupNakalJob?.cancel()
+        }
         activeLookupJob?.cancel()
         activeLookupJob = viewModelScope.launch {
             val cachedBootstrap = runCatching {
@@ -285,17 +314,49 @@ class JamabandiViewModel(
                 targetUrl = resolved,
                 isLoading = true,
                 page = bootstrapPage,
-                selectValues = bootstrapPage?.selectFields?.associate { it.name to it.selectedValue }.orEmpty()
+                selectValues = bootstrapPage?.selectFields?.associate { it.name to it.selectedValue }.orEmpty(),
+                errorMessage = null
             )
 
             try {
-                val result = AspNetPortalClient.loadFormPage(resolved, fetchCaptchaImage = true)
+                val result = AspNetPortalClient.loadFormPage(
+                    url = resolved,
+                    fetchCaptchaImage = true,
+                    forceFresh = forceFresh
+                )
                 applyPageResult(section, resolved, result, fallbackBootstrap = bootstrapPage)
             } catch (ce: CancellationException) {
                 _nativeLookupState.update { it.copy(isLoading = false, isPostingBack = false) }
                 throw ce
             }
         }
+    }
+
+    fun resyncActiveModule(toastMessage: String) {
+        warmupNakalJob?.cancel()
+        activeLookupJob?.cancel()
+        val current = _nativeLookupState.value
+        val freshState = AspNetPortalClient.forceHardResync()
+        _captchaTokenState.value = freshState
+        timerAnchorMillis = System.currentTimeMillis()
+        _showTokenRefreshPrompt.value = false
+        val canonicalUrl = sanitizeModuleUrl(current.section, null)
+        _nativeLookupState.update { prev ->
+            prev.copy(
+                targetUrl = canonicalUrl,
+                isLoading = true,
+                isPostingBack = false,
+                page = null,
+                selectValues = emptyMap(),
+                radioValues = emptyMap(),
+                textValues = emptyMap(),
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            _events.emit(UiEvent.ShowMessage("$toastMessage (${freshState.token})"))
+        }
+        openNativeLookup(current.section, canonicalUrl, forceFresh = true)
     }
 
     fun ensureNativeLookupLoaded() {
@@ -309,7 +370,7 @@ class JamabandiViewModel(
         val current = _nativeLookupState.value
         viewModelScope.launch {
             repository.clearDropdownCache(current.section.id)
-            openNativeLookup(current.section, current.targetUrl)
+            openNativeLookup(current.section, sanitizeModuleUrl(current.section, null), forceFresh = true)
         }
     }
 
@@ -367,7 +428,8 @@ class JamabandiViewModel(
                         selectValues = updatedSelects,
                         radioValues = latestState.radioValues,
                         textValues = latestState.textValues,
-                        fetchCaptchaImage = latestPage.captchaImageBytes == null
+                        fetchCaptchaImage = latestPage.captchaImageBytes == null,
+                        sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                     )
                     applyPostBackResult(result, previousPage = latestPage)
                 } catch (ce: CancellationException) {
@@ -399,7 +461,8 @@ class JamabandiViewModel(
                         selectValues = current.selectValues,
                         radioValues = updatedRadios,
                         textValues = current.textValues,
-                        fetchCaptchaImage = page.captchaImageBytes == null
+                        fetchCaptchaImage = page.captchaImageBytes == null,
+                        sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                     )
                     applyPostBackResult(result, previousPage = page)
                 } catch (ce: CancellationException) {
@@ -432,7 +495,8 @@ class JamabandiViewModel(
                     radioValues = current.radioValues,
                     textValues = current.textValues,
                     submitButton = button,
-                    fetchCaptchaImage = true
+                    fetchCaptchaImage = true,
+                    sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                 )
                 applyPostBackResult(result, previousPage = page)
             } catch (ce: CancellationException) {
@@ -461,7 +525,8 @@ class JamabandiViewModel(
                         selectValues = current.selectValues,
                         radioValues = current.radioValues,
                         textValues = cleanedTexts,
-                        fetchCaptchaImage = true
+                        fetchCaptchaImage = true,
+                        sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                     )
                     applyPostBackResult(result, previousPage = page, captchaRefreshedToast = toastMessage)
                 } catch (ce: CancellationException) {
@@ -474,7 +539,7 @@ class JamabandiViewModel(
 
         val captchaUrl = page.captchaImageUrl
         if (captchaUrl.isNullOrBlank() || captchaUrl.startsWith("data:", ignoreCase = true)) {
-            openNativeLookup(current.section, page.currentUrl.ifBlank { current.targetUrl })
+            openNativeLookup(current.section, sanitizeModuleUrl(current.section, page.currentUrl), forceFresh = true)
             return
         }
 
@@ -485,7 +550,7 @@ class JamabandiViewModel(
             try {
                 val bytesResult = AspNetPortalClient.fetchImageBytesWithSession(
                     imageUrl = captchaUrl,
-                    refererUrl = page.currentUrl,
+                    refererUrl = sanitizeModuleUrl(current.section, page.currentUrl),
                     refreshToken = freshToken
                 )
                 bytesResult.fold(
@@ -509,7 +574,7 @@ class JamabandiViewModel(
                         }
                     },
                     onFailure = {
-                        openNativeLookup(current.section, page.currentUrl.ifBlank { current.targetUrl })
+                        openNativeLookup(current.section, sanitizeModuleUrl(current.section, page.currentUrl), forceFresh = true)
                     }
                 )
             } catch (ce: CancellationException) {
@@ -531,15 +596,18 @@ class JamabandiViewModel(
     }
 
     fun resetSessionAndCaptchaToken(toastMessage: String) {
+        warmupNakalJob?.cancel()
         activeLookupJob?.cancel()
-        val freshState = AspNetPortalClient.resetAllSessionAndCaptchaTokens()
+        val freshState = AspNetPortalClient.forceHardResync()
         _captchaTokenState.value = freshState
         timerAnchorMillis = System.currentTimeMillis()
         _showTokenRefreshPrompt.value = false
         val current = _nativeLookupState.value
         val shouldReload = current.page != null || current.errorMessage != null
+        val canonicalUrl = sanitizeModuleUrl(current.section, current.targetUrl)
         _nativeLookupState.update { prev ->
             prev.copy(
+                targetUrl = canonicalUrl,
                 page = null,
                 selectValues = emptyMap(),
                 radioValues = emptyMap(),
@@ -551,7 +619,7 @@ class JamabandiViewModel(
             _events.emit(UiEvent.ShowMessage("$toastMessage (${freshState.token})"))
         }
         if (shouldReload) {
-            openNativeLookup(current.section, current.targetUrl)
+            openNativeLookup(current.section, canonicalUrl, forceFresh = true)
         }
     }
 
@@ -753,13 +821,16 @@ class JamabandiViewModel(
 
     private fun formatPortalError(err: Throwable, fallback: String): String {
         val raw = err.message.orEmpty()
-        return if (raw.contains("timeout", ignoreCase = true) ||
-            raw.contains("canceled", ignoreCase = true) ||
-            err is java.net.SocketTimeoutException
-        ) {
-            "jamabandi.nic.in did not respond within 15s (retried automatically). Cached options remain ready — tap Retry or Refresh Session Token."
-        } else {
-            raw.ifBlank { fallback }
+        return when {
+            err is AspNetPortalClient.PortalErrorPageException ||
+                raw.contains("error page", ignoreCase = true) -> {
+                "jamabandi.nic.in returned an Error Page (expired session). Tap Resync API to establish a fresh session."
+            }
+            raw.contains("timeout", ignoreCase = true) ||
+                err is java.net.SocketTimeoutException -> {
+                "jamabandi.nic.in did not respond within the fast timeout (retried automatically). Tap Retry or Resync API."
+            }
+            else -> raw.ifBlank { fallback }
         }
     }
 

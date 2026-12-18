@@ -61,6 +61,9 @@ export interface AppStrings {
   captchaTokenRefreshedToast: string;
   resetSessionTokenAction: string;
   sessionTokenResetToast: string;
+  resyncApiAction: string;
+  resyncApiSuccessToast: string;
+  priorityFastestBadge: string;
   lookupResultsTitle: string;
   lookupExportPdfCta: string;
   lookupOpenWebViewCta: string;
@@ -267,7 +270,7 @@ const ENGLISH_STRINGS: AppStrings = {
   lookupTitle: 'Live Backend Fetcher',
   lookupSubtitle: 'Real-time ASP.NET form & table engine',
   lookupLiveBadge: 'Live ASP.NET Session',
-  lookupLoadingPage: 'Connecting directly to jamabandi.nic.in...',
+  lookupLoadingPage: 'Priority connecting to jamabandi.nic.in...',
   lookupPostBackProgress: 'Syncing cascading options & server response...',
   lookupErrorTitle: 'Could not reach jamabandi.nic.in directly',
   lookupNetworkNote:
@@ -282,6 +285,9 @@ const ENGLISH_STRINGS: AppStrings = {
   captchaTokenRefreshedToast: 'Captcha & session token refreshed',
   resetSessionTokenAction: 'Refresh Session Token',
   sessionTokenResetToast: 'Portal session & captcha tokens refreshed',
+  resyncApiAction: 'Resync API',
+  resyncApiSuccessToast: 'Reconnected & resynced with jamabandi.nic.in',
+  priorityFastestBadge: 'Priority • Fastest',
   lookupResultsTitle: 'Live Server Results',
   lookupExportPdfCta: 'Save Result PDF',
   lookupOpenWebViewCta: 'Open in Web Portal',
@@ -543,7 +549,7 @@ const HINDI_STRINGS: AppStrings = {
   lookupTitle: 'लाइव बैकएंड फ़ेचर',
   lookupSubtitle: 'रीयल-टाइम ASP.NET फ़ॉर्म और तालिका इंजन',
   lookupLiveBadge: 'लाइव ASP.NET सत्र',
-  lookupLoadingPage: 'सीधे jamabandi.nic.in से जुड़ रहा है...',
+  lookupLoadingPage: 'jamabandi.nic.in से तेज़ प्राथमिकता कनेक्शन...',
   lookupPostBackProgress: 'विकल्प और सर्वर परिणाम सिंक हो रहे हैं...',
   lookupErrorTitle: 'jamabandi.nic.in से सीधा संपर्क नहीं हो सका',
   lookupNetworkNote:
@@ -558,6 +564,9 @@ const HINDI_STRINGS: AppStrings = {
   captchaTokenRefreshedToast: 'कैप्चा और सत्र टोकन रीफ़्रेश हो गया',
   resetSessionTokenAction: 'सत्र टोकन रीसेट',
   sessionTokenResetToast: 'पोर्टल सत्र और कैप्चा टोकन रीफ़्रेश हो गए',
+  resyncApiAction: 'रीसिंक API',
+  resyncApiSuccessToast: 'jamabandi.nic.in से नया सत्र जुड़ गया',
+  priorityFastestBadge: 'प्राथमिकता • सबसे तेज़',
   lookupResultsTitle: 'लाइव सर्वर परिणाम',
   lookupExportPdfCta: 'परिणाम PDF सेव करें',
   lookupOpenWebViewCta: 'वेब पोर्टल में खोलें',

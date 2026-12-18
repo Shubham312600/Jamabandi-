@@ -19,6 +19,7 @@ import {
   Sprout,
   Timer,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 import { PORTAL_HOME_URL, PORTAL_MODULES, type PortalModuleMeta } from '../data/catalog.ts';
@@ -222,8 +223,19 @@ export function HomeScreen({
                           <Icon className="h-5 w-5" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="font-display text-sm font-bold text-[var(--color-on-surface)] group-hover:text-[var(--color-primary)]">
-                            {copy.title}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-display text-sm font-bold text-[var(--color-on-surface)] group-hover:text-[var(--color-primary)]">
+                              {copy.title}
+                            </span>
+                            {mod.isHighestPriority && (
+                              <span
+                                data-testid="home-nakal-priority-badge"
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--color-primary)]/30 bg-[var(--color-primary-container)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-on-primary-container)]"
+                              >
+                                <Zap className="h-2.5 w-2.5" />
+                                <span>{strings.priorityFastestBadge}</span>
+                              </span>
+                            )}
                           </div>
                           <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
                             {copy.desc}

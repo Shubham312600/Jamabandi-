@@ -422,6 +422,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     viewModel.refreshNativeCaptcha(strings.captchaTokenRefreshedToast)
                                 },
                                 onResetSessionToken = resetTokensEverywhere,
+                                onResyncApi = {
+                                    viewModel.resyncActiveModule(strings.resyncApiSuccessToast)
+                                },
                                 onClearDropdownCache = viewModel::clearDropdownCacheAndReload,
                                 onSubmitForm = viewModel::submitNativeForm,
                                 onExportPdf = {

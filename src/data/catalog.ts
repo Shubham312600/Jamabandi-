@@ -6,6 +6,18 @@ import type {
 } from '../shared/types.ts';
 
 export const PORTAL_HOME_URL = 'https://jamabandi.nic.in/DefaultPages/Default.aspx';
+export const PORTAL_NAKAL_URL = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
+
+export function isErrorPageUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  const lower = rawUrl.toLowerCase();
+  return (
+    lower.includes('/errorpage') ||
+    lower.includes('/error.aspx') ||
+    lower.includes('/customerror') ||
+    lower.includes('aspxerrorpath=')
+  );
+}
 
 export interface PortalModuleMeta {
   id: PortalSectionId;
@@ -14,6 +26,7 @@ export interface PortalModuleMeta {
   category: ServiceCategory;
   supportsNativeFetcher: boolean;
   isOfflineCalculator?: boolean;
+  isHighestPriority?: boolean;
   discoveryKeywords: string[];
   excludedKeywords: string[];
 }
@@ -21,10 +34,11 @@ export interface PortalModuleMeta {
 export const PORTAL_MODULES: PortalModuleMeta[] = [
   {
     id: 'nakal',
-    defaultUrl: 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+    defaultUrl: PORTAL_NAKAL_URL,
     recordType: 'NAKAL',
     category: 'LAND_RECORDS',
     supportsNativeFetcher: true,
+    isHighestPriority: true,
     discoveryKeywords: ['nakalrecord', 'jamabandi nakal', 'nakal for checking', 'fard'],
     excludedKeywords: ['verification', 'verify'],
   },
@@ -138,6 +152,7 @@ export function resolvePortalUrl(
   let bestScore = 0;
 
   for (const link of discoveredMenu) {
+    if (isErrorPageUrl(link.url)) continue;
     const titleLower = link.title.toLowerCase();
     const urlLower = link.url.toLowerCase();
     const isExcluded = mod.excludedKeywords.some(

@@ -10,10 +10,13 @@ import {
   getOrCreateSession,
   nextCaptchaToken,
   PORTAL_HOME_URL,
+  PORTAL_NAKAL_URL,
   recordSessionTokenRefresh,
   resetSessionTokens,
+  resyncPortalSession,
   submitLivePostBack,
   validatePortalUrl,
+  warmupNakalForSession,
 } from './src/server/portalEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -39,10 +42,11 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'jamabandi-companion', timestamp: Date.now() });
 });
 
-// Initialize or retrieve real server session token state
+// Initialize or retrieve real server session token state + pre-warm highest-priority Jamabandi Nakal
 app.get('/api/portal/session', (req, res) => {
   const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
   const { id, session } = getOrCreateSession(sessionId);
+  void warmupNakalForSession(session);
   res.json({
     sessionId: id,
     tokenState: buildTokenState(session),
@@ -70,9 +74,10 @@ app.get('/api/portal/menu', async (_req, res) => {
 
 // Load an ASP.NET portal page directly from jamabandi.nic.in
 app.post('/api/portal/page', async (req, res) => {
-  const { url = PORTAL_HOME_URL, sessionId } = (req.body || {}) as {
+  const { url = PORTAL_HOME_URL, sessionId, forceFresh = false } = (req.body || {}) as {
     url?: string;
     sessionId?: string;
+    forceFresh?: boolean;
   };
   const { id, session } = getOrCreateSession(sessionId);
 
@@ -85,7 +90,7 @@ app.post('/api/portal/page', async (req, res) => {
   }
 
   try {
-    const page = await fetchLiveFormPage(session, safeUrl);
+    const page = await fetchLiveFormPage(session, safeUrl, { forceFresh: Boolean(forceFresh) });
     res.json({
       reachable: true,
       sessionId: id,
@@ -106,6 +111,44 @@ app.post('/api/portal/page', async (req, res) => {
   }
 });
 
+// Force hard API resync: abort stale requests, reset cookies & token, and reload canonical URL cleanly
+app.post('/api/portal/resync', async (req, res) => {
+  const { url = PORTAL_NAKAL_URL, sessionId } = (req.body || {}) as {
+    url?: string;
+    sessionId?: string;
+  };
+  const { id, session } = getOrCreateSession(sessionId);
+
+  let safeUrl: string;
+  try {
+    safeUrl = validatePortalUrl(typeof url === 'string' ? url : PORTAL_NAKAL_URL);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid portal URL' });
+    return;
+  }
+
+  try {
+    const { page, tokenState } = await resyncPortalSession(session, safeUrl);
+    res.json({
+      reachable: true,
+      sessionId: id,
+      page,
+      tokenState,
+    });
+  } catch (err) {
+    res.json({
+      reachable: false,
+      sessionId: id,
+      page: null,
+      tokenState: buildTokenState(session),
+      errorMessage:
+        err instanceof Error
+          ? err.message
+          : 'Resync with jamabandi.nic.in failed right now.',
+    });
+  }
+});
+
 // Submit ASP.NET postback (cascading dropdown, radio, captcha refresh, or search submit)
 app.post('/api/portal/postback', async (req, res) => {
   const {
@@ -118,6 +161,7 @@ app.post('/api/portal/postback', async (req, res) => {
     textValues,
     submitButton = null,
     fetchCaptchaImage = false,
+    sourceModuleUrl,
   } = (req.body || {}) as {
     sessionId?: string;
     page?: NativePortalPage;
@@ -128,6 +172,7 @@ app.post('/api/portal/postback', async (req, res) => {
     textValues?: unknown;
     submitButton?: FormSubmitButton | null;
     fetchCaptchaImage?: boolean;
+    sourceModuleUrl?: string;
   };
 
   if (!page || typeof page !== 'object' || typeof page.currentUrl !== 'string') {
@@ -138,6 +183,7 @@ app.post('/api/portal/postback', async (req, res) => {
   try {
     validatePortalUrl(page.currentUrl);
     if (page.formActionUrl) validatePortalUrl(page.formActionUrl);
+    if (sourceModuleUrl) validatePortalUrl(sourceModuleUrl);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid portal URL' });
     return;
@@ -155,6 +201,7 @@ app.post('/api/portal/postback', async (req, res) => {
       submitButton:
         submitButton && typeof submitButton === 'object' ? submitButton : null,
       fetchCaptchaImage: Boolean(fetchCaptchaImage),
+      sourceModuleUrl: typeof sourceModuleUrl === 'string' ? sourceModuleUrl : undefined,
     });
     res.json({
       reachable: true,

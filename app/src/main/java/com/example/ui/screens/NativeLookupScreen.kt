@@ -97,6 +97,7 @@ fun NativeLookupScreen(
     onTextValueChanged: (String, String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onResetSessionToken: () -> Unit,
+    onResyncApi: () -> Unit,
     onClearDropdownCache: () -> Unit,
     onSubmitForm: (FormSubmitButton) -> Unit,
     onExportPdf: () -> Unit,
@@ -306,7 +307,13 @@ fun NativeLookupScreen(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(onClick = onReloadPage) {
+                                Button(
+                                    onClick = onResyncApi,
+                                    modifier = Modifier.testTag("lookup_error_resync_button")
+                                ) {
+                                    Text(strings.resyncApiAction)
+                                }
+                                OutlinedButton(onClick = onReloadPage) {
                                     Text(strings.retryConnection)
                                 }
                                 OutlinedButton(
@@ -377,6 +384,7 @@ fun NativeLookupScreen(
                                     }
                                     Text(
                                         text = buildString {
+                                            if (uiState.section.isHighestPriority) append("${strings.priorityFastestBadge} • ")
                                             append("${strings.captchaTokenLabel}: $activeToken (#${captchaTokenState.refreshCount})")
                                             if (countdownText != null) append(" • ${strings.syncTokenTimerNextPrefix}: $countdownText")
                                             if (latencyLabel != null) append(" • $latencyLabel")
@@ -390,10 +398,22 @@ fun NativeLookupScreen(
                                 }
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                TextButton(
+                                    onClick = onResyncApi,
+                                    modifier = Modifier.testTag("lookup_resync_api_button")
+                                ) {
+                                    Text(
+                                        text = strings.resyncApiAction,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                                 TextButton(
                                     onClick = onClearDropdownCache,
                                     modifier = Modifier.testTag("lookup_clear_cache_button")
@@ -439,8 +459,13 @@ fun NativeLookupScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (!uiState.errorMessage.isNullOrBlank()) {
-                                    TextButton(onClick = onReloadPage) {
-                                        Text(strings.retryConnection)
+                                    Row {
+                                        TextButton(onClick = onResyncApi) {
+                                            Text(strings.resyncApiAction)
+                                        }
+                                        TextButton(onClick = onReloadPage) {
+                                            Text(strings.retryConnection)
+                                        }
                                     }
                                 }
                             }

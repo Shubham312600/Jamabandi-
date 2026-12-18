@@ -663,6 +663,7 @@ private fun CategoryServicesBlock(
                         icon = icon,
                         accentColor = MaterialTheme.colorScheme.primary,
                         containerTint = MaterialTheme.colorScheme.primaryContainer,
+                        priorityBadge = if (mod.isHighestPriority) strings.priorityFastestBadge else null,
                         tag = "service_card_${mod.id}",
                         onClick = { onClickModule(mod) },
                         modifier = Modifier.weight(1f)
@@ -701,6 +702,7 @@ private fun ServiceActionCard(
     icon: ImageVector,
     accentColor: Color,
     containerTint: Color,
+    priorityBadge: String?,
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -709,7 +711,10 @@ private fun ServiceActionCard(
         onClick = onClick,
         modifier = modifier.testTag(tag),
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(
+            width = if (priorityBadge != null) 1.5.dp else 1.dp,
+            color = if (priorityBadge != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
         colors = CardDefaults.outlinedCardColors(
             containerColor = MaterialTheme.colorScheme.surface
         )
@@ -720,19 +725,39 @@ private fun ServiceActionCard(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(containerTint),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(containerTint),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                if (priorityBadge != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = priorityBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(

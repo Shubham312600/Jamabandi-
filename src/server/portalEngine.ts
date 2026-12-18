@@ -23,6 +23,9 @@ const ALLOWED_PORTAL_HOSTS = new Set([
 ]);
 
 export const PORTAL_HOME_URL = 'https://jamabandi.nic.in/DefaultPages/Default.aspx';
+export const PORTAL_NAKAL_URL = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
+
+const WARM_NAKAL_TTL_MS = 45_000;
 
 const DESKTOP_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -41,6 +44,70 @@ export interface SessionRecord {
   lastToken: string;
   lastRefreshedAtMillis: number;
   updatedAt: number;
+  warmNakalPage?: { fetchedAt: number; page: NativePortalPage } | null;
+  warmNakalInFlight?: Promise<NativePortalPage> | null;
+  activeControllers: Set<AbortController>;
+}
+
+export class PortalErrorPageError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'PortalErrorPageError';
+  }
+}
+
+export function isNakalPriorityUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  const lower = rawUrl.toLowerCase();
+  return lower.includes('nakalrecord') || (lower.includes('nakal') && !lower.includes('verif'));
+}
+
+export function isPortalErrorUrlPath(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  const lower = rawUrl.toLowerCase();
+  return (
+    lower.includes('/errorpage') ||
+    lower.includes('/error.aspx') ||
+    lower.includes('/customerror') ||
+    lower.includes('aspxerrorpath=')
+  );
+}
+
+export function isPortalErrorPage($: cheerio.CheerioAPI, currentUrl: string): boolean {
+  if (isPortalErrorUrlPath(currentUrl)) return true;
+  const title = $('title').text().replace(/\s+/g, ' ').trim().toLowerCase();
+  if (
+    title === 'error page' ||
+    title.includes('error page') ||
+    title.includes('runtime error') ||
+    title.includes('server error') ||
+    title.includes('session expired') ||
+    title.includes('service unavailable') ||
+    title.includes('404 - file')
+  ) {
+    return true;
+  }
+  const bodyText = ($('body').text() || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const hasErrorCue =
+    bodyText.includes("server error in '/' application") ||
+    bodyText.includes('an error has occurred') ||
+    bodyText.includes('unexpected error occurred') ||
+    bodyText.includes('session has expired') ||
+    bodyText.includes('customerror');
+  if (!hasErrorCue && !title.includes('error')) return false;
+
+  const hasInteractiveControls =
+    $('select, input[type="submit" i], button[type="submit" i]').length > 0;
+  let hasDataTable = false;
+  $('table').each((_, el) => {
+    const t = $(el);
+    if (t.find('table, select').length === 0 && t.find('tr').length >= 2) {
+      hasDataTable = true;
+      return false;
+    }
+    return undefined;
+  });
+  return !hasInteractiveControls && !hasDataTable;
 }
 
 const sessions = new Map<string, SessionRecord>();
@@ -77,6 +144,9 @@ export function getOrCreateSession(sessionId?: string): { id: string; session: S
       lastToken: nextCaptchaToken(),
       lastRefreshedAtMillis: now,
       updatedAt: now,
+      warmNakalPage: null,
+      warmNakalInFlight: null,
+      activeControllers: new Set<AbortController>(),
     };
     sessions.set(cleanId, session);
   } else {
@@ -102,7 +172,21 @@ export function recordSessionTokenRefresh(session: SessionRecord, token?: string
   return buildTokenState(session);
 }
 
+export function abortSessionRequests(session: SessionRecord): void {
+  for (const ctrl of session.activeControllers) {
+    try {
+      ctrl.abort();
+    } catch {
+      // Ignore abort errors on completed controllers
+    }
+  }
+  session.activeControllers.clear();
+}
+
 export function resetSessionTokens(session: SessionRecord): CaptchaTokenState {
+  abortSessionRequests(session);
+  session.warmNakalPage = null;
+  session.warmNakalInFlight = null;
   session.cookies = [];
   session.lastToken = nextCaptchaToken();
   session.refreshCount += 1;
@@ -219,9 +303,11 @@ async function fetchWithTimeout(
   urlStr: string,
   init: RequestInit,
   timeoutMs = 7000,
+  session?: SessionRecord,
 ): Promise<Response> {
   const safeUrl = validatePortalUrl(urlStr);
   const controller = new AbortController();
+  session?.activeControllers.add(controller);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(safeUrl, {
@@ -239,6 +325,7 @@ async function fetchWithTimeout(
     throw err;
   } finally {
     clearTimeout(timer);
+    session?.activeControllers.delete(controller);
   }
 }
 
@@ -325,30 +412,16 @@ export async function fetchLivePortalMenu(): Promise<{
   }
 }
 
-export async function fetchLiveFormPage(
+async function performFormPageGet(
   session: SessionRecord,
-  targetUrl: string,
+  safeUrl: string,
+  timeoutMs: number,
 ): Promise<NativePortalPage> {
   const start = Date.now();
-  const safeUrl = validatePortalUrl(targetUrl);
-  const cookieHeader = cookieHeaderForUrl(session, safeUrl);
-  let res = await fetchWithTimeout(
-    safeUrl,
-    {
-      method: 'GET',
-      headers: {
-        'User-Agent': DESKTOP_USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-        'Upgrade-Insecure-Requests': '1',
-        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-      },
-    },
-    7000,
-  );
-  if (res.status === 404 && !safeUrl.toLowerCase().endsWith('.aspx')) {
-    res = await fetchWithTimeout(
-      validatePortalUrl(`${safeUrl}.aspx`),
+  const doGet = async (urlToFetch: string) => {
+    const cookieHeader = cookieHeaderForUrl(session, urlToFetch);
+    let res = await fetchWithTimeout(
+      urlToFetch,
       {
         method: 'GET',
         headers: {
@@ -359,21 +432,130 @@ export async function fetchLiveFormPage(
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
       },
-      7000,
+      timeoutMs,
+      session,
     );
+    if (res.status === 404 && !urlToFetch.toLowerCase().endsWith('.aspx')) {
+      res = await fetchWithTimeout(
+        validatePortalUrl(`${urlToFetch}.aspx`),
+        {
+          method: 'GET',
+          headers: {
+            'User-Agent': DESKTOP_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Upgrade-Insecure-Requests': '1',
+            ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          },
+        },
+        timeoutMs,
+        session,
+      );
+    }
+    saveSetCookies(session, res.url || urlToFetch, res.headers);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const html = await res.text();
+    const finalUrl = res.url || urlToFetch;
+    return { html, finalUrl };
+  };
+
+  let { html, finalUrl } = await doGet(safeUrl);
+  let $ = cheerio.load(html);
+  if (isPortalErrorPage($, finalUrl)) {
+    // Auto-recover once from ASP.NET Error Page by clearing stale cookies
+    session.cookies = [];
+    const retried = await doGet(safeUrl);
+    html = retried.html;
+    finalUrl = retried.finalUrl;
+    $ = cheerio.load(html);
+    if (isPortalErrorPage($, finalUrl)) {
+      throw new PortalErrorPageError(
+        'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
+      );
+    }
   }
-  saveSetCookies(session, res.url || safeUrl, res.headers);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-  const html = await res.text();
-  const finalUrl = res.url || safeUrl;
   const elapsed = Math.max(1, Date.now() - start);
   return parseHtmlToPage(session, html, finalUrl, elapsed, true);
 }
 
-export async function submitLivePostBack(
+export async function warmupNakalForSession(session: SessionRecord): Promise<void> {
+  if (
+    session.warmNakalPage &&
+    Date.now() - session.warmNakalPage.fetchedAt <= WARM_NAKAL_TTL_MS &&
+    session.cookies.length > 0
+  ) {
+    return;
+  }
+  if (session.warmNakalInFlight) return;
+  const promise = performFormPageGet(session, PORTAL_NAKAL_URL, 5500)
+    .then((page) => {
+      if (page.selectFields.length > 0 || page.textFields.length > 0 || page.submitButtons.length > 0) {
+        session.warmNakalPage = { fetchedAt: Date.now(), page };
+      }
+      return page;
+    })
+    .finally(() => {
+      if (session.warmNakalInFlight === promise) {
+        session.warmNakalInFlight = null;
+      }
+    });
+  session.warmNakalInFlight = promise;
+  try {
+    await promise;
+  } catch {
+    // Non-blocking background warm-up silently yields to foreground requests
+  }
+}
+
+export async function fetchLiveFormPage(
   session: SessionRecord,
+  targetUrl: string,
+  options?: { forceFresh?: boolean },
+): Promise<NativePortalPage> {
+  const cleanTarget = isPortalErrorUrlPath(targetUrl) ? PORTAL_NAKAL_URL : targetUrl;
+  const safeUrl = validatePortalUrl(cleanTarget);
+  const priorityNakal = isNakalPriorityUrl(safeUrl);
+
+  if (priorityNakal) {
+    if (!options?.forceFresh) {
+      const warm = session.warmNakalPage;
+      if (warm && Date.now() - warm.fetchedAt <= WARM_NAKAL_TTL_MS && session.cookies.length > 0) {
+        session.warmNakalPage = null;
+        return warm.page;
+      }
+      if (session.warmNakalInFlight) {
+        try {
+          const awaited = await session.warmNakalInFlight;
+          session.warmNakalPage = null;
+          return awaited;
+        } catch {
+          // Fall through to foreground priority fetch
+        }
+      }
+    } else {
+      session.warmNakalPage = null;
+    }
+  }
+
+  return performFormPageGet(session, safeUrl, priorityNakal ? 5500 : 6500);
+}
+
+export async function resyncPortalSession(
+  session: SessionRecord,
+  targetUrl: string,
+): Promise<{ page: NativePortalPage; tokenState: CaptchaTokenState }> {
+  resetSessionTokens(session);
+  const cleanTarget = isPortalErrorUrlPath(targetUrl) ? PORTAL_NAKAL_URL : targetUrl;
+  const page = await fetchLiveFormPage(session, cleanTarget, { forceFresh: true });
+  return {
+    page,
+    tokenState: buildTokenState(session),
+  };
+}
+
+function buildPostBackBody(
   page: NativePortalPage,
   params: {
     eventTarget: string;
@@ -382,13 +564,9 @@ export async function submitLivePostBack(
     radioValues: Record<string, string>;
     textValues: Record<string, string>;
     submitButton?: FormSubmitButton | null;
-    fetchCaptchaImage?: boolean;
   },
-): Promise<NativePortalPage> {
-  const start = Date.now();
-  const postUrl = validatePortalUrl(page.formActionUrl || page.currentUrl);
+): URLSearchParams {
   const body = new URLSearchParams();
-
   for (const [k, v] of Object.entries(page.hiddenFields)) {
     if (k === '__EVENTTARGET') {
       body.set(k, params.eventTarget);
@@ -416,34 +594,106 @@ export async function submitLivePostBack(
   if (params.submitButton && !params.submitButton.isPostBackLink && params.submitButton.name) {
     body.set(params.submitButton.name, params.submitButton.value);
   }
+  return body;
+}
 
-  const origin = new URL(page.currentUrl).origin;
-  const cookieHeader = cookieHeaderForUrl(session, postUrl);
-  const res = await fetchWithTimeout(
-    postUrl,
-    {
-      method: 'POST',
-      headers: {
-        'User-Agent': DESKTOP_USER_AGENT,
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Referer: page.currentUrl,
-        Origin: origin,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-      },
-      body: body.toString(),
-    },
-    8000,
+export async function submitLivePostBack(
+  session: SessionRecord,
+  page: NativePortalPage,
+  params: {
+    eventTarget: string;
+    eventArgument: string;
+    selectValues: Record<string, string>;
+    radioValues: Record<string, string>;
+    textValues: Record<string, string>;
+    submitButton?: FormSubmitButton | null;
+    fetchCaptchaImage?: boolean;
+    sourceModuleUrl?: string;
+  },
+): Promise<NativePortalPage> {
+  const start = Date.now();
+  const canonicalUrl = validatePortalUrl(
+    isPortalErrorUrlPath(params.sourceModuleUrl)
+      ? PORTAL_NAKAL_URL
+      : params.sourceModuleUrl || (isPortalErrorUrlPath(page.currentUrl) ? PORTAL_NAKAL_URL : page.currentUrl),
   );
-  saveSetCookies(session, res.url || postUrl, res.headers);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+  const priorityNakal = isNakalPriorityUrl(canonicalUrl) || isNakalPriorityUrl(page.currentUrl);
+  const timeoutMs = priorityNakal ? 6500 : 8000;
+
+  const executeSinglePost = async (basePage: NativePortalPage) => {
+    const postTarget = isPortalErrorUrlPath(basePage.formActionUrl)
+      ? canonicalUrl
+      : basePage.formActionUrl || canonicalUrl;
+    const postUrl = validatePortalUrl(postTarget);
+    const referer = isPortalErrorUrlPath(basePage.currentUrl) ? canonicalUrl : basePage.currentUrl;
+    const body = buildPostBackBody(basePage, params);
+    const origin = new URL(referer).origin;
+    const cookieHeader = cookieHeaderForUrl(session, postUrl);
+    const res = await fetchWithTimeout(
+      postUrl,
+      {
+        method: 'POST',
+        headers: {
+          'User-Agent': DESKTOP_USER_AGENT,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: referer,
+          Origin: origin,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
+        body: body.toString(),
+      },
+      timeoutMs,
+      session,
+    );
+    saveSetCookies(session, res.url || postUrl, res.headers);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const html = await res.text();
+    const finalUrl = res.url || postUrl;
+    return { html, finalUrl };
+  };
+
+  let postResult: { html: string; finalUrl: string } | null = null;
+  let needsReplay = false;
+  try {
+    postResult = await executeSinglePost(page);
+    const $check = cheerio.load(postResult.html);
+    const droppedViewState =
+      Boolean(page.hiddenFields.__VIEWSTATE) && $check('input[name="__VIEWSTATE"]').length === 0;
+    if (isPortalErrorPage($check, postResult.finalUrl) || $check('form').length === 0 || droppedViewState) {
+      needsReplay = true;
+    }
+  } catch (err) {
+    if (err instanceof Error && /timed out|http 5\d\d/i.test(err.message)) {
+      needsReplay = true;
+    } else {
+      throw err;
+    }
   }
-  const html = await res.text();
-  const finalUrl = res.url || postUrl;
+
+  if (needsReplay) {
+    session.cookies = [];
+    const freshBase = await performFormPageGet(session, canonicalUrl, timeoutMs);
+    postResult = await executeSinglePost(freshBase);
+    const $replayed = cheerio.load(postResult.html);
+    if (isPortalErrorPage($replayed, postResult.finalUrl)) {
+      throw new PortalErrorPageError(
+        'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
+      );
+    }
+  }
+
   const elapsed = Math.max(1, Date.now() - start);
-  return parseHtmlToPage(session, html, finalUrl, elapsed, Boolean(params.fetchCaptchaImage));
+  return parseHtmlToPage(
+    session,
+    postResult!.html,
+    postResult!.finalUrl,
+    elapsed,
+    Boolean(params.fetchCaptchaImage),
+  );
 }
 
 const SAFE_IMAGE_MIMES = new Set([
@@ -539,11 +789,18 @@ export async function parseHtmlToPage(
   fetchCaptchaImage: boolean,
 ): Promise<NativePortalPage> {
   const $ = cheerio.load(html);
+  if (isPortalErrorPage($, currentUrl)) {
+    throw new PortalErrorPageError(
+      'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
+    );
+  }
   const pageTitle = $('title').text().trim() || 'Jamabandi Haryana';
 
   const form = $('form#aspnetForm, form#form1, form[method="post"], form[method="POST"], form').first();
   const formActionAttr = form.attr('action');
-  const formActionUrl = resolveAbsUrl(currentUrl, formActionAttr) || currentUrl;
+  const resolvedAction = resolveAbsUrl(currentUrl, formActionAttr);
+  const formActionUrl =
+    resolvedAction && !isPortalErrorUrlPath(resolvedAction) ? resolvedAction : currentUrl;
   const scope = form.length ? form : $('body');
 
   const hiddenFields: Record<string, string> = {};

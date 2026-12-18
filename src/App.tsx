@@ -10,7 +10,12 @@ import { PortalScreen } from './screens/PortalScreen.tsx';
 import { VaultScreen } from './screens/VaultScreen.tsx';
 import { StampDutyScreen } from './screens/StampDutyScreen.tsx';
 import { GuideScreen } from './screens/GuideScreen.tsx';
-import { getModuleMeta, PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
+import {
+  getModuleMeta,
+  isErrorPageUrl,
+  PORTAL_HOME_URL,
+  resolvePortalUrl,
+} from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
 import type {
   CaptchaTokenState,
@@ -237,9 +242,11 @@ export function App() {
   );
 
   const loadLookupModule = useCallback(
-    async (sectionId: PortalSectionId, explicitUrl?: string) => {
+    async (sectionId: PortalSectionId, explicitUrl?: string, forceFresh = false) => {
       const seq = ++requestSeqRef.current;
-      const targetUrl = explicitUrl || resolvePortalUrl(sectionId, discoveredMenu);
+      const canonicalUrl = resolvePortalUrl(sectionId, discoveredMenu);
+      const targetUrl =
+        explicitUrl && !isErrorPageUrl(explicitUrl) ? explicitUrl : canonicalUrl;
       setLookupSection(sectionId);
       setIsLookupLoading(true);
       setLookupError(null);
@@ -247,7 +254,7 @@ export function App() {
         const res = await fetch('/api/portal/page', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: targetUrl, sessionId }),
+          body: JSON.stringify({ url: targetUrl, sessionId, forceFresh }),
         });
         const data = (await res.json()) as PortalPageResponse & { error?: string };
         if (seq !== requestSeqRef.current) return;
@@ -275,6 +282,60 @@ export function App() {
     },
     [applyServerPage, discoveredMenu, sessionId, strings.lookupErrorTitle],
   );
+
+  const handleResyncApi = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+    const targetUrl = resolvePortalUrl(lookupSection, discoveredMenu);
+    setIsLookupLoading(true);
+    setIsPostingBack(false);
+    setLookupError(null);
+    try {
+      const res = await fetch('/api/portal/resync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl, sessionId }),
+      });
+      const data = (await res.json()) as PortalPageResponse & { error?: string };
+      if (seq !== requestSeqRef.current) return;
+      if (data.tokenState) {
+        setTokenState(data.tokenState);
+      }
+      timerAnchorRef.current = Date.now();
+      setShowTokenRefreshPopup(false);
+      if (prefs.syncTokenTimerSeconds > 0) {
+        setSyncTokenRemainingSeconds(prefs.syncTokenTimerSeconds);
+      }
+      if (!res.ok || !data.reachable || !data.page) {
+        setLookupPage(null);
+        setSelectValues({});
+        setRadioValues({});
+        setTextValues({});
+        const errMsg = data.errorMessage || data.error || strings.lookupErrorTitle;
+        setLookupError(errMsg);
+        return;
+      }
+      applyServerPage(data.page, data.tokenState, { resetTimer: true });
+      showToast(`${strings.resyncApiSuccessToast} (${data.tokenState.token})`);
+    } catch (err) {
+      if (seq !== requestSeqRef.current) return;
+      setLookupPage(null);
+      const errMsg = err instanceof Error ? err.message : strings.lookupErrorTitle;
+      setLookupError(errMsg);
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setIsLookupLoading(false);
+      }
+    }
+  }, [
+    applyServerPage,
+    discoveredMenu,
+    lookupSection,
+    prefs.syncTokenTimerSeconds,
+    sessionId,
+    showToast,
+    strings.lookupErrorTitle,
+    strings.resyncApiSuccessToast,
+  ]);
 
   const handleSelectTab = useCallback(
     (tab: WebTab) => {
@@ -344,6 +405,7 @@ export function App() {
           radioValues,
           textValues,
           fetchCaptchaImage: false,
+          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
         }),
       });
       const data = (await res.json()) as PortalPageResponse & { error?: string };
@@ -382,6 +444,7 @@ export function App() {
           selectValues,
           radioValues: updatedRadios,
           textValues,
+          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
         }),
       });
       const data = (await res.json()) as PortalPageResponse & { error?: string };
@@ -484,7 +547,7 @@ export function App() {
       }
       showToast(`${strings.sessionTokenResetToast} (${data.tokenState.token})`);
       if (activeTab === 'lookup' || lookupPage) {
-        await loadLookupModule(lookupSection);
+        await loadLookupModule(lookupSection, undefined, true);
       }
     } catch {
       showToast(strings.saveErrorToast);
@@ -510,6 +573,7 @@ export function App() {
           textValues,
           submitButton: button,
           fetchCaptchaImage: true,
+          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
         }),
       });
       const data = (await res.json()) as PortalPageResponse & { error?: string };
@@ -694,7 +758,8 @@ export function App() {
             wideTableView={prefs.desktopViewport}
             presets={presets}
             onSelectModule={(id) => void loadLookupModule(id)}
-            onReloadPage={() => void loadLookupModule(lookupSection)}
+            onReloadPage={() => void loadLookupModule(lookupSection, undefined, true)}
+            onResyncApi={() => void handleResyncApi()}
             onSelectDropdownChange={(f, val) => void handleSelectDropdownChange(f, val)}
             onSelectRadioChange={(g, opt) => void handleSelectRadioChange(g, opt)}
             onTextChange={(name, val) => setTextValues((p) => ({ ...p, [name]: val }))}

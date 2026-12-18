@@ -7,12 +7,23 @@ import {
   formatCountdownMmSs,
   sanitizeDecimalInput,
 } from './calculator.ts';
-import { resolvePortalUrl } from '../data/catalog.ts';
+import * as cheerio from 'cheerio';
+import {
+  isErrorPageUrl,
+  PORTAL_MODULES,
+  PORTAL_NAKAL_URL,
+  resolvePortalUrl,
+} from '../data/catalog.ts';
 import { stringsFor } from '../i18n/strings.ts';
 import {
+  fetchLiveFormPage,
   getOrCreateSession,
+  isNakalPriorityUrl,
   isOfficialMenuUrl,
+  isPortalErrorPage,
   parseHtmlToPage,
+  PortalErrorPageError,
+  resyncPortalSession,
   validatePortalUrl,
 } from '../server/portalEngine.ts';
 import { loadPlotPresets } from './storage.ts';
@@ -204,5 +215,86 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
     assert.equal(parsed.tables[0].rows[0][1], '14//2');
     assert.equal(parsed.actionLinks.length, 1);
     assert.equal(parsed.actionLinks[0].url, 'https://jamabandi.nic.in/reports/NakalCopy.pdf');
+  });
+
+  it('gives Jamabandi Nakal highest priority and filters out ErrorPage URLs', () => {
+    assert.equal(PORTAL_MODULES[0].id, 'nakal');
+    assert.equal(PORTAL_MODULES[0].isHighestPriority, true);
+    assert.equal(isNakalPriorityUrl(PORTAL_NAKAL_URL), true);
+    assert.equal(
+      isNakalPriorityUrl('https://jamabandi.nic.in/land%20records/NakalVerification'),
+      false,
+    );
+
+    assert.equal(isErrorPageUrl('https://jamabandi.nic.in/ErrorPage.aspx'), true);
+    assert.equal(isErrorPageUrl('https://jamabandi.nic.in/land%20records/NakalRecord.aspx'), false);
+
+    const resolved = resolvePortalUrl('nakal', [
+      { title: 'Jamabandi Nakal for Checking', url: 'https://jamabandi.nic.in/ErrorPage.aspx' },
+    ]);
+    assert.equal(resolved, PORTAL_NAKAL_URL);
+  });
+
+  it('rejects ASP.NET Error Page HTML and serves warm Nakal cache on fast path', async () => {
+    const errorHtml = `
+      <html>
+        <head><title>Error Page</title></head>
+        <body><div>An unexpected error occurred on jamabandi.nic.in.</div></body>
+      </html>
+    `;
+    const $err = cheerio.load(errorHtml);
+    assert.equal(isPortalErrorPage($err, 'https://jamabandi.nic.in/ErrorPage.aspx'), true);
+    assert.equal(isPortalErrorPage($err, PORTAL_NAKAL_URL), true);
+
+    const { session } = getOrCreateSession('test-priority-nakal-session');
+    await assert.rejects(
+      () => parseHtmlToPage(session, errorHtml, PORTAL_NAKAL_URL, 10, false),
+      (err: unknown) => err instanceof PortalErrorPageError,
+    );
+
+    const warmPage = await parseHtmlToPage(
+      session,
+      '<html><head><title>Jamabandi Nakal</title></head><body><form><select name="ddlDist"><option value="01">Ambala</option></select></form></body></html>',
+      PORTAL_NAKAL_URL,
+      12,
+      false,
+    );
+    session.cookies = [
+      {
+        name: 'ASP.NET_SessionId',
+        value: 'warm123',
+        domain: 'jamabandi.nic.in',
+        path: '/',
+        expiresAt: 0,
+      },
+    ];
+    session.warmNakalPage = { fetchedAt: Date.now(), page: warmPage };
+
+    const servedFromWarm = await fetchLiveFormPage(session, PORTAL_NAKAL_URL);
+    assert.equal(servedFromWarm.pageTitle, 'Jamabandi Nakal');
+    assert.equal(servedFromWarm.selectFields[0].name, 'ddlDist');
+    assert.equal(session.warmNakalPage, null);
+
+    // Calling resyncPortalSession resets cookies even if target fetch fails afterward
+    session.cookies = [
+      {
+        name: 'ASP.NET_SessionId',
+        value: 'stale999',
+        domain: 'jamabandi.nic.in',
+        path: '/',
+        expiresAt: 0,
+      },
+    ];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(errorHtml, { status: 200 });
+    try {
+      await assert.rejects(
+        () => resyncPortalSession(session, 'https://jamabandi.nic.in/ErrorPage.aspx'),
+        (err: unknown) => err instanceof PortalErrorPageError,
+      );
+      assert.equal(session.cookies.length, 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
