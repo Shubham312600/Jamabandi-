@@ -5,16 +5,14 @@ import type { FormSubmitButton, NativePortalPage } from './src/shared/types.ts';
 import {
   buildTokenState,
   fetchCaptchaImageAsDataUrl,
-  fetchLiveEmbedFrame,
-  fetchLiveFormPage,
-  fetchLivePortalAsset,
+  fetchLiveFormPageResilient,
   fetchLivePortalMenu,
   getOrCreateSession,
+  getPortalResilienceStatus,
   nextCaptchaToken,
   PORTAL_HOME_URL,
   PORTAL_NAKAL_URL,
   recordSessionTokenRefresh,
-  renderFrameUnavailableHtml,
   resetSessionTokens,
   resyncPortalSession,
   submitLivePostBack,
@@ -45,6 +43,11 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'jamabandi-companion', timestamp: Date.now() });
 });
 
+// Traffic resilience & circuit breaker status endpoint
+app.get('/api/portal/status', (_req, res) => {
+  res.json(getPortalResilienceStatus());
+});
+
 // Initialize or retrieve real server session token state + pre-warm highest-priority Jamabandi Nakal
 app.get('/api/portal/session', (req, res) => {
   const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
@@ -56,31 +59,39 @@ app.get('/api/portal/session', (req, res) => {
   });
 });
 
-// Live menu discovery from jamabandi.nic.in (no fabricated fallback links)
+// Live menu discovery from jamabandi.nic.in (with resilient stale-while-error fallback)
 app.get('/api/portal/menu', async (_req, res) => {
   const result = await fetchLivePortalMenu();
   if (result.reachable && result.links.length > 0) {
     res.json({
       reachable: true,
       links: result.links,
+      resilience: result.resilience,
     });
     return;
   }
   res.json({
     reachable: false,
-    links: [],
+    links: result.links,
+    resilience: result.resilience,
     errorMessage:
       result.errorMessage ||
       'jamabandi.nic.in is currently unreachable from this network. Check your connection or open the official service links below.',
   });
 });
 
-// Load an ASP.NET portal page directly from jamabandi.nic.in
+// Load an ASP.NET portal page directly from jamabandi.nic.in (with failover, backoff & snapshot cache)
 app.post('/api/portal/page', async (req, res) => {
-  const { url = PORTAL_HOME_URL, sessionId, forceFresh = false } = (req.body || {}) as {
+  const {
+    url = PORTAL_HOME_URL,
+    sessionId,
+    forceFresh = false,
+    allowStaleCache = true,
+  } = (req.body || {}) as {
     url?: string;
     sessionId?: string;
     forceFresh?: boolean;
+    allowStaleCache?: boolean;
   };
   const { id, session } = getOrCreateSession(sessionId);
 
@@ -93,12 +104,17 @@ app.post('/api/portal/page', async (req, res) => {
   }
 
   try {
-    const page = await fetchLiveFormPage(session, safeUrl, { forceFresh: Boolean(forceFresh) });
+    const result = await fetchLiveFormPageResilient(session, safeUrl, {
+      forceFresh: Boolean(forceFresh),
+      allowStaleCache: Boolean(allowStaleCache),
+    });
     res.json({
-      reachable: true,
+      reachable: result.reachable,
       sessionId: id,
-      page,
+      page: result.page,
       tokenState: buildTokenState(session),
+      resilience: result.resilience,
+      ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
     });
   } catch (err) {
     res.json({
@@ -114,7 +130,7 @@ app.post('/api/portal/page', async (req, res) => {
   }
 });
 
-// Force hard API resync: abort stale requests, reset cookies & token, and reload canonical URL cleanly
+// Force hard API resync: abort stale requests, reset cookies & token, bypass circuit cooldown cleanly
 app.post('/api/portal/resync', async (req, res) => {
   const { url = PORTAL_NAKAL_URL, sessionId } = (req.body || {}) as {
     url?: string;
@@ -131,12 +147,13 @@ app.post('/api/portal/resync', async (req, res) => {
   }
 
   try {
-    const { page, tokenState } = await resyncPortalSession(session, safeUrl);
+    const { page, tokenState, resilience } = await resyncPortalSession(session, safeUrl);
     res.json({
       reachable: true,
       sessionId: id,
       page,
       tokenState,
+      resilience,
     });
   } catch (err) {
     res.json({
@@ -325,120 +342,6 @@ app.post('/api/portal/reset-session', (req, res) => {
   const { id, session } = getOrCreateSession(sessionId);
   const tokenState = resetSessionTokens(session);
   res.json({ sessionId: id, tokenState });
-});
-
-// Embedded web portal frame proxy (strips frame-blocking headers and rewrites portal links/forms)
-async function handlePortalFrameRequest(req: express.Request, res: express.Response) {
-  const rawUrl = typeof req.query.url === 'string' && req.query.url.trim()
-    ? req.query.url.trim()
-    : PORTAL_HOME_URL;
-  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
-  const lang = req.query.lang === 'hi' ? 'hi' : 'en';
-  const theme = req.query.theme === 'dark' ? 'dark' : 'light';
-  const { id, session } = getOrCreateSession(sessionId);
-
-  let safeUrl: string;
-  try {
-    safeUrl = validatePortalUrl(rawUrl);
-  } catch (err) {
-    res.status(400).type('text/plain').send(err instanceof Error ? err.message : 'Invalid portal URL');
-    return;
-  }
-
-  // Forward extra query parameters from rewritten GET forms to the upstream target URL
-  if (req.method === 'GET') {
-    const parsedTarget = new URL(safeUrl);
-    for (const [k, v] of Object.entries(req.query)) {
-      if (k === 'url' || k === 'sessionId' || k === '_r' || k === 'lang' || k === 'theme') continue;
-      if (typeof v === 'string') {
-        parsedTarget.searchParams.set(k, v);
-      }
-    }
-    safeUrl = validatePortalUrl(parsedTarget.toString());
-  }
-
-  let encodedBody: string | undefined;
-  if (req.method === 'POST' && req.body && typeof req.body === 'object') {
-    const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(req.body as Record<string, unknown>)) {
-      if (typeof v === 'string') {
-        params.append(k, v);
-      } else if (Array.isArray(v)) {
-        for (const item of v) {
-          if (typeof item === 'string') params.append(k, item);
-        }
-      }
-    }
-    encodedBody = params.toString();
-  }
-
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
-
-  const extraHeaders: Record<string, string> = {};
-  const msAjax = req.get('x-microsoftajax');
-  const reqWith = req.get('x-requested-with');
-  if (msAjax) extraHeaders['X-MicrosoftAjax'] = msAjax;
-  if (reqWith) extraHeaders['X-Requested-With'] = reqWith;
-
-  try {
-    const result = await fetchLiveEmbedFrame({
-      session,
-      sessionId: id,
-      targetUrl: safeUrl,
-      method: req.method === 'POST' ? 'POST' : 'GET',
-      body: encodedBody,
-      extraHeaders,
-    });
-    res.status(200).type(result.contentType).send(result.body);
-  } catch (err) {
-    const msg =
-      err instanceof Error
-        ? err.message
-        : 'Unable to reach jamabandi.nic.in from this server network.';
-    const fallbackHtml = renderFrameUnavailableHtml({
-      targetUrl: safeUrl,
-      sessionId: id,
-      errorMessage: msg,
-      lang,
-      theme,
-    });
-    res.status(200).type('text/html; charset=utf-8').send(fallbackHtml);
-  }
-}
-
-app.get('/api/portal/frame', handlePortalFrameRequest);
-app.post(
-  '/api/portal/frame',
-  express.urlencoded({ extended: false, limit: '2mb', parameterLimit: 5000 }),
-  handlePortalFrameRequest,
-);
-
-// Embedded portal static asset proxy (CSS, JS, images, fonts, PDFs from allowlisted hosts)
-app.get('/api/portal/asset', async (req, res) => {
-  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
-  if (!rawUrl) {
-    res.status(400).end();
-    return;
-  }
-
-  let safeUrl: string;
-  try {
-    safeUrl = validatePortalUrl(rawUrl);
-  } catch {
-    res.status(400).end();
-    return;
-  }
-
-  const { session } = getOrCreateSession(sessionId);
-  try {
-    const asset = await fetchLivePortalAsset(session, safeUrl);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.status(200).type(asset.contentType).send(asset.buffer);
-  } catch {
-    res.status(502).end();
-  }
 });
 
 async function startServer() {

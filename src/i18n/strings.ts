@@ -196,6 +196,32 @@ export interface AppStrings {
   glossaryTitle: string;
   glossaryTerms: GlossaryTerm[];
   officialSourceLabel: string;
+  // Traffic-Resilient Fetching & Auto-Retry Queue
+  resilienceLiveReady: string;
+  resilienceFailoverPrefix: string;
+  resilienceSnapshotTitle: string;
+  resilienceSnapshotBody: string;
+  resilienceSnapshotReadOnlyHint: string;
+  resilienceSnapshotBadge: string;
+  resilienceQueueBtn: string;
+  resilienceStopQueueBtn: string;
+  resilienceQueueActiveTitle: string;
+  resilienceQueuePausedTitle: string;
+  resilienceQueueFailedTitle: string;
+  resilienceQueueNextIn: string;
+  resilienceQueueAttemptPrefix: string;
+  resilienceQueueTryNow: string;
+  resilienceQueuePause: string;
+  resilienceQueueResume: string;
+  resilienceQueueCancel: string;
+  resilienceQueueRecoveredToast: string;
+  resilienceQueueStartedToast: string;
+  resilienceCircuitOpenNote: string;
+  resilienceMenuSnapshotNote: string;
+  resilienceFallbackSettingTitle: string;
+  resilienceFallbackSettingSubtitle: string;
+  resilienceAutoQueueSettingTitle: string;
+  resilienceAutoQueueSettingSubtitle: string;
 }
 
 const ENGLISH_STRINGS: AppStrings = {
@@ -494,6 +520,35 @@ const ENGLISH_STRINGS: AppStrings = {
     },
   ],
   officialSourceLabel: 'Official Portal: https://jamabandi.nic.in/',
+  resilienceLiveReady: 'Live portal connected',
+  resilienceFailoverPrefix: 'Routed via mirror',
+  resilienceSnapshotTitle: 'Traffic Protection Active • Saved Snapshot',
+  resilienceSnapshotBody:
+    'jamabandi.nic.in is busy or temporarily unreachable. Showing your last saved form snapshot so you can keep reviewing fields and dropdowns.',
+  resilienceSnapshotReadOnlyHint:
+    'Snapshot preview only — live CAPTCHA and fresh submissions unlock automatically when traffic clears.',
+  resilienceSnapshotBadge: 'Saved snapshot',
+  resilienceQueueBtn: 'Auto-Retry When Online',
+  resilienceStopQueueBtn: 'Stop Auto-Retry',
+  resilienceQueueActiveTitle: 'Waiting for traffic to clear',
+  resilienceQueuePausedTitle: 'Auto-retry paused',
+  resilienceQueueFailedTitle: 'Auto-retry reached limit',
+  resilienceQueueNextIn: 'Next check in',
+  resilienceQueueAttemptPrefix: 'Attempt',
+  resilienceQueueTryNow: 'Try Now',
+  resilienceQueuePause: 'Pause',
+  resilienceQueueResume: 'Resume',
+  resilienceQueueCancel: 'Cancel',
+  resilienceQueueRecoveredToast: 'Portal is back online — fresh live form loaded',
+  resilienceQueueStartedToast: 'Queued for auto-retry when portal traffic clears',
+  resilienceCircuitOpenNote: 'Portal is overloaded right now — pausing rapid requests briefly to avoid errors.',
+  resilienceMenuSnapshotNote: 'Showing saved menu links while jamabandi.nic.in is busy.',
+  resilienceFallbackSettingTitle: 'Saved Snapshot Fallback',
+  resilienceFallbackSettingSubtitle:
+    'Display last-known-good form layouts and menu links if jamabandi.nic.in is down due to traffic',
+  resilienceAutoQueueSettingTitle: 'Auto-Queue on High Traffic',
+  resilienceAutoQueueSettingSubtitle:
+    'Automatically queue a gentle background retry when the portal times out or returns busy errors',
 };
 
 const HINDI_STRINGS: AppStrings = {
@@ -783,6 +838,35 @@ const HINDI_STRINGS: AppStrings = {
     },
   ],
   officialSourceLabel: 'आधिकारिक पोर्टल: https://jamabandi.nic.in/',
+  resilienceLiveReady: 'लाइव पोर्टल जुड़ा हुआ है',
+  resilienceFailoverPrefix: 'मिरर सर्वर से जुड़ा',
+  resilienceSnapshotTitle: 'ट्रैफ़िक सुरक्षा सक्रिय • सेव स्नैपशॉट',
+  resilienceSnapshotBody:
+    'jamabandi.nic.in अभी व्यस्त या अस्थायी रूप से बंद है। आप फ़ील्ड और विकल्प देख सकें इसलिए आखिरी सेव फ़ॉर्म स्नैपशॉट दिखाया जा रहा है।',
+  resilienceSnapshotReadOnlyHint:
+    'यह केवल स्नैपशॉट पूर्वावलोकन है — ट्रैफ़िक सामान्य होते ही लाइव कैप्चा और सबमिट अपने आप शुरू होंगे।',
+  resilienceSnapshotBadge: 'सेव स्नैपशॉट',
+  resilienceQueueBtn: 'ऑनलाइन होते ही ऑटो-फ़ेच',
+  resilienceStopQueueBtn: 'ऑटो-रीट्राई रोकें',
+  resilienceQueueActiveTitle: 'पोर्टल ट्रैफ़िक कम होने की प्रतीक्षा',
+  resilienceQueuePausedTitle: 'ऑटो-रीट्राई रुका हुआ है',
+  resilienceQueueFailedTitle: 'ऑटो-रीट्राई सीमा पूरी हो गई',
+  resilienceQueueNextIn: 'अगला प्रयास',
+  resilienceQueueAttemptPrefix: 'प्रयास',
+  resilienceQueueTryNow: 'अभी जांचें',
+  resilienceQueuePause: 'रोकें',
+  resilienceQueueResume: 'जारी रखें',
+  resilienceQueueCancel: 'हटाएं',
+  resilienceQueueRecoveredToast: 'पोर्टल फिर से चालू है — लाइव फ़ॉर्म लोड हो गया',
+  resilienceQueueStartedToast: 'ट्रैफ़िक कम होते ही अपने आप फ़ेच करने के लिए कतार में जोड़ा गया',
+  resilienceCircuitOpenNote: 'पोर्टल पर अभी अधिक ट्रैफ़िक है — त्रुटि से बचने के लिए अनुरोधों को थोड़ी देर रोका गया है।',
+  resilienceMenuSnapshotNote: 'jamabandi.nic.in व्यस्त होने के कारण सेव मेनू लिंक दिखाए जा रहे हैं।',
+  resilienceFallbackSettingTitle: 'सेव स्नैपशॉट फ़ॉलबैक',
+  resilienceFallbackSettingSubtitle:
+    'ट्रैफ़िक के कारण पोर्टल बंद होने पर आखिरी सेव फ़ॉर्म और मेनू लिंक दिखाएं',
+  resilienceAutoQueueSettingTitle: 'अधिक ट्रैफ़िक पर ऑटो-रीट्राई',
+  resilienceAutoQueueSettingSubtitle:
+    'टाइमआउट या व्यस्त त्रुटि होने पर अपने आप सुरक्षित पृष्ठभूमि रीट्राई कतार शुरू करें',
 };
 
 export function stringsFor(language: AppLanguage): AppStrings {

@@ -148,10 +148,40 @@ export interface PlotPreset {
   createdAtMillis: number;
 }
 
+export type CircuitState = 'closed' | 'half_open' | 'open';
+
+export type FetchSource = 'live' | 'stale_cache' | 'browser_cache';
+
+export interface ResilienceMeta {
+  source: FetchSource;
+  attempts: number;
+  circuitState: CircuitState;
+  failoverHostUsed?: string | null;
+  cachedAtMillis?: number | null;
+  cacheAgeSeconds?: number | null;
+  retryAfterSeconds?: number | null;
+  isTrafficBusy?: boolean;
+  lastError?: string | null;
+}
+
+export interface PortalStatusResponse {
+  circuitState: CircuitState;
+  consecutiveFailures: number;
+  cooldownRemainingSeconds: number;
+  cachedPageCount: number;
+  cachedMenuCount: number;
+  cachedMenuAtMillis: number | null;
+  inFlightRequests: number;
+  lastLiveSuccessAtMillis: number | null;
+  lastFailureAtMillis: number | null;
+  lastFailureMessage: string | null;
+}
+
 export interface PortalMenuResponse {
   reachable: boolean;
   links: DiscoveredMenuLink[];
   errorMessage?: string;
+  resilience?: ResilienceMeta;
 }
 
 export interface PortalPageResponse {
@@ -160,6 +190,7 @@ export interface PortalPageResponse {
   page: NativePortalPage | null;
   tokenState: CaptchaTokenState;
   errorMessage?: string;
+  resilience?: ResilienceMeta;
 }
 
 export interface PortalCaptchaResponse {
@@ -168,4 +199,16 @@ export interface PortalCaptchaResponse {
   captchaImageDataUrl: string | null;
   tokenState: CaptchaTokenState;
   errorMessage?: string;
+}
+
+export interface RetryQueueItem {
+  id: string;
+  sectionId: PortalSectionId;
+  url: string;
+  label: string;
+  attempts: number;
+  maxAttempts: number;
+  nextRetryAtMillis: number;
+  status: 'waiting' | 'probing' | 'paused' | 'succeeded' | 'failed';
+  lastError: string | null;
 }

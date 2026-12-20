@@ -12,8 +12,24 @@ import type {
   NativePortalPage,
   ParsedActionLink,
   ParsedResultTable,
+  PortalStatusResponse,
+  ResilienceMeta,
   SelectOption,
 } from '../shared/types.ts';
+import {
+  buildFailoverUrls,
+  isRetryableHttpStatus,
+  isTrafficBusyMessage,
+  menuCoalescer,
+  normalizeSnapshotKey,
+  pageCoalescer,
+  parseRetryAfterMs,
+  portalCircuitBreaker,
+  portalMenuSnapshotCache,
+  portalPageSnapshotCache,
+  runWithResilience,
+  sanitizePageForSnapshotCache,
+} from './resilientFetcher.ts';
 
 const ALLOWED_PORTAL_HOSTS = new Set([
   'jamabandi.nic.in',
@@ -363,62 +379,144 @@ function resolveAbsUrl(baseUrl: string, relative?: string | null): string | null
   }
 }
 
+export function getPortalResilienceStatus(): PortalStatusResponse {
+  const snap = portalCircuitBreaker.snapshot();
+  const cachedMenu = portalMenuSnapshotCache.get('menu');
+  return {
+    circuitState: snap.state,
+    consecutiveFailures: snap.consecutiveFailures,
+    cooldownRemainingSeconds: snap.cooldownRemainingSeconds,
+    cachedPageCount: portalPageSnapshotCache.size(),
+    cachedMenuCount: cachedMenu ? cachedMenu.value.length : 0,
+    cachedMenuAtMillis: cachedMenu ? cachedMenu.storedAtMillis : null,
+    inFlightRequests: menuCoalescer.activeCount + pageCoalescer.activeCount,
+    lastLiveSuccessAtMillis: snap.lastSuccessAtMillis,
+    lastFailureAtMillis: snap.lastFailureAtMillis,
+    lastFailureMessage: snap.lastFailureMessage,
+  };
+}
+
 export async function fetchLivePortalMenu(): Promise<{
   reachable: boolean;
   links: DiscoveredMenuLink[];
   errorMessage?: string;
+  resilience: ResilienceMeta;
 }> {
-  try {
-    const res = await fetchWithTimeout(
-      PORTAL_HOME_URL,
-      {
-        method: 'GET',
-        headers: {
-          'User-Agent': DESKTOP_USER_AGENT,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9',
-          'Upgrade-Insecure-Requests': '1',
+  return menuCoalescer.run('live_menu', async () => {
+    const urls = buildFailoverUrls(PORTAL_HOME_URL, validatePortalUrl);
+    try {
+      const result = await runWithResilience({
+        urls,
+        circuitBreaker: portalCircuitBreaker,
+        maxAttempts: 2,
+        baseTimeoutMs: 5000,
+        baseBackoffMs: 300,
+        maxBackoffMs: 1200,
+        executeAttempt: async (candidateUrl, timeoutMs) => {
+          const res = await fetchWithTimeout(
+            candidateUrl,
+            {
+              method: 'GET',
+              headers: {
+                'User-Agent': DESKTOP_USER_AGENT,
+                Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.9',
+                'Upgrade-Insecure-Requests': '1',
+              },
+            },
+            timeoutMs,
+          );
+          if (!res.ok) {
+            const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
+            const msg = `HTTP ${res.status}`;
+            if (isRetryableHttpStatus(res.status)) {
+              throw new Error(retryAfterMs ? `${msg} (Retry-After ${Math.ceil(retryAfterMs / 1000)}s)` : msg);
+            }
+            throw new Error(msg);
+          }
+          const html = await res.text();
+          const finalUrl = res.url || candidateUrl;
+          const $ = cheerio.load(html);
+          const seen = new Set<string>();
+          const links: DiscoveredMenuLink[] = [];
+
+          $(
+            'nav a[href], .navbar a[href], #menu a[href], .menu a[href], ul.nav a[href], header a[href], a[href]',
+          ).each((_, el) => {
+            const anchor = $(el);
+            const rawHref = (anchor.attr('href') || '').trim();
+            const title = anchor.text().replace(/\s+/g, ' ').trim();
+            if (title.length < 3 || title.length > 75) return;
+            const absUrl = resolveAbsUrl(finalUrl, rawHref);
+            if (!absUrl || !isOfficialMenuUrl(absUrl)) return;
+            if (seen.has(absUrl)) return;
+            seen.add(absUrl);
+            links.push({ title, url: absUrl });
+          });
+
+          return { value: links, retryAfterMs };
         },
-      },
-      6500,
-    );
-    if (!res.ok) {
-      return { reachable: false, links: [], errorMessage: `HTTP ${res.status}` };
+      });
+
+      if (result.value.length > 0) {
+        portalMenuSnapshotCache.set('menu', result.value);
+      }
+      return {
+        reachable: true,
+        links: result.value,
+        resilience: {
+          source: 'live' as const,
+          attempts: result.attempts,
+          circuitState: portalCircuitBreaker.snapshot().state,
+          failoverHostUsed: result.failoverHostUsed,
+          isTrafficBusy: false,
+          lastError: null,
+        },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach jamabandi.nic.in';
+      const cached = portalMenuSnapshotCache.get('menu');
+      const snap = portalCircuitBreaker.snapshot();
+      if (cached && cached.value.length > 0) {
+        return {
+          reachable: false,
+          links: cached.value,
+          errorMessage: msg,
+          resilience: {
+            source: 'stale_cache' as const,
+            attempts: 2,
+            circuitState: snap.state,
+            cachedAtMillis: cached.storedAtMillis,
+            cacheAgeSeconds: Math.max(0, Math.floor((Date.now() - cached.storedAtMillis) / 1000)),
+            isTrafficBusy: isTrafficBusyMessage(msg) || snap.state === 'open',
+            lastError: msg,
+          },
+        };
+      }
+      return {
+        reachable: false,
+        links: [],
+        errorMessage: msg,
+        resilience: {
+          source: 'live' as const,
+          attempts: 2,
+          circuitState: snap.state,
+          isTrafficBusy: isTrafficBusyMessage(msg) || snap.state === 'open',
+          lastError: msg,
+        },
+      };
     }
-    const html = await res.text();
-    const finalUrl = res.url || PORTAL_HOME_URL;
-    const $ = cheerio.load(html);
-    const seen = new Set<string>();
-    const links: DiscoveredMenuLink[] = [];
-
-    $('nav a[href], .navbar a[href], #menu a[href], .menu a[href], ul.nav a[href], header a[href], a[href]').each(
-      (_, el) => {
-        const anchor = $(el);
-        const rawHref = (anchor.attr('href') || '').trim();
-        const title = anchor.text().replace(/\s+/g, ' ').trim();
-        if (title.length < 3 || title.length > 75) return;
-        const absUrl = resolveAbsUrl(finalUrl, rawHref);
-        if (!absUrl || !isOfficialMenuUrl(absUrl)) return;
-        if (seen.has(absUrl)) return;
-        seen.add(absUrl);
-        links.push({ title, url: absUrl });
-      },
-    );
-
-    return { reachable: true, links };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to reach jamabandi.nic.in';
-    return { reachable: false, links: [], errorMessage: msg };
-  }
+  });
 }
 
 async function performFormPageGet(
   session: SessionRecord,
   safeUrl: string,
   timeoutMs: number,
-): Promise<NativePortalPage> {
+  options?: { maxAttempts?: number; forceBypassCircuit?: boolean },
+): Promise<{ page: NativePortalPage; attempts: number; failoverHostUsed: string | null }> {
   const start = Date.now();
-  const doGet = async (urlToFetch: string) => {
+  const doGet = async (urlToFetch: string, attemptTimeoutMs: number) => {
     const cookieHeader = cookieHeaderForUrl(session, urlToFetch);
     let res = await fetchWithTimeout(
       urlToFetch,
@@ -432,7 +530,7 @@ async function performFormPageGet(
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
       },
-      timeoutMs,
+      attemptTimeoutMs,
       session,
     );
     if (res.status === 404 && !urlToFetch.toLowerCase().endsWith('.aspx')) {
@@ -448,7 +546,7 @@ async function performFormPageGet(
             ...(cookieHeader ? { Cookie: cookieHeader } : {}),
           },
         },
-        timeoutMs,
+        attemptTimeoutMs,
         session,
       );
     }
@@ -461,23 +559,51 @@ async function performFormPageGet(
     return { html, finalUrl };
   };
 
-  let { html, finalUrl } = await doGet(safeUrl);
-  let $ = cheerio.load(html);
-  if (isPortalErrorPage($, finalUrl)) {
-    // Auto-recover once from ASP.NET Error Page by clearing stale cookies
-    session.cookies = [];
-    const retried = await doGet(safeUrl);
-    html = retried.html;
-    finalUrl = retried.finalUrl;
-    $ = cheerio.load(html);
-    if (isPortalErrorPage($, finalUrl)) {
-      throw new PortalErrorPageError(
-        'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
-      );
-    }
+  const urls = buildFailoverUrls(safeUrl, validatePortalUrl);
+  const res = await runWithResilience({
+    urls,
+    circuitBreaker: portalCircuitBreaker,
+    maxAttempts: options?.maxAttempts ?? 3,
+    baseTimeoutMs: timeoutMs,
+    baseBackoffMs: 350,
+    maxBackoffMs: 1800,
+    forceBypassCircuit: Boolean(options?.forceBypassCircuit),
+    executeAttempt: async (candidateUrl, attemptTimeoutMs) => {
+      let { html, finalUrl } = await doGet(candidateUrl, attemptTimeoutMs);
+      let $ = cheerio.load(html);
+      if (isPortalErrorPage($, finalUrl)) {
+        // Auto-recover once from ASP.NET Error Page by clearing stale cookies
+        session.cookies = [];
+        const retried = await doGet(candidateUrl, attemptTimeoutMs);
+        html = retried.html;
+        finalUrl = retried.finalUrl;
+        $ = cheerio.load(html);
+        if (isPortalErrorPage($, finalUrl)) {
+          throw new PortalErrorPageError(
+            'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
+          );
+        }
+      }
+      const elapsed = Math.max(1, Date.now() - start);
+      const parsed = await parseHtmlToPage(session, html, finalUrl, elapsed, true);
+      return { value: parsed };
+    },
+  });
+
+  if (
+    res.value.selectFields.length > 0 ||
+    res.value.textFields.length > 0 ||
+    res.value.submitButtons.length > 0
+  ) {
+    const cacheKey = normalizeSnapshotKey(safeUrl);
+    portalPageSnapshotCache.set(cacheKey, sanitizePageForSnapshotCache(res.value));
   }
-  const elapsed = Math.max(1, Date.now() - start);
-  return parseHtmlToPage(session, html, finalUrl, elapsed, true);
+
+  return {
+    page: res.value,
+    attempts: res.attempts,
+    failoverHostUsed: res.failoverHostUsed,
+  };
 }
 
 export async function warmupNakalForSession(session: SessionRecord): Promise<void> {
@@ -489,8 +615,8 @@ export async function warmupNakalForSession(session: SessionRecord): Promise<voi
     return;
   }
   if (session.warmNakalInFlight) return;
-  const promise = performFormPageGet(session, PORTAL_NAKAL_URL, 5500)
-    .then((page) => {
+  const promise = performFormPageGet(session, PORTAL_NAKAL_URL, 5500, { maxAttempts: 2 })
+    .then(({ page }) => {
       if (page.selectFields.length > 0 || page.textFields.length > 0 || page.submitButtons.length > 0) {
         session.warmNakalPage = { fetchedAt: Date.now(), page };
       }
@@ -512,8 +638,29 @@ export async function warmupNakalForSession(session: SessionRecord): Promise<voi
 export async function fetchLiveFormPage(
   session: SessionRecord,
   targetUrl: string,
-  options?: { forceFresh?: boolean },
+  options?: { forceFresh?: boolean; forceBypassCircuit?: boolean },
 ): Promise<NativePortalPage> {
+  const result = await fetchLiveFormPageResilient(session, targetUrl, {
+    forceFresh: options?.forceFresh,
+    forceBypassCircuit: options?.forceBypassCircuit,
+    allowStaleCache: false,
+  });
+  if (!result.page) {
+    throw new Error(result.errorMessage || 'Unable to reach jamabandi.nic.in');
+  }
+  return result.page;
+}
+
+export async function fetchLiveFormPageResilient(
+  session: SessionRecord,
+  targetUrl: string,
+  options?: { forceFresh?: boolean; allowStaleCache?: boolean; forceBypassCircuit?: boolean },
+): Promise<{
+  reachable: boolean;
+  page: NativePortalPage | null;
+  resilience: ResilienceMeta;
+  errorMessage?: string;
+}> {
   const cleanTarget = isPortalErrorUrlPath(targetUrl) ? PORTAL_NAKAL_URL : targetUrl;
   const safeUrl = validatePortalUrl(cleanTarget);
   const priorityNakal = isNakalPriorityUrl(safeUrl);
@@ -523,13 +670,33 @@ export async function fetchLiveFormPage(
       const warm = session.warmNakalPage;
       if (warm && Date.now() - warm.fetchedAt <= WARM_NAKAL_TTL_MS && session.cookies.length > 0) {
         session.warmNakalPage = null;
-        return warm.page;
+        return {
+          reachable: true,
+          page: warm.page,
+          resilience: {
+            source: 'live',
+            attempts: 1,
+            circuitState: portalCircuitBreaker.snapshot().state,
+            isTrafficBusy: false,
+            lastError: null,
+          },
+        };
       }
       if (session.warmNakalInFlight) {
         try {
           const awaited = await session.warmNakalInFlight;
           session.warmNakalPage = null;
-          return awaited;
+          return {
+            reachable: true,
+            page: awaited,
+            resilience: {
+              source: 'live',
+              attempts: 1,
+              circuitState: portalCircuitBreaker.snapshot().state,
+              isTrafficBusy: false,
+              lastError: null,
+            },
+          };
         } catch {
           // Fall through to foreground priority fetch
         }
@@ -539,19 +706,87 @@ export async function fetchLiveFormPage(
     }
   }
 
-  return performFormPageGet(session, safeUrl, priorityNakal ? 5500 : 6500);
+  try {
+    const res = await pageCoalescer.run(
+      `${options?.forceFresh ? 'fresh' : 'std'}:${normalizeSnapshotKey(safeUrl)}`,
+      () =>
+        performFormPageGet(session, safeUrl, priorityNakal ? 5500 : 6500, {
+          maxAttempts: 3,
+          forceBypassCircuit: Boolean(options?.forceBypassCircuit),
+        }),
+    );
+    return {
+      reachable: true,
+      page: res.page,
+      resilience: {
+        source: 'live',
+        attempts: res.attempts,
+        circuitState: portalCircuitBreaker.snapshot().state,
+        failoverHostUsed: res.failoverHostUsed,
+        isTrafficBusy: false,
+        lastError: null,
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to reach jamabandi.nic.in right now.';
+    const snap = portalCircuitBreaker.snapshot();
+    const isBusy = isTrafficBusyMessage(msg) || snap.state === 'open';
+    if (options?.allowStaleCache !== false) {
+      const cached = portalPageSnapshotCache.get(normalizeSnapshotKey(safeUrl));
+      if (cached) {
+        return {
+          reachable: false,
+          page: cached.value,
+          errorMessage: msg,
+          resilience: {
+            source: 'stale_cache',
+            attempts: 3,
+            circuitState: snap.state,
+            cachedAtMillis: cached.storedAtMillis,
+            cacheAgeSeconds: Math.max(0, Math.floor((Date.now() - cached.storedAtMillis) / 1000)),
+            retryAfterSeconds: snap.cooldownRemainingSeconds > 0 ? snap.cooldownRemainingSeconds : null,
+            isTrafficBusy: isBusy,
+            lastError: msg,
+          },
+        };
+      }
+    }
+    return {
+      reachable: false,
+      page: null,
+      errorMessage: msg,
+      resilience: {
+        source: 'live',
+        attempts: 3,
+        circuitState: snap.state,
+        retryAfterSeconds: snap.cooldownRemainingSeconds > 0 ? snap.cooldownRemainingSeconds : null,
+        isTrafficBusy: isBusy,
+        lastError: msg,
+      },
+    };
+  }
 }
 
 export async function resyncPortalSession(
   session: SessionRecord,
   targetUrl: string,
-): Promise<{ page: NativePortalPage; tokenState: CaptchaTokenState }> {
+): Promise<{ page: NativePortalPage; tokenState: CaptchaTokenState; resilience: ResilienceMeta }> {
   resetSessionTokens(session);
   const cleanTarget = isPortalErrorUrlPath(targetUrl) ? PORTAL_NAKAL_URL : targetUrl;
-  const page = await fetchLiveFormPage(session, cleanTarget, { forceFresh: true });
+  const result = await fetchLiveFormPageResilient(session, cleanTarget, {
+    forceFresh: true,
+    allowStaleCache: false,
+    forceBypassCircuit: true,
+  });
+  if (!result.page) {
+    throw new PortalErrorPageError(
+      result.errorMessage || 'Resync with jamabandi.nic.in failed right now.',
+    );
+  }
   return {
-    page,
+    page: result.page,
     tokenState: buildTokenState(session),
+    resilience: result.resilience,
   };
 }
 
@@ -667,7 +902,7 @@ export async function submitLivePostBack(
       needsReplay = true;
     }
   } catch (err) {
-    if (err instanceof Error && /timed out|http 5\d\d/i.test(err.message)) {
+    if (err instanceof Error && /timed out|http (429|5\d\d)|econnreset|fetch failed/i.test(err.message)) {
       needsReplay = true;
     } else {
       throw err;
@@ -676,7 +911,9 @@ export async function submitLivePostBack(
 
   if (needsReplay) {
     session.cookies = [];
-    const freshBase = await performFormPageGet(session, canonicalUrl, timeoutMs);
+    const { page: freshBase } = await performFormPageGet(session, canonicalUrl, timeoutMs, {
+      maxAttempts: 2,
+    });
     postResult = await executeSinglePost(freshBase);
     const $replayed = cheerio.load(postResult.html);
     if (isPortalErrorPage($replayed, postResult.finalUrl)) {
