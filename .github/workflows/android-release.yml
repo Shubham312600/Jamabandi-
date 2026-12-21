@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (e.g. v1.1.17). Leave empty to use app versionName.'
+        description: 'Release tag (e.g. v1.1.18). Leave empty to use app versionName.'
         required: false
         default: ''
 
@@ -82,14 +82,15 @@ jobs:
       - name: Resolve versionName, versionCode, and release tag
         id: meta
         run: |
-          VER=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          VER=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')
+          CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/' | tr -d '[:space:]')
           if [ -z "$VER" ] || [ -z "$CODE" ]; then
             echo "::error::Could not parse versionName/versionCode from app/build.gradle.kts"
             exit 1
           fi
-          if [ -n "${{ inputs.tag_name }}" ]; then
-            TAG="${{ inputs.tag_name }}"
+          INPUT_TAG=$(printf '%s' "${{ inputs.tag_name }}" | tr -d '[:space:]')
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
           elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${{ github.ref_name }}"
           else
@@ -166,16 +167,42 @@ jobs:
             dist-apk/${{ steps.meta.outputs.apk_name }}.sha256
           if-no-files-found: error
 
-      - name: Move tag to current commit and publish GitHub Release
+      - name: Sync release tag to current commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          # Always ensure release tag points at the exact commit built in this run
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$TAG" "${{ github.sha }}"
-          git push origin "refs/tags/${TAG}" --force
+          EXISTING_COMMIT=$(git rev-parse -q --verify "refs/tags/${TAG}^{commit}" 2>/dev/null || true)
+          if [ "$EXISTING_COMMIT" != "${{ github.sha }}" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "$TAG" "${{ github.sha }}"
+            if ! git push origin "refs/tags/${TAG}" --force; then
+              echo "::warning::Could not force-update tag ${TAG} (check repository tag protection rules)."
+            fi
+          else
+            echo "Tag ${TAG} already points to ${{ github.sha }}."
+          fi
+
+      - name: Remove stale APK assets from existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            STALE_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name | select(endswith(".apk") or endswith(".sha256"))' || true)
+            if [ -n "$STALE_ASSETS" ]; then
+              while IFS= read -r asset; do
+                [ -z "$asset" ] && continue
+                echo "Deleting stale release asset: $asset"
+                gh release delete-asset "$TAG" "$asset" --yes || echo "::warning::Failed to delete stale asset $asset"
+              done <<< "$STALE_ASSETS"
+            else
+              echo "No stale APK/SHA256 assets found on release ${TAG}."
+            fi
+          else
+            echo "Release ${TAG} does not exist yet — will be created fresh."
+          fi
 
       - name: Publish to GitHub Releases (Full Release, Not Prerelease)
         uses: softprops/action-gh-release@v2
@@ -185,7 +212,7 @@ jobs:
           name: Jamabandi Haryana ${{ steps.meta.outputs.tag }} (build ${{ steps.meta.outputs.version_code }})
           draft: false
           prerelease: false
-          make_latest: true
+          make_latest: 'true'
           generate_release_notes: true
           body: |
             **Version:** `${{ steps.meta.outputs.version_name }}` (`versionCode ${{ steps.meta.outputs.version_code }}`)

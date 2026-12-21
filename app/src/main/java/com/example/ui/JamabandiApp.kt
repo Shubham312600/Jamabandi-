@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -69,6 +71,7 @@ import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.RateAppUnavailableDialog
 import com.example.ui.components.drawerActionToPortalSection
 import com.example.ui.screens.GuideScreen
+import com.example.ui.screens.NativeLookupScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.screens.PortalBrowserSnapshot
 import com.example.ui.screens.PortalScreen
@@ -77,6 +80,7 @@ import com.example.ui.screens.refreshWebViewCaptcha
 import kotlinx.coroutines.launch
 
 const val ROUTE_PORTAL = "portal"
+const val ROUTE_LOOKUP = "lookup"
 const val ROUTE_GUIDE = "guide"
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -93,7 +97,10 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val isCapturingPdf by viewModel.isCapturingPdf.collectAsStateWithLifecycle()
     val captchaTokenState by viewModel.captchaTokenState.collectAsStateWithLifecycle()
     val syncTokenRefreshSeconds by viewModel.syncTokenRefreshSeconds.collectAsStateWithLifecycle()
+    val syncTokenRemainingSeconds by viewModel.syncTokenRemainingSeconds.collectAsStateWithLifecycle()
     val showTokenRefreshPrompt by viewModel.showTokenRefreshPrompt.collectAsStateWithLifecycle()
+    val nativeLookupState by viewModel.nativeLookupState.collectAsStateWithLifecycle()
+    val plotPresets by viewModel.plotPresets.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
     var currentRoute by rememberSaveable { mutableStateOf(ROUTE_PORTAL) }
@@ -173,7 +180,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     }
 
     LaunchedEffect(currentRoute) {
-        viewModel.setFetcherScreenActive(currentRoute == ROUTE_PORTAL)
+        viewModel.setFetcherScreenActive(currentRoute == ROUTE_PORTAL || currentRoute == ROUTE_LOOKUP)
     }
 
     val resetTokensEverywhere: () -> Unit = {
@@ -279,6 +286,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 tag = "nav_portal"
             ),
             AppBottomDestination(
+                route = ROUTE_LOOKUP,
+                label = strings.navLookup,
+                selectedIcon = Icons.Filled.Bolt,
+                unselectedIcon = Icons.Outlined.Bolt,
+                tag = "nav_lookup"
+            ),
+            AppBottomDestination(
                 route = ROUTE_GUIDE,
                 label = strings.navSettings,
                 selectedIcon = Icons.Filled.Settings,
@@ -289,7 +303,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     }
 
     // Back button priority (drawer BackHandler inside JamabandiSwipeDrawerOverlay runs first):
-    // Settings -> return to Web Portal; Web Portal with history -> portalWebView.goBack()
+    // Smart Fetch / Settings -> return to Web Portal; Web Portal with history -> portalWebView.goBack()
     BackHandler(
         enabled = !isDrawerOpen &&
             !showSavePdfDialog &&
@@ -297,16 +311,16 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             !showRateUnavailableDialog &&
             !showPrivacyDialog &&
             activePdfRecord == null &&
-            (currentRoute == ROUTE_GUIDE || browserState.canGoBack)
+            (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || browserState.canGoBack)
     ) {
-        if (currentRoute == ROUTE_GUIDE) {
+        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP) {
             navigateToRoute(ROUTE_PORTAL)
         } else if (portalWebView.canGoBack()) {
             portalWebView.goBack()
         }
     }
 
-    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || browserState.canGoBack
+    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || browserState.canGoBack
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -331,7 +345,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     homeContentDescription = strings.headerHomeDesc,
                     menuContentDescription = strings.headerMenuDesc,
                     onBackClick = {
-                        if (currentRoute == ROUTE_GUIDE) {
+                        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP) {
                             navigateToRoute(ROUTE_PORTAL)
                         } else if (portalWebView.canGoBack()) {
                             portalWebView.goBack()
@@ -403,6 +417,63 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                             }
                         }
                     )
+
+                    if (currentRoute == ROUTE_LOOKUP) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
+                            NativeLookupScreen(
+                                strings = strings,
+                                uiState = nativeLookupState,
+                                captchaTokenState = captchaTokenState,
+                                syncTokenRemainingSeconds = syncTokenRemainingSeconds,
+                                presets = plotPresets,
+                                isExportingPdf = isCapturingPdf,
+                                onEnsureLoaded = viewModel::ensureNativeLookupLoaded,
+                                onSelectModule = { section ->
+                                    viewModel.openNativeLookup(section)
+                                },
+                                onReloadPage = {
+                                    viewModel.openNativeLookup(
+                                        section = nativeLookupState.section,
+                                        explicitUrl = nativeLookupState.targetUrl,
+                                        forceFresh = true
+                                    )
+                                },
+                                onSelectDropdownOption = viewModel::onNativeSelectChanged,
+                                onSelectRadioOption = viewModel::onNativeRadioChanged,
+                                onTextValueChanged = viewModel::onNativeTextChanged,
+                                onRefreshCaptcha = {
+                                    viewModel.refreshNativeCaptcha(strings.captchaTokenRefreshedToast)
+                                },
+                                onResetSessionToken = resetTokensEverywhere,
+                                onResyncApi = {
+                                    viewModel.resyncActiveModule(strings.resyncApiSuccessToast)
+                                },
+                                onClearDropdownCache = viewModel::clearDropdownCacheAndReload,
+                                onSubmitForm = viewModel::submitNativeForm,
+                                onExportPdf = {
+                                    viewModel.exportNativeTablesToPdf(
+                                        context = context,
+                                        successMessage = strings.savedSnapshotToast,
+                                        errorMessage = strings.saveErrorToast
+                                    )
+                                },
+                                onOpenInWebView = { url, section ->
+                                    AspNetPortalClient.syncCookiesToWebView(url)
+                                    navigateToRoute(ROUTE_PORTAL)
+                                    viewModel.launchPortalSection(section, explicitUrl = url)
+                                },
+                                onShowMessage = { msg ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                }
+                            )
+                        }
+                    }
 
                     if (currentRoute == ROUTE_GUIDE) {
                         Box(
@@ -509,15 +580,20 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 confirmButton = {
                     Button(
                         onClick = {
-                            val token = AspNetPortalClient.nextCaptchaToken()
-                            if (currentRoute == ROUTE_PORTAL) {
-                                refreshWebViewCaptcha(portalWebView, token)
+                            if (currentRoute == ROUTE_LOOKUP) {
+                                viewModel.refreshNativeCaptcha(strings.captchaTokenRefreshedToast)
+                                viewModel.snoozeTokenRefreshPrompt()
+                            } else {
+                                val token = AspNetPortalClient.nextCaptchaToken()
+                                if (currentRoute == ROUTE_PORTAL) {
+                                    refreshWebViewCaptcha(portalWebView, token)
+                                }
+                                viewModel.notifyCaptchaTokenRefreshed(
+                                    token = token,
+                                    toastMessage = strings.captchaTokenRefreshedToast
+                                )
+                                viewModel.snoozeTokenRefreshPrompt()
                             }
-                            viewModel.notifyCaptchaTokenRefreshed(
-                                token = token,
-                                toastMessage = strings.captchaTokenRefreshedToast
-                            )
-                            viewModel.snoozeTokenRefreshPrompt()
                         }
                     ) {
                         Text(strings.syncTokenPopupRefreshNow)

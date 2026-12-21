@@ -408,25 +408,42 @@ object AspNetPortalClient {
         })
     }
 
+    private fun alternatePortalUrl(url: String): String? {
+        val parsed = runCatching { url.toHttpUrlOrNull() }.getOrNull() ?: return null
+        val altHost = when (parsed.host.lowercase()) {
+            "jamabandi.nic.in" -> "www.jamabandi.nic.in"
+            "www.jamabandi.nic.in" -> "jamabandi.nic.in"
+            else -> return null
+        }
+        return parsed.newBuilder().host(altHost).build().toString()
+    }
+
     private suspend fun executeGetWithFallback(
         url: String,
         httpClient: OkHttpClient = client
     ): Pair<String, String> {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", DESKTOP_USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Upgrade-Insecure-Requests", "1")
-            .build()
+        val candidateUrls = buildList {
+            add(url)
+            alternatePortalUrl(url)?.let { add(it) }
+        }
 
         var lastError: Exception? = null
-        for (attempt in 0..1) {
+        for (attempt in candidateUrls.indices) {
+            val targetUrl = candidateUrls[attempt]
+            val request = Request.Builder()
+                .url(targetUrl)
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .header("Upgrade-Insecure-Requests", "1")
+                .build()
             try {
                 httpClient.newCall(request).awaitResponse().use { response ->
                     if (!response.isSuccessful) {
                         val code = response.code
-                        if (code in 400..499) throw NonRetryableHttpException(code)
+                        if (code in 400..499 && code != 408 && code != 429) {
+                            throw NonRetryableHttpException(code)
+                        }
                         error("HTTP $code")
                     }
                     val html = response.body?.string() ?: error("Empty response from portal")
@@ -438,9 +455,9 @@ object AspNetPortalClient {
                 throw e
             } catch (e: Exception) {
                 lastError = e
-                if (attempt == 0) {
+                if (attempt < candidateUrls.lastIndex) {
                     httpClient.connectionPool.evictAll()
-                    delay(120)
+                    delay(250)
                 }
             }
         }

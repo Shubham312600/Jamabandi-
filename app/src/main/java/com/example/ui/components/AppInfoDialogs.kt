@@ -383,49 +383,96 @@ fun JamabandiBottomNav(
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
-                        .clip(itemShape)
-                        .background(brush = bgBrush, shape = itemShape)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = Color.White.copy(alpha = 0.35f),
-                                    shape = itemShape
-                                )
-                            } else {
-                                Modifier
+                if (destinations.size >= 3) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 54.dp)
+                            .clip(itemShape)
+                            .background(brush = bgBrush, shape = itemShape)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.35f),
+                                        shape = itemShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { onSelectDestination(dest.route) }
+                            .semantics {
+                                this.role = Role.Tab
+                                this.selected = isSelected
+                                this.contentDescription = dest.label
                             }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .testTag(dest.tag),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
+                            contentDescription = null,
+                            tint = if (isSelected) Color.White else BottomInactiveIce,
+                            modifier = Modifier.size(20.dp)
                         )
-                        .clickable { onSelectDestination(dest.route) }
-                        .semantics {
-                            this.role = Role.Tab
-                            this.selected = isSelected
-                            this.contentDescription = dest.label
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag(dest.tag),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
-                        contentDescription = null,
-                        tint = if (isSelected) Color.White else BottomInactiveIce,
-                        modifier = Modifier.size(21.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = dest.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else BottomInactiveIce,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = dest.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) Color.White else BottomInactiveIce,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .clip(itemShape)
+                            .background(brush = bgBrush, shape = itemShape)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.35f),
+                                        shape = itemShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { onSelectDestination(dest.route) }
+                            .semantics {
+                                this.role = Role.Tab
+                                this.selected = isSelected
+                                this.contentDescription = dest.label
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag(dest.tag),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
+                            contentDescription = null,
+                            tint = if (isSelected) Color.White else BottomInactiveIce,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = dest.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) Color.White else BottomInactiveIce,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
