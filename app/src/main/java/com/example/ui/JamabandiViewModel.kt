@@ -10,6 +10,7 @@ import com.example.data.local.PlotPresetEntity
 import com.example.data.local.RecordType
 import com.example.data.local.SavedRecordEntity
 import com.example.data.portal.AspNetPortalClient
+import com.example.data.portal.CaptchaState
 import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.DiagnosticStageName
 import com.example.data.portal.DiscoveredMenuLink
