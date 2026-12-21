@@ -9,19 +9,26 @@ import { isErrorPageUrl, PORTAL_HOME_URL, resolvePortalUrl } from './data/catalo
 import { stringsFor } from './i18n/strings.ts';
 import type {
   CaptchaTokenState,
+  DiagnosticStageName,
   DiscoveredMenuLink,
+  FetchMode,
   FormRadioGroup,
   FormRadioOption,
   FormSelectField,
   FormSubmitButton,
+  ImportedDocumentResult,
   NativePortalPage,
   PortalCaptchaResponse,
+  PortalDiagnosticsReport,
+  PortalErrorCode,
   PortalMenuResponse,
   PortalPageResponse,
   PortalSectionId,
   ResilienceMeta,
   RetryQueueItem,
+  SessionStatus,
 } from './shared/types.ts';
+import { parseImportedOfficialDocument } from './utils/documentImport.ts';
 import {
   DEFAULT_PREFERENCES,
   downloadDataUrlAsPdf,
@@ -76,6 +83,16 @@ export function App() {
   const [isLookupLoading, setIsLookupLoading] = useState(false);
   const [isPostingBack, setIsPostingBack] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupErrorCode, setLookupErrorCode] = useState<PortalErrorCode | null>(null);
+  const [lookupErrorStage, setLookupErrorStage] = useState<DiagnosticStageName | null>(null);
+  const [fetchMode, setFetchMode] = useState<FetchMode>('backend_integration');
+  const [backendReachable, setBackendReachable] = useState<boolean | null>(null);
+  const [sessionStatus, setSessionStatus] = useState<SessionStatus>('uninitialized');
+  const [lastLiveSuccessAtMillis, setLastLiveSuccessAtMillis] = useState<number | null>(null);
+  const [diagnosticsReport, setDiagnosticsReport] = useState<PortalDiagnosticsReport | null>(null);
+  const [isRunningDiagnostics, setIsRunningDiagnostics] = useState(false);
+  const [importedDoc, setImportedDoc] = useState<ImportedDocumentResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const [tokenState, setTokenState] = useState<CaptchaTokenState>(() => ({
     token: '--',
@@ -86,10 +103,19 @@ export function App() {
   const [isRefreshingToken, setIsRefreshingToken] = useState(false);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const sessionTokenRef = useRef<string | null>(null);
   const timerAnchorRef = useRef<number>(0);
   const requestSeqRef = useRef(0);
   const isBusyRef = useRef(false);
   const retryItemRef = useRef<RetryQueueItem | null>(retryItem);
+
+  const buildPortalHeaders = useCallback((extra?: Record<string, string>) => {
+    const headers: Record<string, string> = { ...(extra || {}) };
+    if (sessionTokenRef.current) {
+      headers['X-Session-Token'] = sessionTokenRef.current;
+    }
+    return headers;
+  }, []);
 
   const [syncTokenRemainingSeconds, setSyncTokenRemainingSeconds] = useState<number | null>(
     prefs.syncTokenTimerSeconds > 0 ? prefs.syncTokenTimerSeconds : null,
@@ -138,13 +164,39 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
 
-    fetch(`/api/portal/session?sessionId=${encodeURIComponent(sessionId)}`)
+    fetch('/api/portal/health')
+      .then((res) => {
+        if (!cancelled) setBackendReachable(res.ok);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendReachable(false);
+      });
+
+    fetch(`/api/portal/session?sessionId=${encodeURIComponent(sessionId)}`, {
+      headers: buildPortalHeaders(),
+    })
       .then(async (res) => {
+        if (res.status === 403) {
+          sessionTokenRef.current = null;
+          throw new Error('HTTP 403');
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as { sessionId: string; tokenState: CaptchaTokenState };
+        return (await res.json()) as {
+          sessionId: string;
+          sessionToken?: string;
+          sessionStatus?: SessionStatus;
+          lastLiveSuccessAtMillis?: number | null;
+          tokenState: CaptchaTokenState;
+        };
       })
       .then((data) => {
-        if (!cancelled && data.tokenState) {
+        if (cancelled) return;
+        if (data.sessionToken) sessionTokenRef.current = data.sessionToken;
+        if (data.sessionStatus) setSessionStatus(data.sessionStatus);
+        if (data.lastLiveSuccessAtMillis) {
+          setLastLiveSuccessAtMillis(data.lastLiveSuccessAtMillis);
+        }
+        if (data.tokenState) {
           setTokenState(data.tokenState);
         }
       })
@@ -184,7 +236,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [prefs.autoFallbackSnapshot, sessionId]);
+  }, [buildPortalHeaders, prefs.autoFallbackSnapshot, sessionId]);
 
   const applyServerPage = useCallback(
     (
@@ -263,24 +315,43 @@ export function App() {
       setLookupSection(sectionId);
       setIsLookupLoading(true);
       setLookupError(null);
+      setLookupErrorCode(null);
+      setLookupErrorStage(null);
       try {
         const res = await fetch('/api/portal/page', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             url: targetUrl,
+            moduleId: sectionId,
             sessionId,
             forceFresh,
             allowStaleCache: prefs.autoFallbackSnapshot,
           }),
         });
+        setBackendReachable(true);
         const data = (await res.json()) as PortalPageResponse & { error?: string };
         if (seq !== requestSeqRef.current) return;
+        if (res.status === 403) {
+          sessionTokenRef.current = null;
+        }
+        if (data.sessionToken) {
+          sessionTokenRef.current = data.sessionToken;
+        }
+        if (data.sessionStatus) {
+          setSessionStatus(data.sessionStatus);
+        }
+        if (data.lastLiveSuccessAtMillis) {
+          setLastLiveSuccessAtMillis(data.lastLiveSuccessAtMillis);
+        }
         if (data.tokenState) {
           setTokenState(data.tokenState);
         }
         if (res.ok && data.reachable && data.page) {
           setLookupResilience(data.resilience ?? { source: 'live', attempts: 1, circuitState: 'closed' });
+          setLookupErrorCode(null);
+          setLookupErrorStage(null);
+          setLastLiveSuccessAtMillis(data.lastLiveSuccessAtMillis ?? Date.now());
           setRetryItem(null);
           setRetryCountdownSeconds(null);
           saveBrowserPageSnapshot(sectionId, targetUrl, data.page);
@@ -289,6 +360,8 @@ export function App() {
         }
         // Server returned a stale cached snapshot preview while portal is busy/down
         if (data.page && prefs.autoFallbackSnapshot) {
+          setLookupErrorCode(data.errorCode ?? null);
+          setLookupErrorStage(data.errorStage ?? null);
           setLookupResilience(
             data.resilience ?? {
               source: 'stale_cache',
@@ -308,6 +381,8 @@ export function App() {
         if (prefs.autoFallbackSnapshot) {
           const browserSnap = loadBrowserPageSnapshot(sectionId);
           if (browserSnap) {
+            setLookupErrorCode(data.errorCode ?? null);
+            setLookupErrorStage(data.errorStage ?? null);
             setLookupResilience({
               source: 'browser_cache',
               attempts: data.resilience?.attempts ?? 1,
@@ -329,15 +404,18 @@ export function App() {
         }
         setLookupPage(null);
         setLookupResilience(data.resilience ?? null);
+        setLookupErrorCode(data.errorCode ?? null);
+        setLookupErrorStage(data.errorStage ?? null);
         setSelectValues({});
         setRadioValues({});
         setTextValues({});
         setLookupError(data.errorMessage || data.error || strings.lookupErrorTitle);
-        if (prefs.autoQueueOnTraffic && !forceFresh) {
+        if (prefs.autoQueueOnTraffic && !forceFresh && res.status !== 403) {
           queueAutoRetryFor(sectionId, targetUrl, false);
         }
       } catch (err) {
         if (seq !== requestSeqRef.current) return;
+        setBackendReachable(false);
         const errMsg = err instanceof Error ? err.message : strings.lookupErrorTitle;
         if (prefs.autoFallbackSnapshot) {
           const browserSnap = loadBrowserPageSnapshot(sectionId);
@@ -362,6 +440,8 @@ export function App() {
           }
         }
         setLookupPage(null);
+        setLookupErrorCode('TCP_CONNECTION_FAILED');
+        setLookupErrorStage('https');
         setLookupError(errMsg);
         if (prefs.autoQueueOnTraffic && !forceFresh) {
           queueAutoRetryFor(sectionId, targetUrl, false);
@@ -374,6 +454,7 @@ export function App() {
     },
     [
       applyServerPage,
+      buildPortalHeaders,
       discoveredMenu,
       prefs.autoFallbackSnapshot,
       prefs.autoQueueOnTraffic,
@@ -393,17 +474,24 @@ export function App() {
     try {
       const res = await fetch('/api/portal/resync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: targetUrl, sessionId }),
+        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ url: targetUrl, moduleId: lookupSection, sessionId }),
       });
+      setBackendReachable(true);
       const data = (await res.json()) as PortalPageResponse & { error?: string };
       if (seq !== requestSeqRef.current) return;
+      if (res.status === 403) sessionTokenRef.current = null;
+      if (data.sessionToken) sessionTokenRef.current = data.sessionToken;
+      if (data.sessionStatus) setSessionStatus(data.sessionStatus);
+      if (data.lastLiveSuccessAtMillis) setLastLiveSuccessAtMillis(data.lastLiveSuccessAtMillis);
       if (data.tokenState) {
         setTokenState(data.tokenState);
       }
       resetTimerCountdown(prefs.syncTokenTimerSeconds);
       if (!res.ok || !data.reachable || !data.page) {
         setLookupResilience(data.resilience ?? null);
+        setLookupErrorCode(data.errorCode ?? null);
+        setLookupErrorStage(data.errorStage ?? null);
         if (!prefs.autoFallbackSnapshot) {
           setLookupPage(null);
           setSelectValues({});
@@ -414,13 +502,16 @@ export function App() {
         return;
       }
       setLookupResilience(data.resilience ?? { source: 'live', attempts: 1, circuitState: 'closed' });
+      setLookupErrorCode(null);
+      setLookupErrorStage(null);
       setRetryItem(null);
       setRetryCountdownSeconds(null);
       saveBrowserPageSnapshot(lookupSection, targetUrl, data.page);
       applyServerPage(data.page, data.tokenState, { resetTimer: true });
-      showToast(`${strings.resyncApiSuccessToast} (${data.tokenState.token})`);
+      showToast(strings.resyncApiSuccessToast);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
+      setBackendReachable(false);
       setLookupError(err instanceof Error ? err.message : strings.lookupErrorTitle);
     } finally {
       if (seq === requestSeqRef.current) {
@@ -429,6 +520,7 @@ export function App() {
     }
   }, [
     applyServerPage,
+    buildPortalHeaders,
     discoveredMenu,
     lookupSection,
     prefs.autoFallbackSnapshot,
@@ -450,15 +542,19 @@ export function App() {
       try {
         const res = await fetch('/api/portal/page', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             url: item.url,
+            moduleId: item.sectionId,
             sessionId,
             forceFresh: true,
             allowStaleCache: false,
           }),
         });
         const data = (await res.json()) as PortalPageResponse & { error?: string };
+        if (data.sessionToken) sessionTokenRef.current = data.sessionToken;
+        if (data.sessionStatus) setSessionStatus(data.sessionStatus);
+        if (data.lastLiveSuccessAtMillis) setLastLiveSuccessAtMillis(data.lastLiveSuccessAtMillis);
         if (data.tokenState) {
           setTokenState(data.tokenState);
         }
@@ -500,6 +596,7 @@ export function App() {
     },
     [
       applyServerPage,
+      buildPortalHeaders,
       sessionId,
       showToast,
       strings.lookupErrorTitle,
@@ -597,7 +694,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           page: lookupPage,
@@ -637,7 +734,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           page: lookupPage,
@@ -671,7 +768,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/captcha', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           imageUrl: activeTab === 'lookup' ? lookupPage?.captchaImageUrl : undefined,
@@ -729,6 +826,7 @@ export function App() {
   }, [
     activeTab,
     applyServerPage,
+    buildPortalHeaders,
     lookupPage,
     portalUrl,
     prefs.syncTokenTimerSeconds,
@@ -747,17 +845,32 @@ export function App() {
     try {
       const res = await fetch('/api/portal/reset-session', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ sessionId }),
       });
+      if (res.status === 403) {
+        sessionTokenRef.current = null;
+        setSessionStatus('reset');
+        setLookupPage(null);
+        showToast(strings.sessionTokenResetToast);
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { tokenState: CaptchaTokenState };
+      const data = (await res.json()) as {
+        sessionToken?: string;
+        sessionStatus?: SessionStatus;
+        tokenState: CaptchaTokenState;
+      };
+      if (data.sessionToken) sessionTokenRef.current = data.sessionToken;
+      setSessionStatus(data.sessionStatus || 'reset');
+      setLookupErrorCode(null);
+      setLookupErrorStage(null);
       if (data.tokenState) {
         setTokenState(data.tokenState);
-        showToast(`${strings.sessionTokenResetToast} (${data.tokenState.token})`);
+        showToast(strings.sessionTokenResetToast);
       }
       resetTimerCountdown(prefs.syncTokenTimerSeconds);
-      if (activeTab === 'lookup') {
+      if (activeTab === 'lookup' && fetchMode === 'backend_integration') {
         await loadLookupModule(lookupSection, undefined, true);
       }
     } catch {
@@ -767,6 +880,8 @@ export function App() {
     }
   }, [
     activeTab,
+    buildPortalHeaders,
+    fetchMode,
     loadLookupModule,
     lookupSection,
     prefs.syncTokenTimerSeconds,
@@ -785,7 +900,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           page: lookupPage,
@@ -801,8 +916,13 @@ export function App() {
       });
       const data = (await res.json()) as PortalPageResponse & { error?: string };
       if (seq !== requestSeqRef.current) return;
+      if (data.sessionToken) sessionTokenRef.current = data.sessionToken;
+      if (data.sessionStatus) setSessionStatus(data.sessionStatus);
+      if (data.lastLiveSuccessAtMillis) setLastLiveSuccessAtMillis(data.lastLiveSuccessAtMillis);
       if (data.tokenState) setTokenState(data.tokenState);
       if (!res.ok || !data.reachable || !data.page) {
+        setLookupErrorCode(data.errorCode ?? null);
+        setLookupErrorStage(data.errorStage ?? null);
         throw new Error(data.errorMessage || data.error || `HTTP ${res.status}`);
       }
       applyServerPage(data.page, data.tokenState, {
@@ -818,6 +938,68 @@ export function App() {
       if (seq === requestSeqRef.current) setIsPostingBack(false);
     }
   };
+
+  const handleRunDiagnostics = useCallback(async () => {
+    const targetUrl = resolvePortalUrl(lookupSection, discoveredMenu);
+    setIsRunningDiagnostics(true);
+    try {
+      const healthRes = await fetch('/api/portal/health').catch(() => null);
+      setBackendReachable(Boolean(healthRes && healthRes.ok));
+
+      const res = await fetch('/api/portal/diagnostics', {
+        method: 'POST',
+        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ url: targetUrl, moduleId: lookupSection }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || `Diagnostics HTTP ${res.status}`);
+      }
+      const report = (await res.json()) as PortalDiagnosticsReport;
+      setDiagnosticsReport(report);
+      if (report.primaryErrorCode) {
+        setLookupErrorCode(report.primaryErrorCode);
+        setLookupErrorStage(report.failingStage);
+      } else {
+        setLookupErrorCode(null);
+        setLookupErrorStage(null);
+      }
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : strings.lookupErrorTitle);
+    } finally {
+      setIsRunningDiagnostics(false);
+    }
+  }, [buildPortalHeaders, discoveredMenu, lookupSection, strings.lookupErrorTitle]);
+
+  const handleImportDocumentFile = useCallback(async (file: File) => {
+    setImportError(null);
+    try {
+      const content = await file.text();
+      const parsed = parseImportedOfficialDocument({
+        fileName: file.name,
+        content,
+        sizeBytes: file.size,
+      });
+      setImportedDoc(parsed);
+      setFetchMode('browser_assisted');
+      showToast(`${strings.modeBImportedLabel}: ${parsed.fileName}`);
+    } catch (err) {
+      setImportedDoc(null);
+      setImportError(err instanceof Error ? err.message : 'Unable to parse selected file.');
+    }
+  }, [showToast, strings.modeBImportedLabel]);
+
+  const handleExportImportedPdf = useCallback(() => {
+    if (!importedDoc || importedDoc.tables.length === 0) return;
+    const { dataUrl } = generatePdfDataUrlFromTables({
+      title: importedDoc.title,
+      sourceUrl: PORTAL_HOME_URL,
+      tables: importedDoc.tables,
+      serverNotice: `Imported locally from ${importedDoc.fileName}`,
+    });
+    downloadDataUrlAsPdf(dataUrl, importedDoc.title);
+    showToast(strings.downloadPdfAction);
+  }, [importedDoc, showToast, strings.downloadPdfAction]);
 
   const handleExportLookupPdf = () => {
     if (!lookupPage || lookupPage.tables.length === 0) return;
@@ -915,6 +1097,10 @@ export function App() {
             strings={strings}
             sectionId={lookupSection}
             targetUrl={resolvePortalUrl(lookupSection, discoveredMenu)}
+            fetchMode={fetchMode}
+            backendReachable={backendReachable}
+            sessionStatus={sessionStatus}
+            lastLiveSuccessAtMillis={lastLiveSuccessAtMillis}
             page={lookupPage}
             selectValues={selectValues}
             radioValues={radioValues}
@@ -922,6 +1108,12 @@ export function App() {
             isLoading={isLookupLoading}
             isPostingBack={isPostingBack}
             errorMessage={lookupError}
+            errorCode={lookupErrorCode}
+            errorStage={lookupErrorStage}
+            diagnosticsReport={diagnosticsReport}
+            isRunningDiagnostics={isRunningDiagnostics}
+            importedDoc={importedDoc}
+            importError={importError}
             resilience={lookupResilience}
             retryItem={retryItem}
             retryCountdownSeconds={retryCountdownSeconds}
@@ -930,9 +1122,17 @@ export function App() {
             syncTokenRemainingSeconds={syncTokenRemainingSeconds}
             wideTableView={prefs.desktopViewport}
             presets={presets}
+            onSelectFetchMode={setFetchMode}
             onSelectModule={(id) => void loadLookupModule(id)}
             onReloadPage={() => void loadLookupModule(lookupSection, undefined, true)}
             onResyncApi={() => void handleResyncApi()}
+            onRunDiagnostics={() => void handleRunDiagnostics()}
+            onImportFile={(file) => void handleImportDocumentFile(file)}
+            onClearImport={() => {
+              setImportedDoc(null);
+              setImportError(null);
+            }}
+            onExportImportedPdf={handleExportImportedPdf}
             onQueueAutoRetry={() => queueAutoRetryFor(lookupSection)}
             onRetryQueueNow={() => {
               if (retryItem) void probeRetryQueueItem(retryItem);

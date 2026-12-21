@@ -222,6 +222,63 @@ export interface AppStrings {
   resilienceFallbackSettingSubtitle: string;
   resilienceAutoQueueSettingTitle: string;
   resilienceAutoQueueSettingSubtitle: string;
+  // Fetch Modes, Diagnostics & Document Import
+  fetchModeOfficial: string;
+  fetchModeOfficialDesc: string;
+  fetchModeAssisted: string;
+  fetchModeAssistedDesc: string;
+  fetchModeBackend: string;
+  fetchModeBackendDesc: string;
+  statusConnectionLabel: string;
+  statusFetchModeLabel: string;
+  statusBackendLabel: string;
+  statusPortalLabel: string;
+  statusSessionLabel: string;
+  statusLastSuccessLabel: string;
+  statusErrorExplanationLabel: string;
+  statusOnline: string;
+  statusOffline: string;
+  statusChecking: string;
+  statusConnected: string;
+  statusDisconnected: string;
+  statusUnreachable: string;
+  statusNeverLabel: string;
+  sessionStatusUninitialized: string;
+  sessionStatusActive: string;
+  sessionStatusExpired: string;
+  sessionStatusCaptcha: string;
+  sessionStatusReset: string;
+  sessionCookieActiveLabel: string;
+  sessionCookieNoneLabel: string;
+  actionRetry: string;
+  actionOpenOfficialPortal: string;
+  actionRunDiagnostics: string;
+  actionImportRecord: string;
+  diagRunningLabel: string;
+  diagReportTitle: string;
+  diagFailingStageLabel: string;
+  diagColStage: string;
+  diagColResult: string;
+  diagColTime: string;
+  diagColDetail: string;
+  diagPass: string;
+  diagFail: string;
+  diagStageDns: string;
+  diagStageTcp: string;
+  diagStageTls: string;
+  diagStageHttps: string;
+  diagStageRedirect: string;
+  diagStageContent: string;
+  modeAInstructionsTitle: string;
+  modeAInstructionsBody: string;
+  modeBTitle: string;
+  modeBBody: string;
+  modeBChooseFileBtn: string;
+  modeBSupportedFormats: string;
+  modeBImportedLabel: string;
+  modeBClearImport: string;
+  modeBNoTablesWarning: string;
+  modeBPreviewTitle: string;
 }
 
 const ENGLISH_STRINGS: AppStrings = {
@@ -550,6 +607,64 @@ const ENGLISH_STRINGS: AppStrings = {
   resilienceAutoQueueSettingTitle: 'Auto-Queue on High Traffic',
   resilienceAutoQueueSettingSubtitle:
     'Automatically queue a gentle background retry when the portal times out or returns busy errors',
+  fetchModeOfficial: 'Official Web Portal',
+  fetchModeOfficialDesc: 'Open jamabandi.nic.in directly in the browser or embedded portal tab.',
+  fetchModeAssisted: 'Browser-Assisted Import',
+  fetchModeAssistedDesc: 'Download your record in Chrome/browser, then parse & view it locally.',
+  fetchModeBackend: 'Backend Integration',
+  fetchModeBackendDesc: 'Attempt server-side Smart Fetch with strict session & network diagnostics.',
+  statusConnectionLabel: 'Connection status',
+  statusFetchModeLabel: 'Active fetch mode',
+  statusBackendLabel: 'Backend connectivity',
+  statusPortalLabel: 'Portal connectivity',
+  statusSessionLabel: 'Session status',
+  statusLastSuccessLabel: 'Last successful connection',
+  statusErrorExplanationLabel: 'Diagnosis',
+  statusOnline: 'Online',
+  statusOffline: 'Unavailable',
+  statusChecking: 'Checking...',
+  statusConnected: 'Connected',
+  statusDisconnected: 'Disconnected',
+  statusUnreachable: 'Unreachable from backend',
+  statusNeverLabel: 'None yet',
+  sessionStatusUninitialized: 'Uninitialized',
+  sessionStatusActive: 'Active cookie',
+  sessionStatusExpired: 'Expired',
+  sessionStatusCaptcha: 'CAPTCHA required',
+  sessionStatusReset: 'Reset',
+  sessionCookieActiveLabel: 'Active session cookie',
+  sessionCookieNoneLabel: 'No active portal cookie',
+  actionRetry: 'Retry',
+  actionOpenOfficialPortal: 'Open Official Portal',
+  actionRunDiagnostics: 'Run Diagnostics',
+  actionImportRecord: 'Import Downloaded Record',
+  diagRunningLabel: 'Running Diagnostics...',
+  diagReportTitle: 'Backend Network Diagnostics Report',
+  diagFailingStageLabel: 'Failing stage',
+  diagColStage: 'Stage',
+  diagColResult: 'Result',
+  diagColTime: 'Duration',
+  diagColDetail: 'Detail',
+  diagPass: 'PASS',
+  diagFail: 'FAIL',
+  diagStageDns: 'DNS',
+  diagStageTcp: 'TCP :443',
+  diagStageTls: 'TLS',
+  diagStageHttps: 'HTTPS',
+  diagStageRedirect: 'Redirect',
+  diagStageContent: 'Content',
+  modeAInstructionsTitle: 'Mode A • Official Web Portal',
+  modeAInstructionsBody:
+    'If the backend runtime cannot reach jamabandi.nic.in, open the official Haryana portal directly in your browser using your normal network connection. Complete CAPTCHA manually on the official site.',
+  modeBTitle: 'Mode B • Browser-Assisted Local Import',
+  modeBBody:
+    'Open the official portal in your browser, save or export the record page (.html, .htm, .csv, or .txt), and import it here. Parsing runs locally in memory with no scripts executed and no fabricated data.',
+  modeBChooseFileBtn: 'Select Downloaded File',
+  modeBSupportedFormats: 'Supported: .html, .htm, .csv, .txt (max 2 MB, local only)',
+  modeBImportedLabel: 'Imported document',
+  modeBClearImport: 'Clear Import',
+  modeBNoTablesWarning: 'No structured tables found — showing extracted text preview.',
+  modeBPreviewTitle: 'Extracted Text Preview',
 };
 
 const HINDI_STRINGS: AppStrings = {
@@ -869,6 +984,64 @@ const HINDI_STRINGS: AppStrings = {
   resilienceAutoQueueSettingTitle: 'अधिक ट्रैफ़िक पर ऑटो-रीट्राई',
   resilienceAutoQueueSettingSubtitle:
     'टाइमआउट या व्यस्त त्रुटि होने पर अपने आप सुरक्षित पृष्ठभूमि रीट्राई कतार शुरू करें',
+  fetchModeOfficial: 'आधिकारिक वेब पोर्टल',
+  fetchModeOfficialDesc: 'सीधे ब्राउज़र या वेब पोर्टल टैब में jamabandi.nic.in खोलें।',
+  fetchModeAssisted: 'ब्राउज़र-सहायता आयात',
+  fetchModeAssistedDesc: 'ब्राउज़र से डाउनलोड किया गया आधिकारिक रिकॉर्ड यहाँ सुरक्षित रूप से देखें।',
+  fetchModeBackend: 'बैकएंड एकीकरण',
+  fetchModeBackendDesc: 'सत्र व नेटवर्क डायग्नोस्टिक्स के साथ सर्वर-साइड स्मार्ट फ़ेच प्रयास करें।',
+  statusConnectionLabel: 'कनेक्शन स्थिति',
+  statusFetchModeLabel: 'सक्रिय फ़ेच मोड',
+  statusBackendLabel: 'बैकएंड कनेक्टिविटी',
+  statusPortalLabel: 'पोर्टल कनेक्टिविटी',
+  statusSessionLabel: 'सत्र स्थिति',
+  statusLastSuccessLabel: 'अंतिम सफल कनेक्शन',
+  statusErrorExplanationLabel: 'जांच विवरण',
+  statusOnline: 'ऑनलाइन',
+  statusOffline: 'अनुपलब्ध',
+  statusChecking: 'जांच जारी...',
+  statusConnected: 'जुड़ा हुआ',
+  statusDisconnected: 'डिस्कनेक्टेड',
+  statusUnreachable: 'बैकएंड से अप्राप्य',
+  statusNeverLabel: 'अभी तक नहीं',
+  sessionStatusUninitialized: 'प्रारंभ नहीं हुआ',
+  sessionStatusActive: 'सक्रिय कुकी',
+  sessionStatusExpired: 'समाप्त',
+  sessionStatusCaptcha: 'कैप्चा आवश्यक',
+  sessionStatusReset: 'रीसेट किया गया',
+  sessionCookieActiveLabel: 'सक्रिय पोर्टल कुकी मौजूद',
+  sessionCookieNoneLabel: 'कोई सक्रिय पोर्टल कुकी नहीं',
+  actionRetry: 'पुनः प्रयास करें',
+  actionOpenOfficialPortal: 'आधिकारिक पोर्टल खोलें',
+  actionRunDiagnostics: 'डायग्नोस्टिक्स चलाएं',
+  actionImportRecord: 'डाउनलोड रिकॉर्ड आयात करें',
+  diagRunningLabel: 'डायग्नोस्टिक्स चल रहे हैं...',
+  diagReportTitle: 'बैकएंड नेटवर्क डायग्नोस्टिक्स रिपोर्ट',
+  diagFailingStageLabel: 'विफल चरण',
+  diagColStage: 'चरण',
+  diagColResult: 'परिणाम',
+  diagColTime: 'समय',
+  diagColDetail: 'विवरण',
+  diagPass: 'सफल',
+  diagFail: 'विफल',
+  diagStageDns: 'DNS',
+  diagStageTcp: 'TCP :443',
+  diagStageTls: 'TLS',
+  diagStageHttps: 'HTTPS',
+  diagStageRedirect: 'रीडायरेक्ट',
+  diagStageContent: 'सामग्री',
+  modeAInstructionsTitle: 'मोड A • आधिकारिक वेब पोर्टल',
+  modeAInstructionsBody:
+    'यदि बैकएंड सर्वर jamabandi.nic.in तक नहीं पहुंच पा रहा है, तो अपने सामान्य नेटवर्क पर ब्राउज़र में आधिकारिक पोर्टल खोलें और कैप्चा स्वयं पूरा करें।',
+  modeBTitle: 'मोड B • ब्राउज़र-सहायता स्थानीय आयात',
+  modeBBody:
+    'आधिकारिक पोर्टल से डाउनलोड की गई फ़ाइल (.html, .htm, .csv, या .txt) यहाँ चुनें। पार्सिंग सुरक्षित रूप से स्थानीय रूप से होती है और कोई भी नकली डेटा नहीं बनाया जाता।',
+  modeBChooseFileBtn: 'डाउनलोड की गई फ़ाइल चुनें',
+  modeBSupportedFormats: 'समर्थित: .html, .htm, .csv, .txt (अधिकतम 2 MB, केवल स्थानीय)',
+  modeBImportedLabel: 'आयातित दस्तावेज़',
+  modeBClearImport: 'आयात हटाएं',
+  modeBNoTablesWarning: 'कोई तालिका नहीं मिली — केवल निकाला गया टेक्स्ट पूर्वावलोकन दिखाया जा रहा है।',
+  modeBPreviewTitle: 'निकाला गया टेक्स्ट पूर्वावलोकन',
 };
 
 export function stringsFor(language: AppLanguage): AppStrings {

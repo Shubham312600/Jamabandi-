@@ -1,31 +1,40 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   CheckCircle2,
-  Clock,
-  CloudOff,
   Copy,
   Download,
   ExternalLink,
+  FileUp,
+  Globe,
   RefreshCw,
   ShieldCheck,
   Timer,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 import { PORTAL_MODULES } from '../data/catalog.ts';
 import { ResilienceBanner } from '../components/ResilienceBanner.tsx';
+import { SmartFetchErrorPanel } from '../components/SmartFetchErrorPanel.tsx';
 import type {
   CaptchaTokenState,
+  DiagnosticStageName,
+  FetchMode,
   FormRadioGroup,
   FormRadioOption,
   FormSelectField,
   FormSubmitButton,
+  ImportedDocumentResult,
   NativePortalPage,
   PlotPreset,
+  PortalDiagnosticsReport,
+  PortalErrorCode,
   PortalSectionId,
   ResilienceMeta,
   RetryQueueItem,
+  SessionStatus,
 } from '../shared/types.ts';
 import { formatCountdownMmSs } from '../utils/calculator.ts';
 
@@ -33,6 +42,10 @@ interface LiveLookupScreenProps {
   strings: AppStrings;
   sectionId: PortalSectionId;
   targetUrl: string;
+  fetchMode: FetchMode;
+  backendReachable: boolean | null;
+  sessionStatus: SessionStatus;
+  lastLiveSuccessAtMillis: number | null;
   page: NativePortalPage | null;
   selectValues: Record<string, string>;
   radioValues: Record<string, string>;
@@ -40,6 +53,12 @@ interface LiveLookupScreenProps {
   isLoading: boolean;
   isPostingBack: boolean;
   errorMessage: string | null;
+  errorCode: PortalErrorCode | null;
+  errorStage: DiagnosticStageName | null;
+  diagnosticsReport: PortalDiagnosticsReport | null;
+  isRunningDiagnostics: boolean;
+  importedDoc: ImportedDocumentResult | null;
+  importError: string | null;
   resilience: ResilienceMeta | null;
   retryItem: RetryQueueItem | null;
   retryCountdownSeconds: number | null;
@@ -48,9 +67,14 @@ interface LiveLookupScreenProps {
   syncTokenRemainingSeconds: number | null;
   wideTableView: boolean;
   presets: PlotPreset[];
+  onSelectFetchMode: (mode: FetchMode) => void;
   onSelectModule: (id: PortalSectionId) => void;
   onReloadPage: () => void;
   onResyncApi: () => void;
+  onRunDiagnostics: () => void;
+  onImportFile: (file: File) => void;
+  onClearImport: () => void;
+  onExportImportedPdf: () => void;
   onQueueAutoRetry: () => void;
   onRetryQueueNow: () => void;
   onToggleRetryPause: () => void;
@@ -71,6 +95,10 @@ export function LiveLookupScreen({
   strings,
   sectionId,
   targetUrl,
+  fetchMode,
+  backendReachable,
+  sessionStatus,
+  lastLiveSuccessAtMillis,
   page,
   selectValues,
   radioValues,
@@ -78,6 +106,12 @@ export function LiveLookupScreen({
   isLoading,
   isPostingBack,
   errorMessage,
+  errorCode,
+  errorStage,
+  diagnosticsReport,
+  isRunningDiagnostics,
+  importedDoc,
+  importError,
   resilience,
   retryItem,
   retryCountdownSeconds,
@@ -86,9 +120,14 @@ export function LiveLookupScreen({
   syncTokenRemainingSeconds,
   wideTableView,
   presets,
+  onSelectFetchMode,
   onSelectModule,
   onReloadPage,
   onResyncApi,
+  onRunDiagnostics,
+  onImportFile,
+  onClearImport,
+  onExportImportedPdf,
   onQueueAutoRetry,
   onRetryQueueNow,
   onToggleRetryPause,
@@ -110,12 +149,19 @@ export function LiveLookupScreen({
     text: '',
   });
   const tableFilter = filterState.scope === filterScopeKey ? filterState.text : '';
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isSnapshotMode =
     resilience?.source === 'stale_cache' || resilience?.source === 'browser_cache';
   const nativeModules = PORTAL_MODULES.filter((m) => m.supportsNativeFetcher);
   const nonCaptchaTextFields = page?.textFields.filter((f) => !f.isCaptchaField) ?? [];
   const captchaFields = page?.textFields.filter((f) => f.isCaptchaField) ?? [];
+  const triggerFilePicker = () => fileInputRef.current?.click();
+  const modeOptions: Array<{ id: FetchMode; label: string; desc: string }> = [
+    { id: 'official_portal', label: strings.fetchModeOfficial, desc: strings.fetchModeOfficialDesc },
+    { id: 'browser_assisted', label: strings.fetchModeAssisted, desc: strings.fetchModeAssistedDesc },
+    { id: 'backend_integration', label: strings.fetchModeBackend, desc: strings.fetchModeBackendDesc },
+  ];
 
   return (
     <div
@@ -155,6 +201,231 @@ export function LiveLookupScreen({
           )}
         </div>
       </div>
+
+      {/* Hidden Local Import File Input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".html,.htm,.csv,.txt"
+        data-testid="lookup-import-file-input"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onImportFile(file);
+          e.currentTarget.value = '';
+        }}
+      />
+
+      {/* 3 Fetch Modes Selector (Mode A / Mode B / Mode C) */}
+      <div
+        role="group"
+        aria-label="Fetch mode"
+        className="grid gap-2.5 sm:grid-cols-3"
+      >
+        {modeOptions.map((opt) => {
+          const active = opt.id === fetchMode;
+          const Icon =
+            opt.id === 'official_portal'
+              ? Globe
+              : opt.id === 'browser_assisted'
+                ? FileUp
+                : Activity;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`fetch-mode-${opt.id}`}
+              aria-pressed={active}
+              onClick={() => onSelectFetchMode(opt.id)}
+              className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors ${
+                active
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)]/65 text-[var(--color-on-primary-container)]'
+                  : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+                <span>{opt.label}</span>
+              </span>
+              <span className="text-[11px] leading-snug text-[var(--color-on-surface-variant)]">
+                {opt.desc}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Mode A: Official Web Portal */}
+      {fetchMode === 'official_portal' && (
+        <section
+          data-testid="mode-official-portal-card"
+          className="space-y-3 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5"
+        >
+          <h2 className="font-display text-base font-bold text-[var(--color-primary)]">
+            {strings.modeAInstructionsTitle}
+          </h2>
+          <p className="text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+            {strings.modeAInstructionsBody}
+          </p>
+          <div className="flex flex-wrap gap-2.5">
+            <a
+              href={targetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{strings.actionOpenOfficialPortal}</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => onOpenInWebPortal(targetUrl, sectionId)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-4 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
+            >
+              <span>{strings.lookupOpenWebViewCta}</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Mode B: Browser-Assisted Local Import */}
+      {fetchMode === 'browser_assisted' && (
+        <section
+          data-testid="mode-browser-assisted-card"
+          className="space-y-4 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="font-display text-base font-bold text-[var(--color-primary)]">
+                {strings.modeBTitle}
+              </h2>
+              <p className="text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+                {strings.modeBBody}
+              </p>
+              <p className="text-[11px] font-medium text-[var(--color-secondary)]">
+                {strings.modeBSupportedFormats}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="mode-b-choose-file-btn"
+              onClick={triggerFilePicker}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+            >
+              <FileUp className="h-4 w-4" aria-hidden="true" />
+              <span>{strings.modeBChooseFileBtn}</span>
+            </button>
+          </div>
+
+          {importError && (
+            <div
+              data-testid="mode-b-import-error"
+              className="flex items-start gap-2 rounded-xl border border-[var(--color-error)]/40 bg-[var(--color-error-container)] p-3 text-xs text-[var(--color-on-error-container)]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{importError}</span>
+            </div>
+          )}
+
+          {importedDoc && (
+            <div data-testid="mode-b-imported-result" className="space-y-3 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[var(--color-on-surface)]">
+                    {importedDoc.title}
+                  </h3>
+                  <p className="text-[11px] text-[var(--color-on-surface-variant)]">
+                    {strings.modeBImportedLabel}: {importedDoc.fileName} ({importedDoc.fileType.toUpperCase()},{' '}
+                    {Math.max(1, Math.round(importedDoc.fileSizeBytes / 1024))} KB)
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {importedDoc.tables.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onExportImportedPdf}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-primary)]"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{strings.lookupExportPdfCta}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClearImport}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{strings.modeBClearImport}</span>
+                  </button>
+                </div>
+              </div>
+
+              {importedDoc.warnings.map((w, idx) => (
+                <p key={idx} className="text-xs font-medium text-[var(--color-secondary)]">
+                  {w}
+                </p>
+              ))}
+
+              {importedDoc.tables.length > 0 ? (
+                <div className="space-y-3">
+                  {importedDoc.tables.map((tbl, tIdx) => (
+                    <div
+                      key={tIdx}
+                      className="overflow-hidden rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)]"
+                    >
+                      <div className="border-b border-[var(--color-outline)] bg-[var(--color-surface-variant)]/50 px-3 py-2 text-xs font-bold text-[var(--color-primary)]">
+                        {tbl.title}
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]">
+                              {tbl.headers.map((h, hIdx) => (
+                                <th key={hIdx} className="border-b border-[var(--color-outline)] px-3 py-2 font-bold">
+                                  {h}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {tbl.rows.map((row, rIdx) => (
+                              <tr
+                                key={rIdx}
+                                className={
+                                  rIdx % 2 === 1 ? 'bg-[var(--color-background)]' : 'bg-[var(--color-surface)]'
+                                }
+                              >
+                                {tbl.headers.map((_, cIdx) => (
+                                  <td
+                                    key={cIdx}
+                                    className="tabular-nums border-b border-[var(--color-outline-variant)] px-3 py-2 text-[var(--color-on-surface)]"
+                                  >
+                                    {row[cIdx] || '-'}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-on-surface-variant)]">
+                    {strings.modeBPreviewTitle}
+                  </p>
+                  <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-on-surface)]">
+                    {importedDoc.textPreview}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Module Selector Strip */}
       <div className="space-y-2">
@@ -230,8 +501,9 @@ export function LiveLookupScreen({
               </div>
               <div className="tabular-nums mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-on-primary-container)]/90">
                 <span>
-                  {strings.captchaTokenLabel}: {page?.captchaRefreshToken || tokenState.token}
-                  {tokenState.refreshCount > 0 ? ` (#${tokenState.refreshCount})` : ''}
+                  {tokenState.hasActiveSessionCookie
+                    ? strings.sessionCookieActiveLabel
+                    : strings.sessionCookieNoneLabel}
                 </span>
                 {page && page.fetchDurationMs > 0 && <span>{(page.fetchDurationMs / 1000).toFixed(2)}s</span>}
                 <button
@@ -299,93 +571,28 @@ export function LiveLookupScreen({
         </div>
       )}
 
-      {/* Unreachable / Offline Live Portal Card */}
-      {!isLoading && !page && errorMessage && (
-        <div
-          data-testid="lookup-offline-card"
-          className="space-y-4 rounded-2xl border border-[var(--color-error)]/35 bg-[var(--color-surface)] p-5"
-        >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--color-error-container)] text-[var(--color-on-error-container)]">
-              <CloudOff className="h-5 w-5" />
-            </div>
-            <div className="space-y-1">
-              <h2 className="font-display text-base font-bold text-[var(--color-on-surface)]">
-                {strings.lookupErrorTitle}
-              </h2>
-              <p className="text-xs font-medium text-[var(--color-error)]">{errorMessage}</p>
-              <p className="text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
-                {strings.lookupNetworkNote}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2.5">
-            {!retryItem ? (
-              <button
-                type="button"
-                data-testid="lookup-queue-retry-btn"
-                onClick={onQueueAutoRetry}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
-              >
-                <Clock className="h-3.5 w-3.5" />
-                <span>{strings.resilienceQueueBtn}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="lookup-stop-retry-btn"
-                onClick={onCancelRetryQueue}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-error)]/40 bg-[var(--color-error-container)] px-4 py-2 text-xs font-semibold text-[var(--color-on-error-container)] hover:opacity-95"
-              >
-                <Clock className="h-3.5 w-3.5" />
-                <span>{strings.resilienceStopQueueBtn}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="lookup-error-resync-btn"
-              onClick={onResyncApi}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>{strings.resyncApiAction}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="lookup-retry-btn"
-              onClick={onReloadPage}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>{strings.retryConnection}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onResetSessionToken}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--color-primary)]" />
-              <span>{strings.resetSessionTokenAction}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenInWebPortal(targetUrl, sectionId)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
-            >
-              <span>{strings.lookupErrorFallbackCta}</span>
-            </button>
-            <a
-              href={targetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3.5 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>{strings.portalOpenExternal}</span>
-            </a>
-          </div>
-        </div>
+      {/* Upgraded Smart Fetch Error & Diagnostics Panel (Mode C) */}
+      {fetchMode === 'backend_integration' && !isLoading && ((!page && errorMessage) || diagnosticsReport) && (
+        <SmartFetchErrorPanel
+          strings={strings}
+          targetUrl={targetUrl}
+          fetchMode={fetchMode}
+          backendReachable={backendReachable}
+          portalReachable={Boolean(page && !isSnapshotMode)}
+          sessionStatus={sessionStatus}
+          lastLiveSuccessAtMillis={lastLiveSuccessAtMillis}
+          errorCode={errorCode}
+          errorStage={errorStage}
+          errorMessage={errorMessage}
+          isBusy={isLoading || isPostingBack}
+          isRunningDiagnostics={isRunningDiagnostics}
+          diagnosticsReport={diagnosticsReport}
+          onRetry={onReloadPage}
+          onResetSession={onResetSessionToken}
+          onOpenOfficialPortal={() => onOpenInWebPortal(targetUrl, sectionId)}
+          onRunDiagnostics={onRunDiagnostics}
+          onImportDocument={triggerFilePicker}
+        />
       )}
 
       {/* Server Error / Notice when a page is loaded */}
@@ -518,8 +725,8 @@ export function LiveLookupScreen({
                 <span className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
                   {strings.lookupCaptchaTitle}
                 </span>
-                <span className="tabular-nums text-xs font-semibold text-[var(--color-secondary)]">
-                  {page.captchaRefreshToken || tokenState.token}
+                <span className="text-xs font-semibold text-[var(--color-secondary)]">
+                  {strings.sessionStatusCaptcha}
                 </span>
               </div>
 

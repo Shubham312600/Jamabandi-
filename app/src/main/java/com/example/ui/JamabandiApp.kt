@@ -141,14 +141,12 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 builtInZoomControls = true
                 displayZoomControls = false
                 setSupportZoom(true)
+                allowFileAccess = false
+                allowContentAccess = false
                 useWideViewPort = desktopViewport
                 loadWithOverviewMode = desktopViewport
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                userAgentString = if (desktopViewport) {
-                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                } else {
-                    WebSettings.getDefaultUserAgent(context)
-                }
+                userAgentString = WebSettings.getDefaultUserAgent(context)
             }
         }
     }
@@ -466,6 +464,10 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     navigateToRoute(ROUTE_PORTAL)
                                     viewModel.launchPortalSection(section, explicitUrl = url)
                                 },
+                                onSelectFetchMode = viewModel::selectFetchMode,
+                                onRunDiagnostics = viewModel::runDiagnostics,
+                                onImportDocument = viewModel::importLocalDocument,
+                                onClearImportedDocument = viewModel::clearImportedDocument,
                                 onShowMessage = { msg ->
                                     scope.launch {
                                         snackbarHostState.showSnackbar(msg)
@@ -571,7 +573,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.syncTokenPopupBody)
                         Text(
-                            text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
+                            text = if (captchaTokenState.hasActiveSessionCookie) {
+                                "Portal session cookie active"
+                            } else {
+                                "No active session cookie"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )

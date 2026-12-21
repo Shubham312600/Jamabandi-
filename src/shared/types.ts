@@ -164,6 +164,74 @@ export interface ResilienceMeta {
   lastError?: string | null;
 }
 
+export type PortalErrorCode =
+  | 'DNS_FAILURE'
+  | 'TCP_CONNECTION_FAILED'
+  | 'TLS_HANDSHAKE_FAILED'
+  | 'CONNECTION_RESET'
+  | 'REQUEST_TIMEOUT'
+  | 'HTTP_ACCESS_DENIED'
+  | 'HTTP_SERVER_ERROR'
+  | 'SESSION_EXPIRED'
+  | 'CAPTCHA_REQUIRED'
+  | 'INVALID_PORTAL_RESPONSE'
+  | 'UNSUPPORTED_PORTAL_RESPONSE';
+
+export type FetchMode = 'official_portal' | 'browser_assisted' | 'backend_integration';
+
+export type SessionStatus =
+  | 'uninitialized'
+  | 'active'
+  | 'expired'
+  | 'captcha_required'
+  | 'reset';
+
+export type DiagnosticStageName =
+  | 'dns'
+  | 'tcp'
+  | 'tls'
+  | 'https'
+  | 'redirect'
+  | 'content';
+
+export interface DiagnosticStageResult {
+  stage: DiagnosticStageName;
+  ok: boolean;
+  durationMs: number;
+  detail: string;
+  errorCode?: PortalErrorCode;
+}
+
+export interface PortalDiagnosticsReport {
+  targetUrl: string;
+  host: string;
+  checkedAtMillis: number;
+  runtime: string;
+  overallOk: boolean;
+  primaryErrorCode: PortalErrorCode | null;
+  failingStage: DiagnosticStageName | null;
+  explanation: string;
+  dnsAddresses: string[];
+  redirectChain: string[];
+  httpStatus: number | null;
+  contentType: string | null;
+  tlsProtocol: string | null;
+  tlsAuthorized: boolean | null;
+  totalDurationMs: number;
+  stages: DiagnosticStageResult[];
+}
+
+export interface ImportedDocumentResult {
+  fileName: string;
+  fileType: 'html' | 'csv' | 'txt';
+  fileSizeBytes: number;
+  importedAtMillis: number;
+  title: string;
+  tables: ParsedResultTable[];
+  textPreview: string;
+  warnings: string[];
+}
+
 export interface PortalStatusResponse {
   circuitState: CircuitState;
   consecutiveFailures: number;
@@ -175,30 +243,43 @@ export interface PortalStatusResponse {
   lastLiveSuccessAtMillis: number | null;
   lastFailureAtMillis: number | null;
   lastFailureMessage: string | null;
+  lastErrorCode?: PortalErrorCode | null;
 }
 
 export interface PortalMenuResponse {
   reachable: boolean;
   links: DiscoveredMenuLink[];
   errorMessage?: string;
+  errorCode?: PortalErrorCode | null;
   resilience?: ResilienceMeta;
 }
 
 export interface PortalPageResponse {
   reachable: boolean;
   sessionId: string;
+  sessionToken?: string;
+  sessionStatus?: SessionStatus;
+  fetchMode?: FetchMode;
   page: NativePortalPage | null;
   tokenState: CaptchaTokenState;
   errorMessage?: string;
+  errorCode?: PortalErrorCode | null;
+  errorStage?: DiagnosticStageName | null;
+  lastLiveSuccessAtMillis?: number | null;
+  httpStatus?: number | null;
+  contentType?: string | null;
+  durationMs?: number | null;
   resilience?: ResilienceMeta;
 }
 
 export interface PortalCaptchaResponse {
   reachable: boolean;
   sessionId: string;
+  sessionStatus?: SessionStatus;
   captchaImageDataUrl: string | null;
   tokenState: CaptchaTokenState;
   errorMessage?: string;
+  errorCode?: PortalErrorCode | null;
 }
 
 export interface RetryQueueItem {

@@ -11,17 +11,25 @@ import com.example.data.local.RecordType
 import com.example.data.local.SavedRecordEntity
 import com.example.data.portal.AspNetPortalClient
 import com.example.data.portal.CaptchaTokenState
+import com.example.data.portal.DiagnosticStageName
 import com.example.data.portal.DiscoveredMenuLink
+import com.example.data.portal.FetchMode
 import com.example.data.portal.FormRadioGroup
 import com.example.data.portal.FormRadioOption
 import com.example.data.portal.FormSelectField
 import com.example.data.portal.FormSubmitButton
+import com.example.data.portal.ImportedDocumentResult
 import com.example.data.portal.NativePortalPage
+import com.example.data.portal.ParsedResultTable
+import com.example.data.portal.PortalDiagnosticsReport
+import com.example.data.portal.PortalErrorCode
 import com.example.data.portal.PortalPdfEngine
 import com.example.data.portal.PortalSection
+import com.example.data.portal.SessionStatus
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.PreferencesRepository
 import com.example.data.repository.JamabandiRepository
+import org.jsoup.Jsoup
 import com.example.i18n.AppLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -52,13 +60,22 @@ data class PortalLoadCommand(
 data class NativeLookupUiState(
     val section: PortalSection = PortalSection.NAKAL,
     val targetUrl: String = PortalSection.NAKAL.defaultUrl,
+    val fetchMode: FetchMode = FetchMode.BACKEND_INTEGRATION,
+    val sessionStatus: SessionStatus = SessionStatus.NONE,
     val isLoading: Boolean = false,
     val isPostingBack: Boolean = false,
     val page: NativePortalPage? = null,
     val selectValues: Map<String, String> = emptyMap(),
     val radioValues: Map<String, String> = emptyMap(),
     val textValues: Map<String, String> = emptyMap(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val errorCode: PortalErrorCode? = null,
+    val errorStage: DiagnosticStageName? = null,
+    val lastLiveSuccessAtMillis: Long? = null,
+    val diagnosticsReport: PortalDiagnosticsReport? = null,
+    val isRunningDiagnostics: Boolean = false,
+    val importedDocument: ImportedDocumentResult? = null,
+    val importError: String? = null
 )
 
 class JamabandiViewModel(
@@ -315,13 +332,19 @@ class JamabandiViewModel(
                 null
             }
 
-            _nativeLookupState.value = NativeLookupUiState(
+            val prev = _nativeLookupState.value
+            _nativeLookupState.value = prev.copy(
                 section = section,
                 targetUrl = resolved,
                 isLoading = true,
+                isPostingBack = false,
                 page = bootstrapPage,
                 selectValues = bootstrapPage?.selectFields?.associate { it.name to it.selectedValue }.orEmpty(),
-                errorMessage = null
+                radioValues = emptyMap(),
+                textValues = emptyMap(),
+                errorMessage = null,
+                errorCode = null,
+                errorStage = null
             )
 
             try {
@@ -356,13 +379,171 @@ class JamabandiViewModel(
                 selectValues = emptyMap(),
                 radioValues = emptyMap(),
                 textValues = emptyMap(),
-                errorMessage = null
+                errorMessage = null,
+                errorCode = null,
+                errorStage = null,
+                sessionStatus = SessionStatus.NONE
             )
         }
         viewModelScope.launch {
-            _events.emit(UiEvent.ShowMessage("$toastMessage (${freshState.token})"))
+            _events.emit(UiEvent.ShowMessage(toastMessage))
         }
         openNativeLookup(current.section, canonicalUrl, forceFresh = true)
+    }
+
+    fun selectFetchMode(mode: FetchMode) {
+        _nativeLookupState.update { it.copy(fetchMode = mode) }
+    }
+
+    fun runDiagnostics() {
+        val current = _nativeLookupState.value
+        if (current.isRunningDiagnostics) return
+        val target = sanitizeModuleUrl(current.section, current.targetUrl)
+        viewModelScope.launch {
+            _nativeLookupState.update { it.copy(isRunningDiagnostics = true) }
+            val report = AspNetPortalClient.runPortalDiagnostics(target)
+            _nativeLookupState.update { prev ->
+                prev.copy(
+                    isRunningDiagnostics = false,
+                    diagnosticsReport = report,
+                    errorCode = report.primaryErrorCode ?: prev.errorCode,
+                    errorStage = report.failingStage ?: prev.errorStage,
+                    sessionStatus = if (report.overallOk) {
+                        prev.sessionStatus
+                    } else if (report.primaryErrorCode == PortalErrorCode.SESSION_EXPIRED) {
+                        SessionStatus.EXPIRED
+                    } else {
+                        SessionStatus.UNREACHABLE
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearImportedDocument() {
+        _nativeLookupState.update { it.copy(importedDocument = null, importError = null) }
+    }
+
+    fun importLocalDocument(fileName: String, content: String, sizeBytes: Long) {
+        val lower = fileName.lowercase()
+        val ext = lower.substringAfterLast('.', "")
+        if (ext !in setOf("html", "htm", "csv", "txt")) {
+            _nativeLookupState.update {
+                it.copy(
+                    importedDocument = null,
+                    importError = "Unsupported file type. Import a downloaded .html, .htm, .csv, or .txt record."
+                )
+            }
+            return
+        }
+        if (sizeBytes > 2L * 1024L * 1024L) {
+            _nativeLookupState.update {
+                it.copy(
+                    importedDocument = null,
+                    importError = "File exceeds the 2 MB local import limit."
+                )
+            }
+            return
+        }
+        if (content.isBlank() || content.contains('\u0000')) {
+            _nativeLookupState.update {
+                it.copy(
+                    importedDocument = null,
+                    importError = "The selected file is empty or appears to be binary."
+                )
+            }
+            return
+        }
+        val tables = mutableListOf<ParsedResultTable>()
+        val warnings = mutableListOf<String>()
+        var title = fileName.substringBeforeLast('.').ifBlank { "Imported Record" }
+        var preview = content.take(4_000)
+
+        if (ext == "html" || ext == "htm") {
+            val doc = Jsoup.parse(content)
+            doc.select("script, style, noscript, iframe, object, embed").remove()
+            title = doc.title().trim().ifBlank { title }
+            doc.select("table").forEach { table ->
+                if (table.select("table").any { it !== table }) return@forEach
+                val rows = table.select("tr")
+                if (rows.size < 2) return@forEach
+                val headers = rows.firstOrNull()?.select("th, td")?.map {
+                    it.text().replace(Regex("\\s+"), " ").trim()
+                }.orEmpty()
+                if (headers.isEmpty() || headers.all { it.isBlank() }) return@forEach
+                val dataRows = rows.drop(1).mapNotNull { tr ->
+                    val cells = tr.select("td, th").map { it.text().replace(Regex("\\s+"), " ").trim() }
+                    cells.takeIf { c -> c.any { it.isNotBlank() } }
+                }
+                if (dataRows.isNotEmpty()) {
+                    tables.add(
+                        ParsedResultTable(
+                            title = table.selectFirst("caption")?.text()?.trim().orEmpty().ifBlank { "Table ${tables.size + 1}" },
+                            headers = headers,
+                            rows = dataRows.take(250)
+                        )
+                    )
+                }
+            }
+            preview = doc.body()?.text()?.replace(Regex("\\s+"), " ")?.trim()?.take(4_000).orEmpty()
+            if (tables.isEmpty()) {
+                warnings.add("No structured tables were found in this HTML file; showing text preview.")
+            }
+        } else if (ext == "csv") {
+            val lines = content.split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.size >= 2) {
+                val headers = splitSimpleCsv(lines.first())
+                val rows = lines.drop(1).take(250).map { splitSimpleCsv(it) }
+                if (headers.isNotEmpty() && rows.isNotEmpty()) {
+                    tables.add(
+                        ParsedResultTable(
+                            title = title,
+                            headers = headers,
+                            rows = rows
+                        )
+                    )
+                }
+            }
+            if (tables.isEmpty()) {
+                warnings.add("Could not detect CSV header and data rows; showing text preview.")
+            }
+        } else {
+            warnings.add("Plain text imported locally on this device.")
+        }
+
+        _nativeLookupState.update {
+            it.copy(
+                fetchMode = FetchMode.BROWSER_ASSISTED,
+                importError = null,
+                importedDocument = ImportedDocumentResult(
+                    fileName = fileName,
+                    fileType = ext,
+                    fileSizeBytes = sizeBytes,
+                    title = title,
+                    tables = tables,
+                    textPreview = preview,
+                    warnings = warnings
+                )
+            )
+        }
+    }
+
+    private fun splitSimpleCsv(line: String): List<String> {
+        val cells = mutableListOf<String>()
+        val sb = StringBuilder()
+        var inQuotes = false
+        for (ch in line) {
+            when {
+                ch == '"' -> inQuotes = !inQuotes
+                ch == ',' && !inQuotes -> {
+                    cells.add(sb.toString().trim())
+                    sb.clear()
+                }
+                else -> sb.append(ch)
+            }
+        }
+        cells.add(sb.toString().trim())
+        return cells
     }
 
     fun ensureNativeLookupLoaded() {
@@ -576,7 +757,7 @@ class JamabandiViewModel(
                             )
                         }
                         if (!toastMessage.isNullOrBlank()) {
-                            _events.emit(UiEvent.ShowMessage("$toastMessage ($freshToken)"))
+                            _events.emit(UiEvent.ShowMessage(toastMessage))
                         }
                     },
                     onFailure = {
@@ -597,7 +778,7 @@ class JamabandiViewModel(
         timerAnchorMillis = System.currentTimeMillis()
         _showTokenRefreshPrompt.value = false
         viewModelScope.launch {
-            _events.emit(UiEvent.ShowMessage("$toastMessage (${updated.token})"))
+            _events.emit(UiEvent.ShowMessage(toastMessage))
         }
     }
 
@@ -614,15 +795,18 @@ class JamabandiViewModel(
         _nativeLookupState.update { prev ->
             prev.copy(
                 targetUrl = canonicalUrl,
+                sessionStatus = SessionStatus.NONE,
                 page = null,
                 selectValues = emptyMap(),
                 radioValues = emptyMap(),
                 textValues = emptyMap(),
-                errorMessage = null
+                errorMessage = null,
+                errorCode = null,
+                errorStage = null
             )
         }
         viewModelScope.launch {
-            _events.emit(UiEvent.ShowMessage("$toastMessage (${freshState.token})"))
+            _events.emit(UiEvent.ShowMessage(toastMessage))
         }
         if (shouldReload) {
             openNativeLookup(current.section, canonicalUrl, forceFresh = true)
@@ -706,27 +890,38 @@ class JamabandiViewModel(
                 )
                 val finalSelects = finalPage.selectFields.associate { it.name to it.selectedValue }
 
-                _nativeLookupState.value = NativeLookupUiState(
+                val prev = _nativeLookupState.value
+                _nativeLookupState.value = prev.copy(
                     section = section,
                     targetUrl = targetUrl,
+                    sessionStatus = AspNetPortalClient.sessionStatus,
                     isLoading = false,
                     isPostingBack = false,
                     page = finalPage,
                     selectValues = finalSelects,
                     radioValues = finalPage.radioGroups.associate { it.name to it.selectedValue },
                     textValues = finalPage.textFields.associate { it.name to it.value },
-                    errorMessage = null
+                    errorMessage = null,
+                    errorCode = null,
+                    errorStage = null,
+                    lastLiveSuccessAtMillis = AspNetPortalClient.lastLiveSuccessAtMillis
                 )
             },
             onFailure = { err ->
-                _nativeLookupState.value = NativeLookupUiState(
+                val (code, stage) = AspNetPortalClient.classifyPortalError(err)
+                val prev = _nativeLookupState.value
+                _nativeLookupState.value = prev.copy(
                     section = section,
                     targetUrl = targetUrl,
+                    sessionStatus = if (code == PortalErrorCode.SESSION_EXPIRED) SessionStatus.EXPIRED else SessionStatus.UNREACHABLE,
                     isLoading = false,
                     isPostingBack = false,
                     page = fallbackBootstrap,
                     selectValues = fallbackBootstrap?.selectFields?.associate { it.name to it.selectedValue }.orEmpty(),
-                    errorMessage = formatPortalError(err, "Unable to connect to jamabandi.nic.in")
+                    errorMessage = formatPortalError(err, code, "Unable to connect to jamabandi.nic.in"),
+                    errorCode = code,
+                    errorStage = stage,
+                    lastLiveSuccessAtMillis = AspNetPortalClient.lastLiveSuccessAtMillis
                 )
             }
         )
@@ -798,11 +993,15 @@ class JamabandiViewModel(
                             val existing = if (field.isCaptchaField && captchaRejected) "" else prev.textValues[field.name]
                             field.name to (field.value.ifBlank { existing.orEmpty() })
                         },
-                        errorMessage = null
+                        errorMessage = null,
+                        errorCode = null,
+                        errorStage = null,
+                        sessionStatus = AspNetPortalClient.sessionStatus,
+                        lastLiveSuccessAtMillis = AspNetPortalClient.lastLiveSuccessAtMillis
                     )
                 }
                 if (!captchaRefreshedToast.isNullOrBlank()) {
-                    _events.emit(UiEvent.ShowMessage("$captchaRefreshedToast (${finalPage.captchaRefreshToken})"))
+                    _events.emit(UiEvent.ShowMessage(captchaRefreshedToast))
                 }
                 val imgUrl = finalPage.captchaImageUrl
                 if (captchaRejected &&
@@ -814,29 +1013,36 @@ class JamabandiViewModel(
                 }
             },
             onFailure = { err ->
+                val (code, stage) = AspNetPortalClient.classifyPortalError(err)
                 _nativeLookupState.update { prev ->
                     prev.copy(
                         isLoading = false,
                         isPostingBack = false,
-                        errorMessage = formatPortalError(err, "Server postback failed")
+                        sessionStatus = if (code == PortalErrorCode.SESSION_EXPIRED) SessionStatus.EXPIRED else SessionStatus.UNREACHABLE,
+                        errorMessage = formatPortalError(err, code, "Server postback failed"),
+                        errorCode = code,
+                        errorStage = stage,
+                        lastLiveSuccessAtMillis = AspNetPortalClient.lastLiveSuccessAtMillis
                     )
                 }
             }
         )
     }
 
-    private fun formatPortalError(err: Throwable, fallback: String): String {
+    private fun formatPortalError(err: Throwable, code: PortalErrorCode, fallback: String): String {
         val raw = err.message.orEmpty()
-        return when {
-            err is AspNetPortalClient.PortalErrorPageException ||
-                raw.contains("error page", ignoreCase = true) -> {
-                "jamabandi.nic.in returned an Error Page (expired session). Tap Resync API to establish a fresh session."
-            }
-            raw.contains("timeout", ignoreCase = true) ||
-                err is java.net.SocketTimeoutException -> {
-                "jamabandi.nic.in did not respond within the fast timeout (retried automatically). Tap Retry or Resync API."
-            }
-            else -> raw.ifBlank { fallback }
+        return when (code) {
+            PortalErrorCode.DNS_FAILURE -> "DNS lookup failed for jamabandi.nic.in. Check your network DNS settings."
+            PortalErrorCode.TCP_CONNECTION_FAILED -> "TCP connection to jamabandi.nic.in failed. The server or network firewall may be blocking port 443."
+            PortalErrorCode.TLS_HANDSHAKE_FAILED -> "TLS certificate verification failed for jamabandi.nic.in. Connection cancelled for your security."
+            PortalErrorCode.CONNECTION_RESET -> "The remote host closed or reset the connection before sending a response."
+            PortalErrorCode.REQUEST_TIMEOUT -> "jamabandi.nic.in did not respond before the timeout expired. Run Diagnostics or try again."
+            PortalErrorCode.HTTP_ACCESS_DENIED -> "The portal denied access to this request (HTTP 401/403)."
+            PortalErrorCode.HTTP_SERVER_ERROR -> "The government portal returned a server error (HTTP 5xx)."
+            PortalErrorCode.SESSION_EXPIRED -> "Your portal session expired or returned an error page. Tap Reset Session to start fresh."
+            PortalErrorCode.CAPTCHA_REQUIRED -> "CAPTCHA verification is required by jamabandi.nic.in before proceeding."
+            PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE -> raw.ifBlank { "The portal returned an unsupported response type or blocked redirect." }
+            PortalErrorCode.INVALID_PORTAL_RESPONSE -> raw.ifBlank { fallback }
         }
     }
 

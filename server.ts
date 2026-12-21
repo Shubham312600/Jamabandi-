@@ -2,8 +2,11 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FormSubmitButton, NativePortalPage } from './src/shared/types.ts';
+import { PORTAL_MODULES } from './src/data/catalog.ts';
+import { classifyPortalError, runPortalDiagnostics } from './src/server/diagnostics.ts';
 import {
   buildTokenState,
+  deriveSessionStatus,
   fetchCaptchaImageAsDataUrl,
   fetchLiveEmbedFrame,
   fetchLiveFormPageResilient,
@@ -41,24 +44,184 @@ function sanitizeFieldRecord(input: unknown): Record<string, string> {
   return out;
 }
 
-// Simple health endpoint
+const VALID_MODULE_IDS = new Set(PORTAL_MODULES.map((m) => m.id));
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    if (buckets.size > 500) {
+      for (const [k, v] of buckets.entries()) {
+        if (v.resetAt <= now) buckets.delete(k);
+      }
+    }
+    let entry = buckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      buckets.set(key, entry);
+    }
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      res.set('Retry-After', String(retryAfterSec)).status(429).json({
+        reachable: false,
+        errorCode: 'REQUEST_TIMEOUT',
+        errorMessage: `Rate limit reached. Please wait ${retryAfterSec}s before retrying.`,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+const portalRateLimiter = createRateLimiter(60, 60_000);
+const diagnosticsRateLimiter = createRateLimiter(12, 60_000);
+
+function readCookieValue(req: express.Request, name: string): string | undefined {
+  const header = req.header('cookie');
+  if (!header) return undefined;
+  const pairs = header.split(';');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const k = pair.slice(0, eqIdx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(pair.slice(eqIdx + 1).trim());
+      } catch {
+        return pair.slice(eqIdx + 1).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function writeSessionOwnerCookie(req: express.Request, res: express.Response, token: string): void {
+  const isSecure = req.secure || req.header('x-forwarded-proto') === 'https';
+  const attrs = [
+    `jb_session_tok=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/api/portal',
+    'Max-Age=7200',
+    ...(isSecure ? ['SameSite=None', 'Secure', 'Partitioned'] : ['SameSite=Lax']),
+  ];
+  res.append('Set-Cookie', attrs.join('; '));
+}
+
+function readSessionToken(req: express.Request): string | undefined {
+  const headerToken = req.header('x-session-token');
+  if (typeof headerToken === 'string' && headerToken.trim().length > 0) {
+    return headerToken.trim();
+  }
+  const bodyToken = (req.body as { sessionToken?: unknown } | undefined)?.sessionToken;
+  if (typeof bodyToken === 'string' && bodyToken.trim().length > 0) {
+    return bodyToken.trim();
+  }
+  const cookieToken = readCookieValue(req, 'jb_session_tok');
+  if (typeof cookieToken === 'string' && cookieToken.trim().length > 0) {
+    return cookieToken.trim();
+  }
+  return undefined;
+}
+
+function resolveAuthorizedSession(
+  req: express.Request,
+  res: express.Response,
+  sessionId?: string,
+) {
+  const result = getOrCreateSession(sessionId, readSessionToken(req));
+  if (result.forbidden) {
+    res.status(403).json({
+      reachable: false,
+      errorCode: 'HTTP_ACCESS_DENIED',
+      errorMessage: 'Session token mismatch. Reset session to start a new isolated session.',
+    });
+    return null;
+  }
+  if (result.sessionToken) {
+    writeSessionOwnerCookie(req, res, result.sessionToken);
+  }
+  return result;
+}
+
+function validateModuleIdIfPresent(moduleId: unknown): boolean {
+  if (moduleId === undefined || moduleId === null || moduleId === '') return true;
+  if (typeof moduleId !== 'string') return false;
+  return VALID_MODULE_IDS.has(moduleId as (typeof PORTAL_MODULES)[number]['id']);
+}
+
+// Simple health endpoints
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'jamabandi-companion', timestamp: Date.now() });
+  res.json({
+    ok: true,
+    service: 'jamabandi-companion',
+    runtime: process.env.K_SERVICE ? `Cloud Run (${process.env.K_SERVICE})` : `Node.js ${process.version}`,
+    timestamp: Date.now(),
+  });
 });
+
+app.get('/api/portal/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'jamabandi-portal-backend',
+    runtime: process.env.K_SERVICE ? `Cloud Run (${process.env.K_SERVICE})` : `Node.js ${process.version}`,
+    timestamp: Date.now(),
+  });
+});
+
+app.use('/api/portal', portalRateLimiter);
 
 // Traffic resilience & circuit breaker status endpoint
 app.get('/api/portal/status', (_req, res) => {
   res.json(getPortalResilienceStatus());
 });
 
-// Initialize or retrieve real server session token state + pre-warm highest-priority Jamabandi Nakal
+// Live backend network diagnostics (DNS -> TCP -> TLS -> HTTPS -> Redirect -> Content)
+async function handleDiagnosticsRequest(req: express.Request, res: express.Response) {
+  const rawUrl =
+    typeof req.body?.url === 'string'
+      ? req.body.url
+      : typeof req.query.url === 'string'
+        ? req.query.url
+        : PORTAL_NAKAL_URL;
+  const moduleId = req.body?.moduleId ?? req.query.moduleId;
+  if (!validateModuleIdIfPresent(moduleId)) {
+    res.status(400).json({ error: 'Invalid module identifier' });
+    return;
+  }
+  let safeUrl: string;
+  try {
+    safeUrl = validatePortalUrl(rawUrl);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid portal URL' });
+    return;
+  }
+  const report = await runPortalDiagnostics(safeUrl, validatePortalUrl);
+  res.json(report);
+}
+
+app.get('/api/portal/diagnostics', diagnosticsRateLimiter, (req, res) => {
+  void handleDiagnosticsRequest(req, res);
+});
+
+app.post('/api/portal/diagnostics', diagnosticsRateLimiter, (req, res) => {
+  void handleDiagnosticsRequest(req, res);
+});
+
+// Initialize or retrieve isolated server session + pre-warm highest-priority Jamabandi Nakal
 app.get('/api/portal/session', (req, res) => {
   const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
-  const { id, session } = getOrCreateSession(sessionId);
-  void warmupNakalForSession(session);
+  const auth = resolveAuthorizedSession(req, res, sessionId);
+  if (!auth) return;
+  void warmupNakalForSession(auth.session);
   res.json({
-    sessionId: id,
-    tokenState: buildTokenState(session),
+    sessionId: auth.id,
+    ...(auth.sessionToken ? { sessionToken: auth.sessionToken } : {}),
+    sessionStatus: deriveSessionStatus(auth.session),
+    fetchMode: 'backend_integration',
+    tokenState: buildTokenState(auth.session),
+    lastLiveSuccessAtMillis: auth.session.lastLiveSuccessAtMillis,
   });
 });
 
@@ -69,6 +232,7 @@ app.get('/api/portal/menu', async (_req, res) => {
     res.json({
       reachable: true,
       links: result.links,
+      errorCode: null,
       resilience: result.resilience,
     });
     return;
@@ -76,6 +240,7 @@ app.get('/api/portal/menu', async (_req, res) => {
   res.json({
     reachable: false,
     links: result.links,
+    errorCode: result.errorCode ?? null,
     resilience: result.resilience,
     errorMessage:
       result.errorMessage ||
@@ -87,16 +252,24 @@ app.get('/api/portal/menu', async (_req, res) => {
 app.post('/api/portal/page', async (req, res) => {
   const {
     url = PORTAL_HOME_URL,
+    moduleId,
     sessionId,
     forceFresh = false,
     allowStaleCache = true,
   } = (req.body || {}) as {
     url?: string;
+    moduleId?: string;
     sessionId?: string;
     forceFresh?: boolean;
     allowStaleCache?: boolean;
   };
-  const { id, session } = getOrCreateSession(sessionId);
+  if (!validateModuleIdIfPresent(moduleId)) {
+    res.status(400).json({ error: 'Invalid module identifier' });
+    return;
+  }
+  const auth = resolveAuthorizedSession(req, res, sessionId);
+  if (!auth) return;
+  const { id, session, sessionToken } = auth;
 
   let safeUrl: string;
   try {
@@ -114,32 +287,50 @@ app.post('/api/portal/page', async (req, res) => {
     res.json({
       reachable: result.reachable,
       sessionId: id,
+      ...(sessionToken ? { sessionToken } : {}),
+      sessionStatus: result.sessionStatus,
+      fetchMode: 'backend_integration',
       page: result.page,
       tokenState: buildTokenState(session),
+      lastLiveSuccessAtMillis: session.lastLiveSuccessAtMillis,
+      errorCode: result.errorCode ?? null,
+      errorStage: result.errorStage ?? null,
+      durationMs: result.page?.fetchDurationMs ?? null,
       resilience: result.resilience,
       ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
     });
   } catch (err) {
+    const classified = classifyPortalError(err, 'https');
     res.json({
       reachable: false,
       sessionId: id,
+      ...(sessionToken ? { sessionToken } : {}),
+      sessionStatus: deriveSessionStatus(session),
+      fetchMode: 'backend_integration',
       page: null,
       tokenState: buildTokenState(session),
-      errorMessage:
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach jamabandi.nic.in from this server network.',
+      lastLiveSuccessAtMillis: session.lastLiveSuccessAtMillis,
+      errorCode: classified.code,
+      errorStage: classified.stage,
+      errorMessage: classified.explanation,
     });
   }
 });
 
 // Force hard API resync: abort stale requests, reset cookies & token, bypass circuit cooldown cleanly
 app.post('/api/portal/resync', async (req, res) => {
-  const { url = PORTAL_NAKAL_URL, sessionId } = (req.body || {}) as {
+  const { url = PORTAL_NAKAL_URL, moduleId, sessionId } = (req.body || {}) as {
     url?: string;
+    moduleId?: string;
     sessionId?: string;
   };
-  const { id, session } = getOrCreateSession(sessionId);
+  if (!validateModuleIdIfPresent(moduleId)) {
+    res.status(400).json({ error: 'Invalid module identifier' });
+    return;
+  }
+  const auth = resolveAuthorizedSession(req, res, sessionId);
+  if (!auth) return;
+  const { id, session, sessionToken } = auth;
 
   let safeUrl: string;
   try {
@@ -154,20 +345,30 @@ app.post('/api/portal/resync', async (req, res) => {
     res.json({
       reachable: true,
       sessionId: id,
+      ...(sessionToken ? { sessionToken } : {}),
+      sessionStatus: deriveSessionStatus(session, page),
+      fetchMode: 'backend_integration',
       page,
       tokenState,
+      lastLiveSuccessAtMillis: session.lastLiveSuccessAtMillis,
+      errorCode: null,
+      errorStage: null,
       resilience,
     });
   } catch (err) {
+    const classified = classifyPortalError(err, 'https');
     res.json({
       reachable: false,
       sessionId: id,
+      ...(sessionToken ? { sessionToken } : {}),
+      sessionStatus: deriveSessionStatus(session),
+      fetchMode: 'backend_integration',
       page: null,
       tokenState: buildTokenState(session),
-      errorMessage:
-        err instanceof Error
-          ? err.message
-          : 'Resync with jamabandi.nic.in failed right now.',
+      lastLiveSuccessAtMillis: session.lastLiveSuccessAtMillis,
+      errorCode: classified.code,
+      errorStage: classified.stage,
+      errorMessage: classified.explanation,
     });
   }
 });
@@ -212,7 +413,9 @@ app.post('/api/portal/postback', async (req, res) => {
     return;
   }
 
-  const { id, session } = getOrCreateSession(sessionId);
+  const auth = resolveAuthorizedSession(req, res, sessionId);
+  if (!auth) return;
+  const { id, session, sessionToken } = auth;
 
   try {
     const updated = await submitLivePostBack(session, page, {
@@ -229,19 +432,28 @@ app.post('/api/portal/postback', async (req, res) => {
     res.json({
       reachable: true,
       sessionId: id,
+      ...(sessionToken ? { sessionToken } : {}),
+      sessionStatus: deriveSessionStatus(session, updated),
+      fetchMode: 'backend_integration',
       page: updated,
       tokenState: buildTokenState(session),
+      lastLiveSuccessAtMillis: session.lastLiveSuccessAtMillis,
+      errorCode: null,
     });
   } catch (err) {
+    const classified = classifyPortalError(err, 'https');
     res.json({
       reachable: false,
       sessionId: id,
+      ...(sessionToken ? { sessionToken } : {}),
+      sessionStatus: classified.code === 'SESSION_EXPIRED' ? 'expired' : deriveSessionStatus(session),
+      fetchMode: 'backend_integration',
       page: null,
       tokenState: buildTokenState(session),
-      errorMessage:
-        err instanceof Error
-          ? err.message
-          : 'jamabandi.nic.in postback failed or timed out.',
+      lastLiveSuccessAtMillis: session.lastLiveSuccessAtMillis,
+      errorCode: classified.code,
+      errorStage: classified.stage,
+      errorMessage: classified.explanation,
     });
   }
 });
@@ -274,7 +486,9 @@ app.post('/api/portal/captcha', async (req, res) => {
     return;
   }
 
-  const { id, session } = getOrCreateSession(sessionId);
+  const auth = resolveAuthorizedSession(req, res, sessionId);
+  if (!auth) return;
+  const { id, session } = auth;
 
   // If the ASP.NET page exposes a __doPostBack refresh button/link, execute real postback
   if (page && page.captchaRefreshTarget && typeof page.currentUrl === 'string') {
@@ -341,12 +555,18 @@ app.post('/api/portal/captcha', async (req, res) => {
   });
 });
 
-// Reset session & CAPTCHA tokens
+// Reset session & clear isolated cookie jar
 app.post('/api/portal/reset-session', (req, res) => {
   const { sessionId } = (req.body || {}) as { sessionId?: string };
-  const { id, session } = getOrCreateSession(sessionId);
-  const tokenState = resetSessionTokens(session);
-  res.json({ sessionId: id, tokenState });
+  const auth = resolveAuthorizedSession(req, res, sessionId);
+  if (!auth) return;
+  const tokenState = resetSessionTokens(auth.session);
+  res.json({
+    sessionId: auth.id,
+    ...(auth.sessionToken ? { sessionToken: auth.sessionToken } : {}),
+    sessionStatus: 'reset',
+    tokenState,
+  });
 });
 
 // Embedded proxy frame (GET & ASP.NET POST postbacks) with strict host allowlist and safe fallback HTML
@@ -359,7 +579,28 @@ async function handlePortalFrameRequest(
   const querySid = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
   const lang = req.query.lang === 'hi' ? 'hi' : 'en';
   const theme = req.query.theme === 'dark' ? 'dark' : 'light';
-  const { id, session } = getOrCreateSession(querySid);
+  const frameAuth = getOrCreateSession(querySid, readSessionToken(req));
+  if (frameAuth.forbidden) {
+    res
+      .status(403)
+      .set('X-Content-Type-Options', 'nosniff')
+      .set('Cache-Control', 'no-store')
+      .type('text/html; charset=utf-8')
+      .send(
+        renderFrameUnavailableHtml({
+          targetUrl: PORTAL_HOME_URL,
+          sessionId: frameAuth.id,
+          errorMessage: 'Session token mismatch. Reset session to open an isolated frame.',
+          lang,
+          theme,
+        }),
+      );
+    return;
+  }
+  if (frameAuth.sessionToken) {
+    writeSessionOwnerCookie(req, res, frameAuth.sessionToken);
+  }
+  const { id, session } = frameAuth;
 
   // Append non-proxy query parameters for HTML GET forms (which strip query strings from action)
   let targetRaw = queryUrl;
@@ -482,7 +723,15 @@ app.get('/api/portal/asset', async (req, res) => {
     return;
   }
 
-  const { session } = getOrCreateSession(querySid);
+  const assetAuth = getOrCreateSession(querySid, readSessionToken(req));
+  if (assetAuth.forbidden) {
+    res.status(403).set('X-Content-Type-Options', 'nosniff').send('Session access denied');
+    return;
+  }
+  if (assetAuth.sessionToken) {
+    writeSessionOwnerCookie(req, res, assetAuth.sessionToken);
+  }
+  const { session } = assetAuth;
   try {
     const asset = await fetchLivePortalAsset(session, safeUrl, safeReferer);
     res

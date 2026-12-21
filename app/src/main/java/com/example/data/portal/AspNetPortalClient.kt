@@ -29,17 +29,27 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ProxySelector
+import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.random.Random
@@ -155,7 +165,451 @@ object AspNetPortalClient {
     @Volatile
     private var inFlightNakalDeferred: CompletableDeferred<Result<NativePortalPage>>? = null
 
+    @Volatile
+    var lastLiveSuccessAtMillis: Long? = null
+        private set
+
+    @Volatile
+    var lastErrorCode: PortalErrorCode? = null
+        private set
+
+    @Volatile
+    var lastErrorStage: DiagnosticStageName? = null
+        private set
+
+    @Volatile
+    var sessionStatus: SessionStatus = SessionStatus.NONE
+        private set
+
     class PortalErrorPageException(message: String) : IllegalStateException(message)
+
+    class NonRetryableHttpException(val code: Int) : IllegalStateException("HTTP $code")
+
+    fun isAllowedGovernmentHost(host: String): Boolean {
+        val h = host.trim().lowercase()
+        return h == "jamabandi.nic.in" ||
+            h.endsWith(".jamabandi.nic.in") ||
+            h == "nic.in" ||
+            h.endsWith(".nic.in") ||
+            h == "haryana.gov.in" ||
+            h.endsWith(".haryana.gov.in")
+    }
+
+    fun isPrivateOrReservedIp(ip: String): Boolean {
+        val clean = ip.trim().lowercase()
+        if (clean == "::1" || clean == "::" || clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) {
+            return true
+        }
+        val v4 = clean.removePrefix("::ffff:")
+        val parts = v4.split(".")
+        if (parts.size != 4) return false
+        val a = parts[0].toIntOrNull() ?: return false
+        val b = parts[1].toIntOrNull() ?: return false
+        if (a == 0 || a == 10 || a == 127) return true
+        if (a == 169 && b == 254) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 192 && b == 168) return true
+        if (a == 100 && b in 64..127) return true
+        return a >= 224
+    }
+
+    fun classifyPortalError(
+        err: Throwable,
+        stage: DiagnosticStageName? = null,
+        httpCode: Int? = null
+    ): Pair<PortalErrorCode, DiagnosticStageName> {
+        val raw = err.message.orEmpty().lowercase()
+        val parsedHttp = httpCode ?: Regex("\\bhttp\\s+(\\d{3})\\b")
+            .find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: (err as? NonRetryableHttpException)?.code
+
+        return when {
+            err is UnknownHostException || raw.contains("unable to resolve host") || raw.contains("enotfound") ->
+                PortalErrorCode.DNS_FAILURE to DiagnosticStageName.DNS
+            err is SSLHandshakeException || err is SSLException || raw.contains("tls") || raw.contains("ssl") || raw.contains("certificate") ->
+                PortalErrorCode.TLS_HANDSHAKE_FAILED to DiagnosticStageName.TLS
+            err is ConnectException || raw.contains("failed to connect") || raw.contains("connection refused") || raw.contains("econnrefused") ->
+                PortalErrorCode.TCP_CONNECTION_FAILED to DiagnosticStageName.TCP
+            parsedHttp == 401 || parsedHttp == 403 ->
+                PortalErrorCode.HTTP_ACCESS_DENIED to DiagnosticStageName.HTTPS
+            parsedHttp != null && parsedHttp in 500..599 ->
+                PortalErrorCode.HTTP_SERVER_ERROR to DiagnosticStageName.HTTPS
+            parsedHttp == 408 || err is SocketTimeoutException || raw.contains("timeout") || raw.contains("timed out") ->
+                PortalErrorCode.REQUEST_TIMEOUT to (stage ?: DiagnosticStageName.HTTPS)
+            err is SocketException && (raw.contains("reset") || raw.contains("broken pipe") || raw.contains("aborted")) ||
+                raw.contains("connection reset") || raw.contains("econnreset") || raw.contains("unexpected end of stream") ->
+                PortalErrorCode.CONNECTION_RESET to (stage ?: DiagnosticStageName.HTTPS)
+            err is PortalErrorPageException || raw.contains("session expired") || raw.contains("error page") ->
+                PortalErrorCode.SESSION_EXPIRED to DiagnosticStageName.CONTENT
+            raw.contains("captcha") ->
+                PortalErrorCode.CAPTCHA_REQUIRED to DiagnosticStageName.CONTENT
+            raw.contains("unsupported") || raw.contains("blocked host") || raw.contains("not allowed") ->
+                PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE to (stage ?: DiagnosticStageName.CONTENT)
+            else ->
+                PortalErrorCode.INVALID_PORTAL_RESPONSE to (stage ?: DiagnosticStageName.CONTENT)
+        }
+    }
+
+    private fun deriveSessionStatus(page: NativePortalPage): SessionStatus {
+        val hasCaptchaInput = page.textFields.any { it.isCaptchaField }
+        val hasCaptcha = hasCaptchaInput || page.captchaImageUrl != null || !page.captchaTextPrompt.isNullOrBlank()
+        if (hasCaptcha && isCaptchaRejectedNotice(page.serverNotice)) {
+            return SessionStatus.CAPTCHA_REQUIRED
+        }
+        if (hasActiveSessionForPortal()) {
+            return if (hasCaptcha) SessionStatus.CAPTCHA_REQUIRED else SessionStatus.ACTIVE
+        }
+        return if (hasCaptcha) SessionStatus.CAPTCHA_REQUIRED else SessionStatus.ACTIVE
+    }
+
+    suspend fun runPortalDiagnostics(targetUrl: String): PortalDiagnosticsReport = withContext(Dispatchers.IO) {
+        val startedAll = System.currentTimeMillis()
+        val stages = mutableListOf<DiagnosticStageResult>()
+        val parsed = runCatching { targetUrl.toHttpUrlOrNull() }.getOrNull()
+        val host = parsed?.host?.lowercase().orEmpty()
+        val port = parsed?.port?.takeIf { it > 0 } ?: 443
+
+        if (parsed == null || (parsed.scheme != "https" && parsed.scheme != "http") || !isAllowedGovernmentHost(host)) {
+            return@withContext PortalDiagnosticsReport(
+                targetUrl = targetUrl,
+                host = host,
+                checkedAtMillis = System.currentTimeMillis(),
+                overallOk = false,
+                totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
+                primaryErrorCode = PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE,
+                failingStage = DiagnosticStageName.REDIRECT,
+                summary = "Only official Haryana government domains (*.jamabandi.nic.in, *.nic.in, *.haryana.gov.in) are allowed.",
+                stages = listOf(
+                    DiagnosticStageResult(
+                        stage = DiagnosticStageName.REDIRECT,
+                        ok = false,
+                        durationMs = 1L,
+                        detail = "Target host is outside the government domain allowlist.",
+                        errorCode = PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE
+                    )
+                )
+            )
+        }
+
+        // Stage 1: DNS
+        val dnsStart = System.currentTimeMillis()
+        val resolvedAddrs = try {
+            ipv4FirstDns.lookup(host)
+        } catch (err: Throwable) {
+            val dur = (System.currentTimeMillis() - dnsStart).coerceAtLeast(1L)
+            val (code, _) = classifyPortalError(err, DiagnosticStageName.DNS)
+            stages.add(
+                DiagnosticStageResult(
+                    stage = DiagnosticStageName.DNS,
+                    ok = false,
+                    durationMs = dur,
+                    detail = err.message ?: "DNS lookup failed for $host",
+                    errorCode = code
+                )
+            )
+            return@withContext PortalDiagnosticsReport(
+                targetUrl = targetUrl,
+                host = host,
+                checkedAtMillis = System.currentTimeMillis(),
+                overallOk = false,
+                totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
+                primaryErrorCode = code,
+                failingStage = DiagnosticStageName.DNS,
+                summary = "DNS resolution failed for $host.",
+                stages = stages
+            )
+        }
+        val resolvedIps = resolvedAddrs.mapNotNull { it.hostAddress }
+        val publicAddrs = resolvedAddrs.filter { addr ->
+            val ip = addr.hostAddress.orEmpty()
+            ip.isNotBlank() && !isPrivateOrReservedIp(ip)
+        }
+        val dnsDur = (System.currentTimeMillis() - dnsStart).coerceAtLeast(1L)
+        if (publicAddrs.isEmpty()) {
+            stages.add(
+                DiagnosticStageResult(
+                    stage = DiagnosticStageName.DNS,
+                    ok = false,
+                    durationMs = dnsDur,
+                    detail = "Resolved address is private or reserved.",
+                    errorCode = PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE
+                )
+            )
+            return@withContext PortalDiagnosticsReport(
+                targetUrl = targetUrl,
+                host = host,
+                checkedAtMillis = System.currentTimeMillis(),
+                overallOk = false,
+                totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
+                resolvedIps = resolvedIps,
+                primaryErrorCode = PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE,
+                failingStage = DiagnosticStageName.DNS,
+                summary = "Target resolved to a non-public IP address and was blocked.",
+                stages = stages
+            )
+        }
+        stages.add(
+            DiagnosticStageResult(
+                stage = DiagnosticStageName.DNS,
+                ok = true,
+                durationMs = dnsDur,
+                detail = "Resolved $host to ${resolvedIps.joinToString(", ")}"
+            )
+        )
+
+        // Stage 2: TCP connectivity
+        val targetAddr = publicAddrs.first()
+        val tcpStart = System.currentTimeMillis()
+        val tcpOk = try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(targetAddr, port), 5_000)
+            }
+            true
+        } catch (err: Throwable) {
+            val dur = (System.currentTimeMillis() - tcpStart).coerceAtLeast(1L)
+            val (code, _) = classifyPortalError(err, DiagnosticStageName.TCP)
+            stages.add(
+                DiagnosticStageResult(
+                    stage = DiagnosticStageName.TCP,
+                    ok = false,
+                    durationMs = dur,
+                    detail = "TCP port $port unreachable on ${targetAddr.hostAddress}: ${err.message ?: code.name}",
+                    errorCode = code
+                )
+            )
+            return@withContext PortalDiagnosticsReport(
+                targetUrl = targetUrl,
+                host = host,
+                checkedAtMillis = System.currentTimeMillis(),
+                overallOk = false,
+                totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
+                resolvedIps = resolvedIps,
+                primaryErrorCode = code,
+                failingStage = DiagnosticStageName.TCP,
+                summary = "TCP connection to ${targetAddr.hostAddress}:$port failed (${code.name}).",
+                stages = stages
+            )
+        }
+        if (tcpOk) {
+            stages.add(
+                DiagnosticStageResult(
+                    stage = DiagnosticStageName.TCP,
+                    ok = true,
+                    durationMs = (System.currentTimeMillis() - tcpStart).coerceAtLeast(1L),
+                    detail = "Connected to ${targetAddr.hostAddress}:$port"
+                )
+            )
+        }
+
+        // Stage 3: Strict TLS handshake (default system trust + HTTPS hostname verification)
+        if (parsed.scheme == "https") {
+            val tlsStart = System.currentTimeMillis()
+            try {
+                Socket().use { rawSocket ->
+                    rawSocket.connect(InetSocketAddress(targetAddr, port), 5_000)
+                    rawSocket.soTimeout = 6_000
+                    val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                    (factory.createSocket(rawSocket, host, port, true) as SSLSocket).use { ssl ->
+                        val params = ssl.sslParameters
+                        params.endpointIdentificationAlgorithm = "HTTPS"
+                        ssl.sslParameters = params
+                        ssl.startHandshake()
+                        val protocol = ssl.session.protocol
+                        stages.add(
+                            DiagnosticStageResult(
+                                stage = DiagnosticStageName.TLS,
+                                ok = true,
+                                durationMs = (System.currentTimeMillis() - tlsStart).coerceAtLeast(1L),
+                                detail = "TLS handshake verified ($protocol)"
+                            )
+                        )
+                    }
+                }
+            } catch (err: Throwable) {
+                val dur = (System.currentTimeMillis() - tlsStart).coerceAtLeast(1L)
+                val (code, _) = classifyPortalError(err, DiagnosticStageName.TLS)
+                stages.add(
+                    DiagnosticStageResult(
+                        stage = DiagnosticStageName.TLS,
+                        ok = false,
+                        durationMs = dur,
+                        detail = err.message ?: "TLS handshake failed",
+                        errorCode = code
+                    )
+                )
+                return@withContext PortalDiagnosticsReport(
+                    targetUrl = targetUrl,
+                    host = host,
+                    checkedAtMillis = System.currentTimeMillis(),
+                    overallOk = false,
+                    totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
+                    resolvedIps = resolvedIps,
+                    primaryErrorCode = code,
+                    failingStage = DiagnosticStageName.TLS,
+                    summary = "TLS handshake failed for $host (${code.name}).",
+                    stages = stages
+                )
+            }
+        }
+
+        // Stage 4 & 5: HTTPS GET with manual allowlisted redirects (max 5 hops)
+        val diagClient = OkHttpClient.Builder()
+            .dns(ipv4FirstDns)
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(14, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        var hopUrl = targetUrl
+        var redirects = 0
+        var finalStatus: Int? = null
+        var contentType: String? = null
+        var htmlPreview = ""
+        val httpStart = System.currentTimeMillis()
+
+        try {
+            while (true) {
+                val req = Request.Builder()
+                    .url(hopUrl)
+                    .header("User-Agent", DESKTOP_USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                val (code, location, cType, bodyText) = diagClient.newCall(req).awaitResponse().use { resp ->
+                    val status = resp.code
+                    val loc = resp.header("Location")
+                    val type = resp.header("Content-Type")
+                    val body = if (status in 200..299) {
+                        resp.body?.string()?.take(24_000).orEmpty()
+                    } else {
+                        ""
+                    }
+                    Quad(status, loc, type, body)
+                }
+                finalStatus = code
+                contentType = cType
+                if (code in 300..399 && !location.isNullOrBlank()) {
+                    if (redirects >= 5) {
+                        throw IllegalStateException("Too many redirects ($redirects)")
+                    }
+                    val nextUrl = resolveRelativeUrl(hopUrl, location)
+                    val nextParsed = nextUrl.toHttpUrlOrNull()
+                        ?: throw IllegalStateException("Unsupported redirect URL")
+                    if (!isAllowedGovernmentHost(nextParsed.host)) {
+                        throw IllegalStateException("Redirect blocked host: ${nextParsed.host}")
+                    }
+                    redirects++
+                    hopUrl = nextUrl
+                    continue
+                }
+                htmlPreview = bodyText
+                break
+            }
+        } catch (err: Throwable) {
+            val dur = (System.currentTimeMillis() - httpStart).coerceAtLeast(1L)
+            val (code, failStage) = classifyPortalError(err, DiagnosticStageName.HTTPS)
+            stages.add(
+                DiagnosticStageResult(
+                    stage = failStage,
+                    ok = false,
+                    durationMs = dur,
+                    detail = err.message ?: "HTTPS request failed",
+                    errorCode = code
+                )
+            )
+            return@withContext PortalDiagnosticsReport(
+                targetUrl = targetUrl,
+                host = host,
+                checkedAtMillis = System.currentTimeMillis(),
+                overallOk = false,
+                totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
+                finalUrl = hopUrl,
+                httpStatus = finalStatus,
+                contentType = contentType,
+                redirectCount = redirects,
+                resolvedIps = resolvedIps,
+                primaryErrorCode = code,
+                failingStage = failStage,
+                summary = "HTTPS request failed (${code.name}).",
+                stages = stages
+            )
+        }
+
+        val httpDur = (System.currentTimeMillis() - httpStart).coerceAtLeast(1L)
+        val statusCode = finalStatus ?: 0
+        val httpError = when {
+            statusCode == 401 || statusCode == 403 -> PortalErrorCode.HTTP_ACCESS_DENIED
+            statusCode == 408 -> PortalErrorCode.REQUEST_TIMEOUT
+            statusCode in 500..599 -> PortalErrorCode.HTTP_SERVER_ERROR
+            statusCode !in 200..299 -> PortalErrorCode.INVALID_PORTAL_RESPONSE
+            else -> null
+        }
+        stages.add(
+            DiagnosticStageResult(
+                stage = DiagnosticStageName.HTTPS,
+                ok = httpError == null,
+                durationMs = httpDur,
+                detail = "HTTP $statusCode (${contentType ?: "unknown content-type"})",
+                errorCode = httpError
+            )
+        )
+        stages.add(
+            DiagnosticStageResult(
+                stage = DiagnosticStageName.REDIRECT,
+                ok = true,
+                durationMs = 1L,
+                detail = if (redirects == 0) "No redirects" else "Followed $redirects allowlisted redirect(s)"
+            )
+        )
+
+        val contentErr = when {
+            httpError != null -> httpError
+            !(contentType.orEmpty().lowercase().contains("html") || contentType.orEmpty().lowercase().contains("xml")) ->
+                PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE
+            htmlPreview.lowercase().contains("session has expired") || PortalSection.isErrorPageUrl(hopUrl) ->
+                PortalErrorCode.SESSION_EXPIRED
+            else -> null
+        }
+        val contentDetail = when (contentErr) {
+            null -> "HTML portal response received (${htmlPreview.length} bytes inspected)."
+            PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE -> "Unexpected content-type: ${contentType ?: "empty"}."
+            PortalErrorCode.SESSION_EXPIRED -> "Portal returned an error or session-expired page."
+            else -> "HTTP $statusCode prevented content validation."
+        }
+        stages.add(
+            DiagnosticStageResult(
+                stage = DiagnosticStageName.CONTENT,
+                ok = contentErr == null,
+                durationMs = 1L,
+                detail = contentDetail,
+                errorCode = contentErr
+            )
+        )
+
+        val overallOk = contentErr == null
+        PortalDiagnosticsReport(
+            targetUrl = targetUrl,
+            host = host,
+            checkedAtMillis = System.currentTimeMillis(),
+            overallOk = overallOk,
+            totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
+            finalUrl = hopUrl,
+            httpStatus = statusCode,
+            contentType = contentType,
+            redirectCount = redirects,
+            resolvedIps = resolvedIps,
+            primaryErrorCode = contentErr,
+            failingStage = if (overallOk) null else if (httpError != null) DiagnosticStageName.HTTPS else DiagnosticStageName.CONTENT,
+            summary = if (overallOk) "All network and portal response checks passed." else "Portal check failed (${contentErr?.name}).",
+            stages = stages
+        )
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     fun isNakalPriorityUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
@@ -223,6 +677,9 @@ object AspNetPortalClient {
 
     fun resetAllSessionAndCaptchaTokens(onCookiesCleared: (() -> Unit)? = null): CaptchaTokenState {
         warmNakalCache = null
+        lastErrorCode = null
+        lastErrorStage = null
+        sessionStatus = SessionStatus.NONE
         cookieJar.clearAll()
         val callbackInvoked = runCatching {
             val cm = CookieManager.getInstance()
@@ -297,7 +754,7 @@ object AspNetPortalClient {
         }
     }
 
-    // Dedicated HTTP/1.1 fast-lane client exclusively for highest-priority Jamabandi Nakal & cascading calls
+    // Dedicated HTTP/1.1 client exclusively for highest-priority Jamabandi Nakal & cascading calls
     private val nakalPriorityClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(cookieJar)
@@ -305,12 +762,12 @@ object AspNetPortalClient {
             .proxySelector(ProxySelector.getDefault())
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(4, 5, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(7, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(22, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -323,12 +780,12 @@ object AspNetPortalClient {
             .proxySelector(ProxySelector.getDefault())
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(4, 5, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(9, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(22, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -341,11 +798,11 @@ object AspNetPortalClient {
             .proxySelector(ProxySelector.getDefault())
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(2, 5, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(2, 15, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -358,11 +815,11 @@ object AspNetPortalClient {
             .proxySelector(ProxySelector.getDefault())
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-            .connectionPool(ConnectionPool(2, 5, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(2, 15, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -464,8 +921,6 @@ object AspNetPortalClient {
         throw (lastError ?: IllegalStateException("Network error"))
     }
 
-    private class NonRetryableHttpException(code: Int) : IllegalStateException("HTTP $code")
-
     private suspend fun executePostWithFallback(
         postUrl: String,
         refererUrl: String,
@@ -483,7 +938,6 @@ object AspNetPortalClient {
             .header("Origin", extractOrigin(refererUrl))
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Connection", "close")
             .post(body)
             .build()
 
@@ -693,13 +1147,23 @@ object AspNetPortalClient {
                 val (doc, finalUrl) = fetchCleanDocument(cleanTarget, httpClient)
                 val token = nextCaptchaToken()
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                parseDocumentToPage(
+                val parsed = parseDocumentToPage(
                     doc = doc,
                     currentUrl = finalUrl,
                     captchaToken = token,
                     fetchCaptchaImage = fetchCaptchaImage,
                     fetchDurationMs = elapsed
                 )
+                lastLiveSuccessAtMillis = System.currentTimeMillis()
+                lastErrorCode = null
+                lastErrorStage = null
+                sessionStatus = deriveSessionStatus(parsed)
+                parsed
+            }.onFailure { err ->
+                val (code, failStage) = classifyPortalError(err)
+                lastErrorCode = code
+                lastErrorStage = failStage
+                sessionStatus = if (code == PortalErrorCode.SESSION_EXPIRED) SessionStatus.EXPIRED else SessionStatus.UNREACHABLE
             }
         }
     }
@@ -848,13 +1312,23 @@ object AspNetPortalClient {
 
                 val token = nextCaptchaToken()
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                parseDocumentToPage(
+                val parsed = parseDocumentToPage(
                     doc = doc,
                     currentUrl = finalUrl,
                     captchaToken = token,
                     fetchCaptchaImage = fetchCaptchaImage,
                     fetchDurationMs = elapsed
                 )
+                lastLiveSuccessAtMillis = System.currentTimeMillis()
+                lastErrorCode = null
+                lastErrorStage = null
+                sessionStatus = deriveSessionStatus(parsed)
+                parsed
+            }.onFailure { err ->
+                val (code, failStage) = classifyPortalError(err)
+                lastErrorCode = code
+                lastErrorStage = failStage
+                sessionStatus = if (code == PortalErrorCode.SESSION_EXPIRED) SessionStatus.EXPIRED else SessionStatus.UNREACHABLE
             }
         }
     }

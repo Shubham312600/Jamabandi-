@@ -333,7 +333,7 @@ export async function runWithResilience<T>(params: {
   if (!forceBypassCircuit && !circuitBreaker.canAttempt()) {
     const snap = circuitBreaker.snapshot();
     throw new Error(
-      `jamabandi.nic.in is experiencing high traffic right now. Pausing briefly before retrying in ${snap.cooldownRemainingSeconds}s.`,
+      `jamabandi.nic.in was unavailable on the last attempt. Pausing briefly before retrying in ${snap.cooldownRemainingSeconds}s.`,
     );
   }
 

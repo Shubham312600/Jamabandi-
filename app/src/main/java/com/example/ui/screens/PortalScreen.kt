@@ -9,13 +9,16 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.http.SslError
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -134,6 +137,7 @@ fun PortalScreen(
     var loadProgress by remember { mutableIntStateOf(if (webView.url != null) webView.progress else 0) }
     var isLoading by remember { mutableStateOf(webView.url == null || webView.progress < 100) }
     var hasLoadError by remember { mutableStateOf(false) }
+    var loadErrorDetail by remember { mutableStateOf<String?>(null) }
     var hasSuccessfulLoad by remember { mutableStateOf(webView.url != null && webView.progress == 100) }
     var showBrandedLoading by remember { mutableStateOf(webView.url == null || webView.progress < 80) }
     var canGoBack by remember { mutableStateOf(webView.canGoBack()) }
@@ -165,6 +169,7 @@ fun PortalScreen(
     LaunchedEffect(reloadNonce) {
         if (reloadNonce > 0L) {
             hasLoadError = false
+            loadErrorDetail = null
             isLoading = true
             loadProgress = 10
             showBrandedLoading = true
@@ -229,11 +234,9 @@ fun PortalScreen(
             loadWithOverviewMode = desktopViewport
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(false)
-            userAgentString = if (desktopViewport) {
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-            } else {
-                WebSettings.getDefaultUserAgent(context)
-            }
+            allowFileAccess = false
+            allowContentAccess = false
+            userAgentString = WebSettings.getDefaultUserAgent(context)
         }
         if (changed && webView.url != null) {
             showBrandedLoading = true
@@ -247,6 +250,7 @@ fun PortalScreen(
         if (portalCommand.requestId != lastLoadedRequestId || webView.url == null) {
             onMarkRequestHandled(portalCommand.requestId)
             hasLoadError = false
+            loadErrorDetail = null
             isLoading = true
             loadProgress = 10
             showBrandedLoading = true
@@ -289,6 +293,7 @@ fun PortalScreen(
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 hasLoadError = false
+                loadErrorDetail = null
                 isLoading = true
                 if (!url.isNullOrBlank()) currentUrl = url
                 canGoBack = view.canGoBack()
@@ -323,8 +328,39 @@ fun PortalScreen(
                     isLoading = false
                     showBrandedLoading = false
                     hasLoadError = true
+                    loadErrorDetail = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        error.description?.toString()?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
                     isDeviceOnline = isNetworkCurrentlyAvailable(context)
                 }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: WebResourceResponse
+            ) {
+                if (request.isForMainFrame && errorResponse.statusCode >= 400) {
+                    isLoading = false
+                    showBrandedLoading = false
+                    hasLoadError = true
+                    loadErrorDetail = "Portal returned HTTP ${errorResponse.statusCode}."
+                }
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?
+            ) {
+                // Never bypass TLS certificate verification.
+                handler?.cancel()
+                isLoading = false
+                showBrandedLoading = false
+                hasLoadError = true
+                loadErrorDetail = "TLS certificate verification failed (code ${error?.primaryError ?: -1}). Connection cancelled for your security."
             }
         }
 
@@ -445,7 +481,17 @@ fun PortalScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = if (offline) strings.portalOfflineNetworkBody else strings.portalOfflineBody,
+                                    text = if (offline) {
+                                        strings.portalOfflineNetworkBody
+                                    } else {
+                                        buildString {
+                                            append(strings.portalOfflineBody)
+                                            if (!loadErrorDetail.isNullOrBlank()) {
+                                                append("\n\n")
+                                                append(loadErrorDetail)
+                                            }
+                                        }
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -456,6 +502,7 @@ fun PortalScreen(
                                         onClick = {
                                             isDeviceOnline = isNetworkCurrentlyAvailable(context)
                                             hasLoadError = false
+                                            loadErrorDetail = null
                                             isLoading = true
                                             showBrandedLoading = true
                                             val target = currentUrl.ifBlank { portalCommand.url }

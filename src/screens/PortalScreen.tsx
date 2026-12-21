@@ -125,7 +125,9 @@ export function PortalScreen({
             <span>{strings.portalLiveBadge}</span>
             <span className="mx-1.5 opacity-60">·</span>
             <span>
-              {strings.portalSessionMeta}: {tokenState.token} (#{tokenState.refreshCount})
+              {tokenState.hasActiveSessionCookie
+                ? strings.sessionCookieActiveLabel
+                : strings.sessionCookieNoneLabel}
             </span>
             {syncTokenTimerSeconds > 0 && syncTokenRemainingSeconds !== null && (
               <>

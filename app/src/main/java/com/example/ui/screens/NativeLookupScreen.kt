@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,11 +31,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -64,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.PlotPresetEntity
 import com.example.data.portal.CaptchaTokenState
+import com.example.data.portal.FetchMode
 import com.example.data.portal.FormRadioGroup
 import com.example.data.portal.FormRadioOption
 import com.example.data.portal.FormSelectField
@@ -78,8 +88,12 @@ import com.example.data.portal.FormSubmitButton
 import com.example.data.portal.ParsedResultTable
 import com.example.data.portal.PortalSection
 import com.example.data.portal.SelectOption
+import com.example.data.portal.SessionStatus
 import com.example.i18n.AppStrings
 import com.example.ui.NativeLookupUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun NativeLookupScreen(
@@ -102,6 +116,10 @@ fun NativeLookupScreen(
     onSubmitForm: (FormSubmitButton) -> Unit,
     onExportPdf: () -> Unit,
     onOpenInWebView: (String, PortalSection) -> Unit,
+    onSelectFetchMode: (FetchMode) -> Unit,
+    onRunDiagnostics: () -> Unit,
+    onImportDocument: (fileName: String, content: String, sizeBytes: Long) -> Unit,
+    onClearImportedDocument: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -109,8 +127,53 @@ fun NativeLookupScreen(
         onEnsureLoaded()
     }
 
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var pickerField by remember { mutableStateOf<FormSelectField?>(null) }
+
+    val importDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        var displayName = "record.html"
+        var sizeBytes = 0L
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) {
+                        cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        sizeBytes = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+        }
+        val contentResult = runCatching {
+            if (sizeBytes > 2L * 1024L * 1024L) {
+                ""
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val maxBytes = 2 * 1024 * 1024 + 1
+                    val bytes = stream.readBytes()
+                    if (sizeBytes <= 0L) sizeBytes = bytes.size.toLong()
+                    if (bytes.size >= maxBytes) "" else String(bytes, Charsets.UTF_8)
+                }.orEmpty()
+            }
+        }
+        val text = contentResult.getOrDefault("")
+        onImportDocument(displayName, text, sizeBytes)
+    }
+
+    val launchDocumentPicker: () -> Unit = {
+        runCatching {
+            importDocumentLauncher.launch(arrayOf("text/html", "text/csv", "text/plain", "application/octet-stream"))
+        }.onFailure {
+            onShowMessage("No document picker available on this device.")
+        }
+    }
 
     pickerField?.let { activeField ->
         SearchableOptionPickerDialog(
@@ -181,6 +244,173 @@ fun NativeLookupScreen(
                                 contentDescription = strings.lookupOpenWebViewCta,
                                 tint = MaterialTheme.colorScheme.primary
                             )
+                        }
+                    }
+                }
+            }
+
+            // 3 Fetch Modes Selector (Mode A / Mode B / Mode C)
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = uiState.fetchMode == FetchMode.OFFICIAL_PORTAL,
+                        onClick = { onSelectFetchMode(FetchMode.OFFICIAL_PORTAL) },
+                        label = { Text("Official Portal") },
+                        modifier = Modifier.testTag("fetch_mode_official")
+                    )
+                    FilterChip(
+                        selected = uiState.fetchMode == FetchMode.BROWSER_ASSISTED,
+                        onClick = { onSelectFetchMode(FetchMode.BROWSER_ASSISTED) },
+                        label = { Text("Local Import") },
+                        modifier = Modifier.testTag("fetch_mode_assisted")
+                    )
+                    FilterChip(
+                        selected = uiState.fetchMode == FetchMode.BACKEND_INTEGRATION,
+                        onClick = { onSelectFetchMode(FetchMode.BACKEND_INTEGRATION) },
+                        label = { Text("Backend Fetch") },
+                        modifier = Modifier.testTag("fetch_mode_backend")
+                    )
+                }
+            }
+
+            // Mode A: Official Web Portal
+            if (uiState.fetchMode == FetchMode.OFFICIAL_PORTAL) {
+                item {
+                    OutlinedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Official Web Portal",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Open jamabandi.nic.in directly using your device connection and complete the official CAPTCHA and search inside the Web Portal tab.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) }
+                            ) {
+                                Text(strings.lookupOpenWebViewCta)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Mode B: Browser-Assisted Local Document Import
+            if (uiState.fetchMode == FetchMode.BROWSER_ASSISTED) {
+                item {
+                    OutlinedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Import Downloaded Record",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Save a record from jamabandi.nic.in in your browser and import it locally (.html, .htm, .csv, or .txt, max 2 MB). Scripts are stripped before parsing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = launchDocumentPicker,
+                                    modifier = Modifier.testTag("mode_b_import_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.UploadFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Choose File")
+                                }
+                                if (uiState.importedDocument != null) {
+                                    OutlinedButton(onClick = onClearImportedDocument) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Clear")
+                                    }
+                                }
+                            }
+                            if (!uiState.importError.isNullOrBlank()) {
+                                Text(
+                                    text = uiState.importError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            uiState.importedDocument?.let { doc ->
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    text = doc.title,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "${doc.fileName} (${doc.fileType.uppercase(Locale.US)})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                doc.warnings.forEach { w ->
+                                    Text(
+                                        text = w,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                if (doc.tables.isNotEmpty()) {
+                                    doc.tables.forEach { tbl ->
+                                        ParsedResultTableCard(
+                                            table = tbl,
+                                            onOpenLink = { url -> onOpenInWebView(url, uiState.section) }
+                                        )
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = doc.textPreview,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -271,9 +501,30 @@ fun NativeLookupScreen(
                 }
             }
 
-            // Error / Offline State
-            if (uiState.errorMessage != null && uiState.page == null && !uiState.isLoading) {
+            // Upgraded Smart Fetch Error & Diagnostics Panel (7 fields + 5 actions)
+            if (uiState.fetchMode == FetchMode.BACKEND_INTEGRATION &&
+                !uiState.isLoading &&
+                ((uiState.errorMessage != null && uiState.page == null) || uiState.diagnosticsReport != null)
+            ) {
                 item {
+                    val lastSuccessLabel = uiState.lastLiveSuccessAtMillis?.let { ts ->
+                        runCatching {
+                            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(ts))
+                        }.getOrNull()
+                    } ?: "Never"
+                    val sessionLabel = when (uiState.sessionStatus) {
+                        SessionStatus.ACTIVE -> "Active"
+                        SessionStatus.EXPIRED -> "Expired"
+                        SessionStatus.CAPTCHA_REQUIRED -> "CAPTCHA Required"
+                        SessionStatus.UNREACHABLE -> "Unreachable"
+                        SessionStatus.NONE -> "None"
+                    }
+                    val activeModeLabel = when (uiState.fetchMode) {
+                        FetchMode.OFFICIAL_PORTAL -> "Official Web Portal"
+                        FetchMode.BROWSER_ASSISTED -> "Browser-Assisted Import"
+                        FetchMode.BACKEND_INTEGRATION -> "Backend Integration"
+                    }
+                    val portalReachable = uiState.page != null
                     OutlinedCard(
                         modifier = Modifier.fillMaxWidth(),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -284,55 +535,134 @@ fun NativeLookupScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Text(
-                                text = strings.lookupErrorTitle,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "${uiState.errorMessage}\n\nNote: jamabandi.nic.in (NIC Haryana) may block non-Indian cloud emulator IPs or require an Indian mobile/broadband connection. You can still test opening it in the Web Portal.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.lookupErrorTitle,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    val codeTag = uiState.errorCode?.name
+                                    val stageTag = uiState.errorStage?.name
+                                    if (codeTag != null) {
+                                        Text(
+                                            text = if (stageTag != null) "$codeTag · $stageTag" else codeTag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 7 required status fields
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    DiagnosticKeyValueRow("Connection status", if (portalReachable) "Connected" else "Unavailable")
+                                    DiagnosticKeyValueRow("Active fetch mode", activeModeLabel)
+                                    DiagnosticKeyValueRow("Backend connectivity", "Direct device client")
+                                    DiagnosticKeyValueRow("Portal connectivity", if (portalReachable) "Reachable" else "Unreachable")
+                                    DiagnosticKeyValueRow("Session status", sessionLabel)
+                                    DiagnosticKeyValueRow("Last successful connection", lastSuccessLabel)
+                                    DiagnosticKeyValueRow(
+                                        "Error explanation",
+                                        uiState.errorMessage ?: uiState.diagnosticsReport?.summary ?: "Diagnostics completed."
+                                    )
+                                }
+                            }
+
+                            // 5 required action buttons
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
-                                    onClick = onResyncApi,
-                                    modifier = Modifier.testTag("lookup_error_resync_button")
+                                    onClick = onReloadPage,
+                                    enabled = !uiState.isLoading && !uiState.isPostingBack,
+                                    modifier = Modifier.testTag("lookup_error_retry_button")
                                 ) {
-                                    Text(strings.resyncApiAction)
-                                }
-                                OutlinedButton(onClick = onReloadPage) {
                                     Text(strings.retryConnection)
                                 }
                                 OutlinedButton(
                                     onClick = onResetSessionToken,
+                                    enabled = !uiState.isLoading,
                                     modifier = Modifier.testTag("lookup_error_reset_token_button")
                                 ) {
                                     Text(strings.resetSessionTokenAction)
                                 }
                                 OutlinedButton(
-                                    onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) }
+                                    onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) },
+                                    modifier = Modifier.testTag("lookup_error_open_portal_button")
                                 ) {
-                                    Text(strings.lookupErrorFallbackCta)
+                                    Text("Open Official Portal")
+                                }
+                                OutlinedButton(
+                                    onClick = onRunDiagnostics,
+                                    enabled = !uiState.isRunningDiagnostics,
+                                    modifier = Modifier.testTag("lookup_error_diagnostics_button")
+                                ) {
+                                    Text(if (uiState.isRunningDiagnostics) "Checking..." else "Run Diagnostics")
+                                }
+                                OutlinedButton(
+                                    onClick = launchDocumentPicker,
+                                    modifier = Modifier.testTag("lookup_error_import_button")
+                                ) {
+                                    Text("Import Downloaded Record")
                                 }
                             }
-                            Text(
-                                text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+
+                            // Inline Diagnostics Stage Results
+                            uiState.diagnosticsReport?.let { report ->
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    text = "Diagnostics Report (${report.host} · ${report.totalDurationMs} ms)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                report.stages.forEach { st ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (st.ok) Icons.Filled.CheckCircle else Icons.Filled.Error,
+                                            contentDescription = null,
+                                            tint = if (st.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${st.stage.name} (${st.durationMs} ms)" + (st.errorCode?.let { " · ${it.name}" } ?: ""),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = st.detail,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -341,12 +671,11 @@ fun NativeLookupScreen(
             // Live Parsed ASP.NET Form
             val page = uiState.page
             if (page != null) {
-                val activeToken = page.captchaRefreshToken.ifBlank { captchaTokenState.token }
                 val latencyLabel = if (page.fetchDurationMs > 0L) {
                     val secs = page.fetchDurationMs / 1000.0
                     String.format(java.util.Locale.US, "%.1fs", secs)
                 } else null
-                // Live Session Badge + Page Title + Captcha Token + Cache/Speed Pill
+                // Live Session Badge + Page Title + Cookie Status + Cache/Speed Pill
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.small,
@@ -385,7 +714,7 @@ fun NativeLookupScreen(
                                     Text(
                                         text = buildString {
                                             if (uiState.section.isHighestPriority) append("${strings.priorityFastestBadge} • ")
-                                            append("${strings.captchaTokenLabel}: $activeToken (#${captchaTokenState.refreshCount})")
+                                            append(if (captchaTokenState.hasActiveSessionCookie) "Session cookie active" else "No active session cookie")
                                             if (countdownText != null) append(" • ${strings.syncTokenTimerNextPrefix}: $countdownText")
                                             if (latencyLabel != null) append(" • $latencyLabel")
                                             if (page.cachedDropdownCount > 0) append(" • ${strings.lookupCachedBadge}")
@@ -595,7 +924,6 @@ fun NativeLookupScreen(
                                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                         }
                                     }
-                                    val tokenDisplay = page.captchaRefreshToken.ifBlank { captchaTokenState.token }
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -612,7 +940,7 @@ fun NativeLookupScreen(
                                                 color = MaterialTheme.colorScheme.secondaryContainer
                                             ) {
                                                 Text(
-                                                    text = tokenDisplay,
+                                                    text = "CAPTCHA Required",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1049,3 +1377,26 @@ fun moduleLabel(section: PortalSection, strings: AppStrings): String = when (sec
     PortalSection.MAP -> strings.serviceMapTitle
     PortalSection.DEED_TEMPLATES -> strings.serviceTemplatesTitle
 }
+
+@Composable
+private fun DiagnosticKeyValueRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.42f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(0.58f)
+        )
+    }
+}
+

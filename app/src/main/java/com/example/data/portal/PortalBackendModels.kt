@@ -94,3 +94,76 @@ data class CaptchaTokenState(
     val lastRefreshedAtMillis: Long = 0L,
     val hasActiveSessionCookie: Boolean = false
 )
+
+enum class PortalErrorCode {
+    DNS_FAILURE,
+    TCP_CONNECTION_FAILED,
+    TLS_HANDSHAKE_FAILED,
+    CONNECTION_RESET,
+    REQUEST_TIMEOUT,
+    HTTP_ACCESS_DENIED,
+    HTTP_SERVER_ERROR,
+    SESSION_EXPIRED,
+    CAPTCHA_REQUIRED,
+    INVALID_PORTAL_RESPONSE,
+    UNSUPPORTED_PORTAL_RESPONSE
+}
+
+enum class FetchMode {
+    OFFICIAL_PORTAL,
+    BROWSER_ASSISTED,
+    BACKEND_INTEGRATION
+}
+
+enum class SessionStatus {
+    NONE,
+    ACTIVE,
+    EXPIRED,
+    CAPTCHA_REQUIRED,
+    UNREACHABLE
+}
+
+enum class DiagnosticStageName {
+    DNS,
+    TCP,
+    TLS,
+    HTTPS,
+    REDIRECT,
+    CONTENT
+}
+
+data class DiagnosticStageResult(
+    val stage: DiagnosticStageName,
+    val ok: Boolean,
+    val durationMs: Long,
+    val detail: String,
+    val errorCode: PortalErrorCode? = null
+)
+
+data class PortalDiagnosticsReport(
+    val targetUrl: String,
+    val host: String,
+    val checkedAtMillis: Long,
+    val overallOk: Boolean,
+    val totalDurationMs: Long,
+    val finalUrl: String? = null,
+    val httpStatus: Int? = null,
+    val contentType: String? = null,
+    val redirectCount: Int = 0,
+    val resolvedIps: List<String> = emptyList(),
+    val primaryErrorCode: PortalErrorCode? = null,
+    val failingStage: DiagnosticStageName? = null,
+    val summary: String,
+    val stages: List<DiagnosticStageResult>
+)
+
+data class ImportedDocumentResult(
+    val fileName: String,
+    val fileType: String,
+    val fileSizeBytes: Long,
+    val title: String,
+    val tables: List<ParsedResultTable>,
+    val textPreview: String,
+    val warnings: List<String>
+)
+
