@@ -128,7 +128,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 setSupportMultipleWindows(false)
                 domStorageEnabled = true
                 databaseEnabled = true
-                cacheMode = WebSettings.LOAD_DEFAULT
+                cacheMode = WebSettings.LOAD_NO_CACHE
                 @Suppress("DEPRECATION")
                 saveFormData = false
                 builtInZoomControls = true
@@ -177,10 +177,22 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     }
 
     val resetTokensEverywhere: () -> Unit = {
-        portalWebView.clearCache(false)
-        viewModel.resetSessionAndCaptchaToken(strings.sessionTokenResetToast)
+        val currentUrl = browserState.currentUrl
+        val targetUrl = if (currentUrl.isBlank() || PortalSection.isErrorPageUrl(currentUrl)) {
+            portalCommand.url
+        } else {
+            currentUrl
+        }
         reloadNonce = System.currentTimeMillis()
-        portalWebView.reload()
+        portalWebView.stopLoading()
+        portalWebView.clearCache(true)
+        viewModel.resetSessionAndCaptchaToken(strings.sessionTokenResetToast) {
+            portalWebView.post {
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(portalWebView, true)
+                portalWebView.loadUrl(targetUrl)
+            }
+        }
     }
 
     val shareAppViaSystemSheet: () -> Unit = {

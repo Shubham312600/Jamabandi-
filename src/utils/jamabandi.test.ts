@@ -16,11 +16,14 @@ import {
 } from '../data/catalog.ts';
 import { stringsFor } from '../i18n/strings.ts';
 import {
+  cookieHeaderForUrl,
   escapeHtml,
   fetchLiveEmbedFrame,
   fetchLiveFormPage,
   fetchLivePortalAsset,
   getOrCreateSession,
+  hostsSharePortalSession,
+  isDynamicPortalAssetUrl,
   isNakalPriorityUrl,
   isOfficialMenuUrl,
   isPortalErrorPage,
@@ -34,6 +37,7 @@ import {
 } from '../server/portalEngine.ts';
 import {
   DEFAULT_PREFERENCES,
+  loadPlotPresets,
   loadPreferences,
   savePreferences,
 } from './storage.ts';
@@ -607,5 +611,127 @@ describe('Jamabandi Nakal ASP.NET Session & CAPTCHA End-to-End Lookup', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('shares ASP.NET session cookies between jamabandi.nic.in and www.jamabandi.nic.in without leaking to subdomains', () => {
+    assert.equal(hostsSharePortalSession('jamabandi.nic.in', 'www.jamabandi.nic.in'), true);
+    assert.equal(hostsSharePortalSession('www.jamabandi.nic.in', 'jamabandi.nic.in'), true);
+    assert.equal(hostsSharePortalSession('jamabandi.nic.in', 'haris.jamabandi.nic.in'), false);
+
+    const { session } = getOrCreateSession('sess_apex_cookie_test');
+    session.cookies = [
+      {
+        name: 'ASP.NET_SessionId',
+        value: 'node-www-sid-1',
+        domain: 'www.jamabandi.nic.in',
+        path: '/',
+        expiresAt: Date.now() + 60_000,
+      },
+    ];
+    assert.equal(
+      cookieHeaderForUrl(session, 'https://jamabandi.nic.in/land%20records/CImage.aspx'),
+      'ASP.NET_SessionId=node-www-sid-1',
+    );
+  });
+
+  it('marks CAPTCHA and dynamic ASP.NET endpoints as non-cacheable while keeping static assets cacheable', () => {
+    assert.equal(isDynamicPortalAssetUrl('https://jamabandi.nic.in/land%20records/CImage.aspx'), true);
+    assert.equal(isDynamicPortalAssetUrl('https://jamabandi.nic.in/Captcha.ashx?id=1'), true);
+    assert.equal(isDynamicPortalAssetUrl('https://jamabandi.nic.in/styles/site.css'), false);
+    assert.equal(isDynamicPortalAssetUrl('https://jamabandi.nic.in/images/emblem.png'), false);
+  });
+
+  it('never replays a user CAPTCHA submission into a fresh session after an error page', async () => {
+    const { session } = getOrCreateSession('sess_captcha_no_replay');
+    const originalFetch = globalThis.fetch;
+    let fetchCount = 0;
+
+    globalThis.fetch = async () => {
+      fetchCount += 1;
+      return new Response('<html><head><title>Error Page</title></head><body>Session has expired</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    };
+
+    try {
+      await assert.rejects(
+        () =>
+          submitLivePostBack(
+            session,
+            {
+              currentUrl: PORTAL_NAKAL_URL,
+              formActionUrl: PORTAL_NAKAL_URL,
+              pageTitle: 'Nakal Record',
+              hiddenFields: { __VIEWSTATE: 'vs1' },
+              selectFields: [],
+              radioGroups: [],
+              textFields: [
+                {
+                  name: 'ctl00$ContentPlaceHolder1$txtCaptcha',
+                  id: 'txtCaptcha',
+                  label: 'Captcha',
+                  value: '',
+                  placeholder: '',
+                  isCaptchaField: true,
+                },
+              ],
+              submitButtons: [],
+              captchaImageDataUrl: null,
+              captchaImageUrl: 'https://jamabandi.nic.in/land%20records/CImage.aspx',
+              captchaTextPrompt: null,
+              captchaRefreshTarget: null,
+              captchaRefreshArgument: '',
+              captchaRefreshToken: 'CAP-TEST',
+              fetchDurationMs: 1,
+              cachedDropdownCount: 0,
+              tables: [],
+              actionLinks: [],
+              serverNotice: null,
+            },
+            {
+              eventTarget: '',
+              eventArgument: '',
+              selectValues: {},
+              radioValues: {},
+              textValues: { 'ctl00$ContentPlaceHolder1$txtCaptcha': 'AB12CD' },
+              fetchCaptchaImage: true,
+            },
+          ),
+        PortalErrorPageError,
+      );
+      assert.equal(fetchCount, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('purges legacy dummy presets from localStorage on read', () => {
+    const store = new Map<string, string>();
+    store.set(
+      'jamabandi_plot_presets_v1',
+      JSON.stringify([
+        { id: 'preset_demo_palwal', label: 'Legacy Demo', village: 'Palwal' },
+        { id: 'user_plot_1', label: 'My Field', village: 'Karnal' },
+      ]),
+    );
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    (globalThis as unknown as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+    };
+    try {
+      const loaded = loadPlotPresets();
+      assert.equal(loaded.length, 1);
+      assert.equal(loaded[0].id, 'user_plot_1');
+      const persisted = JSON.parse(store.get('jamabandi_plot_presets_v1') || '[]') as Array<{ id: string }>;
+      assert.equal(persisted.length, 1);
+      assert.equal(persisted[0].id, 'user_plot_1');
+    } finally {
+      (globalThis as unknown as { window?: unknown }).window = prevWindow;
+    }
+  });
 });
+
 

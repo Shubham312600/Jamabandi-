@@ -3,19 +3,31 @@ import { CheckCircle2 } from 'lucide-react';
 import { TopNav, type WebTab } from './components/TopNav.tsx';
 import { TokenRefreshDialog } from './components/TokenRefreshDialog.tsx';
 import { PortalScreen } from './screens/PortalScreen.tsx';
+import { LiveLookupScreen } from './screens/LiveLookupScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
-import { PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
+import { isErrorPageUrl, PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
 import type {
   CaptchaTokenState,
   DiscoveredMenuLink,
+  FormRadioGroup,
+  FormRadioOption,
+  FormSelectField,
+  FormSubmitButton,
+  NativePortalPage,
   PortalCaptchaResponse,
   PortalMenuResponse,
+  PortalPageResponse,
   PortalSectionId,
+  ResilienceMeta,
+  RetryQueueItem,
 } from './shared/types.ts';
 import {
   DEFAULT_PREFERENCES,
+  downloadDataUrlAsPdf,
+  generatePdfDataUrlFromTables,
   loadOrCreateSessionId,
+  loadPlotPresets,
   loadPreferences,
   savePreferences,
   type AppPreferences,
@@ -23,8 +35,14 @@ import {
 } from './utils/storage.ts';
 import { clampSyncTokenTimerSeconds } from './utils/calculator.ts';
 import {
+  advanceRetryQueueAfterFailure,
+  createRetryQueueItem,
   loadBrowserMenuSnapshot,
+  loadBrowserPageSnapshot,
+  loadRetryQueueItem,
   saveBrowserMenuSnapshot,
+  saveBrowserPageSnapshot,
+  saveRetryQueueItem,
 } from './utils/resilience.ts';
 
 interface ToastMessage {
@@ -36,10 +54,28 @@ export function App() {
   const [prefs, setPrefs] = useState<AppPreferences>(() => loadPreferences());
   const [activeTab, setActiveTab] = useState<WebTab>('portal');
   const [sessionId] = useState<string>(() => loadOrCreateSessionId());
+  const [presets] = useState(() => loadPlotPresets());
 
   const [discoveredMenu, setDiscoveredMenu] = useState<DiscoveredMenuLink[]>([]);
   const [portalSection, setPortalSection] = useState<PortalSectionId>('home');
   const [portalUrl, setPortalUrl] = useState<string>(PORTAL_HOME_URL);
+
+  // Smart Resilient Fetch state
+  const [lookupSection, setLookupSection] = useState<PortalSectionId>('nakal');
+  const [lookupPage, setLookupPage] = useState<NativePortalPage | null>(null);
+  const [lookupResilience, setLookupResilience] = useState<ResilienceMeta | null>(null);
+  const [retryItem, setRetryItem] = useState<RetryQueueItem | null>(() => loadRetryQueueItem());
+  const [retryCountdownSeconds, setRetryCountdownSeconds] = useState<number | null>(() => {
+    const initial = loadRetryQueueItem();
+    if (!initial || initial.status !== 'waiting') return null;
+    return Math.max(0, Math.ceil((initial.nextRetryAtMillis - Date.now()) / 1000));
+  });
+  const [selectValues, setSelectValues] = useState<Record<string, string>>({});
+  const [radioValues, setRadioValues] = useState<Record<string, string>>({});
+  const [textValues, setTextValues] = useState<Record<string, string>>({});
+  const [isLookupLoading, setIsLookupLoading] = useState(false);
+  const [isPostingBack, setIsPostingBack] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
 
   const [tokenState, setTokenState] = useState<CaptchaTokenState>(() => ({
     token: '--',
@@ -51,12 +87,25 @@ export function App() {
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const timerAnchorRef = useRef<number>(0);
+  const requestSeqRef = useRef(0);
+  const isBusyRef = useRef(false);
+  const retryItemRef = useRef<RetryQueueItem | null>(retryItem);
+
   const [syncTokenRemainingSeconds, setSyncTokenRemainingSeconds] = useState<number | null>(
     prefs.syncTokenTimerSeconds > 0 ? prefs.syncTokenTimerSeconds : null,
   );
   const [showTokenRefreshPopup, setShowTokenRefreshPopup] = useState(false);
 
   const strings = useMemo(() => stringsFor(prefs.language), [prefs.language]);
+
+  useEffect(() => {
+    isBusyRef.current = isLookupLoading || isPostingBack || isRefreshingToken;
+  }, [isLookupLoading, isPostingBack, isRefreshingToken]);
+
+  useEffect(() => {
+    retryItemRef.current = retryItem;
+    saveRetryQueueItem(retryItem);
+  }, [retryItem]);
 
   const showToast = useCallback((text: string) => {
     setToast({ id: Date.now(), text });
@@ -78,6 +127,12 @@ export function App() {
     }
     savePreferences(prefs);
   }, [prefs]);
+
+  const resetTimerCountdown = useCallback((seconds: number) => {
+    timerAnchorRef.current = Date.now();
+    setShowTokenRefreshPopup(false);
+    setSyncTokenRemainingSeconds(seconds > 0 ? seconds : null);
+  }, []);
 
   // Initialize backend portal session and resilient menu discovery on mount
   useEffect(() => {
@@ -131,10 +186,347 @@ export function App() {
     };
   }, [prefs.autoFallbackSnapshot, sessionId]);
 
-  // Sync token refresh timer ticker while viewing the Web Portal
+  const applyServerPage = useCallback(
+    (
+      page: NativePortalPage,
+      newTokenState: CaptchaTokenState,
+      options?: { resetTimer?: boolean; preserveExistingText?: boolean; clearCaptcha?: boolean },
+    ) => {
+      setLookupPage(page);
+      setTokenState(newTokenState);
+
+      const nextSelects: Record<string, string> = {};
+      for (const f of page.selectFields) {
+        nextSelects[f.name] = f.selectedValue;
+      }
+      setSelectValues(nextSelects);
+
+      const nextRadios: Record<string, string> = {};
+      for (const g of page.radioGroups) {
+        nextRadios[g.name] = g.selectedValue;
+      }
+      setRadioValues(nextRadios);
+
+      setTextValues((prev) => {
+        const nextTexts: Record<string, string> = {};
+        for (const tf of page.textFields) {
+          if (tf.isCaptchaField) {
+            nextTexts[tf.name] =
+              !options?.clearCaptcha && options?.preserveExistingText ? prev[tf.name] || '' : '';
+          } else {
+            nextTexts[tf.name] =
+              options?.preserveExistingText && prev[tf.name] !== undefined
+                ? prev[tf.name]
+                : tf.value || '';
+          }
+        }
+        return nextTexts;
+      });
+
+      if (options?.resetTimer !== false) {
+        resetTimerCountdown(prefs.syncTokenTimerSeconds);
+      }
+    },
+    [prefs.syncTokenTimerSeconds, resetTimerCountdown],
+  );
+
+  const queueAutoRetryFor = useCallback(
+    (sectionId: PortalSectionId, explicitUrl?: string, announce = true) => {
+      const targetUrl =
+        explicitUrl && !isErrorPageUrl(explicitUrl)
+          ? explicitUrl
+          : resolvePortalUrl(sectionId, discoveredMenu);
+      const svcCopy = strings.services[sectionId as Exclude<PortalSectionId, 'home'>];
+      const label = svcCopy ? svcCopy.title : sectionId;
+      const item = createRetryQueueItem({
+        sectionId,
+        url: targetUrl,
+        label,
+      });
+      setRetryItem(item);
+      setRetryCountdownSeconds(
+        Math.max(0, Math.ceil((item.nextRetryAtMillis - Date.now()) / 1000)),
+      );
+      if (announce) {
+        showToast(strings.resilienceQueueStartedToast);
+      }
+    },
+    [discoveredMenu, showToast, strings.resilienceQueueStartedToast, strings.services],
+  );
+
+  const loadLookupModule = useCallback(
+    async (sectionId: PortalSectionId, explicitUrl?: string, forceFresh = false) => {
+      const seq = ++requestSeqRef.current;
+      const canonicalUrl = resolvePortalUrl(sectionId, discoveredMenu);
+      const targetUrl =
+        explicitUrl && !isErrorPageUrl(explicitUrl) ? explicitUrl : canonicalUrl;
+      setLookupSection(sectionId);
+      setIsLookupLoading(true);
+      setLookupError(null);
+      try {
+        const res = await fetch('/api/portal/page', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: targetUrl,
+            sessionId,
+            forceFresh,
+            allowStaleCache: prefs.autoFallbackSnapshot,
+          }),
+        });
+        const data = (await res.json()) as PortalPageResponse & { error?: string };
+        if (seq !== requestSeqRef.current) return;
+        if (data.tokenState) {
+          setTokenState(data.tokenState);
+        }
+        if (res.ok && data.reachable && data.page) {
+          setLookupResilience(data.resilience ?? { source: 'live', attempts: 1, circuitState: 'closed' });
+          setRetryItem(null);
+          setRetryCountdownSeconds(null);
+          saveBrowserPageSnapshot(sectionId, targetUrl, data.page);
+          applyServerPage(data.page, data.tokenState, { resetTimer: true });
+          return;
+        }
+        // Server returned a stale cached snapshot preview while portal is busy/down
+        if (data.page && prefs.autoFallbackSnapshot) {
+          setLookupResilience(
+            data.resilience ?? {
+              source: 'stale_cache',
+              attempts: 1,
+              circuitState: 'open',
+              isTrafficBusy: true,
+              lastError: data.errorMessage || data.error || null,
+            },
+          );
+          applyServerPage(data.page, data.tokenState, { resetTimer: false });
+          if (prefs.autoQueueOnTraffic) {
+            queueAutoRetryFor(sectionId, targetUrl, false);
+          }
+          return;
+        }
+        // Client-side offline browser snapshot fallback
+        if (prefs.autoFallbackSnapshot) {
+          const browserSnap = loadBrowserPageSnapshot(sectionId);
+          if (browserSnap) {
+            setLookupResilience({
+              source: 'browser_cache',
+              attempts: data.resilience?.attempts ?? 1,
+              circuitState: data.resilience?.circuitState ?? 'open',
+              cachedAtMillis: browserSnap.savedAtMillis,
+              cacheAgeSeconds: Math.max(
+                0,
+                Math.floor((Date.now() - browserSnap.savedAtMillis) / 1000),
+              ),
+              isTrafficBusy: true,
+              lastError: data.errorMessage || data.error || null,
+            });
+            applyServerPage(browserSnap.page, data.tokenState || tokenState, { resetTimer: false });
+            if (prefs.autoQueueOnTraffic) {
+              queueAutoRetryFor(sectionId, targetUrl, false);
+            }
+            return;
+          }
+        }
+        setLookupPage(null);
+        setLookupResilience(data.resilience ?? null);
+        setSelectValues({});
+        setRadioValues({});
+        setTextValues({});
+        setLookupError(data.errorMessage || data.error || strings.lookupErrorTitle);
+        if (prefs.autoQueueOnTraffic && !forceFresh) {
+          queueAutoRetryFor(sectionId, targetUrl, false);
+        }
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        const errMsg = err instanceof Error ? err.message : strings.lookupErrorTitle;
+        if (prefs.autoFallbackSnapshot) {
+          const browserSnap = loadBrowserPageSnapshot(sectionId);
+          if (browserSnap) {
+            setLookupResilience({
+              source: 'browser_cache',
+              attempts: 1,
+              circuitState: 'open',
+              cachedAtMillis: browserSnap.savedAtMillis,
+              cacheAgeSeconds: Math.max(
+                0,
+                Math.floor((Date.now() - browserSnap.savedAtMillis) / 1000),
+              ),
+              isTrafficBusy: true,
+              lastError: errMsg,
+            });
+            applyServerPage(browserSnap.page, tokenState, { resetTimer: false });
+            if (prefs.autoQueueOnTraffic) {
+              queueAutoRetryFor(sectionId, targetUrl, false);
+            }
+            return;
+          }
+        }
+        setLookupPage(null);
+        setLookupError(errMsg);
+        if (prefs.autoQueueOnTraffic && !forceFresh) {
+          queueAutoRetryFor(sectionId, targetUrl, false);
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setIsLookupLoading(false);
+        }
+      }
+    },
+    [
+      applyServerPage,
+      discoveredMenu,
+      prefs.autoFallbackSnapshot,
+      prefs.autoQueueOnTraffic,
+      queueAutoRetryFor,
+      sessionId,
+      strings.lookupErrorTitle,
+      tokenState,
+    ],
+  );
+
+  const handleResyncApi = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+    const targetUrl = resolvePortalUrl(lookupSection, discoveredMenu);
+    setIsLookupLoading(true);
+    setIsPostingBack(false);
+    setLookupError(null);
+    try {
+      const res = await fetch('/api/portal/resync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl, sessionId }),
+      });
+      const data = (await res.json()) as PortalPageResponse & { error?: string };
+      if (seq !== requestSeqRef.current) return;
+      if (data.tokenState) {
+        setTokenState(data.tokenState);
+      }
+      resetTimerCountdown(prefs.syncTokenTimerSeconds);
+      if (!res.ok || !data.reachable || !data.page) {
+        setLookupResilience(data.resilience ?? null);
+        if (!prefs.autoFallbackSnapshot) {
+          setLookupPage(null);
+          setSelectValues({});
+          setRadioValues({});
+          setTextValues({});
+        }
+        setLookupError(data.errorMessage || data.error || strings.lookupErrorTitle);
+        return;
+      }
+      setLookupResilience(data.resilience ?? { source: 'live', attempts: 1, circuitState: 'closed' });
+      setRetryItem(null);
+      setRetryCountdownSeconds(null);
+      saveBrowserPageSnapshot(lookupSection, targetUrl, data.page);
+      applyServerPage(data.page, data.tokenState, { resetTimer: true });
+      showToast(`${strings.resyncApiSuccessToast} (${data.tokenState.token})`);
+    } catch (err) {
+      if (seq !== requestSeqRef.current) return;
+      setLookupError(err instanceof Error ? err.message : strings.lookupErrorTitle);
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setIsLookupLoading(false);
+      }
+    }
+  }, [
+    applyServerPage,
+    discoveredMenu,
+    lookupSection,
+    prefs.autoFallbackSnapshot,
+    prefs.syncTokenTimerSeconds,
+    resetTimerCountdown,
+    sessionId,
+    showToast,
+    strings.lookupErrorTitle,
+    strings.resyncApiSuccessToast,
+  ]);
+
+  // Execute one probe attempt for the queued auto-retry item
+  const probeRetryQueueItem = useCallback(
+    async (item: RetryQueueItem) => {
+      if (isBusyRef.current) return;
+      setRetryItem((prev) =>
+        prev && prev.id === item.id ? { ...prev, status: 'probing' } : prev,
+      );
+      try {
+        const res = await fetch('/api/portal/page', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: item.url,
+            sessionId,
+            forceFresh: true,
+            allowStaleCache: false,
+          }),
+        });
+        const data = (await res.json()) as PortalPageResponse & { error?: string };
+        if (data.tokenState) {
+          setTokenState(data.tokenState);
+        }
+        if (res.ok && data.reachable && data.page) {
+          setLookupSection(item.sectionId);
+          setLookupResilience(data.resilience ?? { source: 'live', attempts: 1, circuitState: 'closed' });
+          setLookupError(null);
+          setRetryItem(null);
+          setRetryCountdownSeconds(null);
+          saveBrowserPageSnapshot(item.sectionId, item.url, data.page);
+          applyServerPage(data.page, data.tokenState, { resetTimer: true });
+          showToast(strings.resilienceQueueRecoveredToast);
+          return;
+        }
+        const errMsg = data.errorMessage || data.error || strings.lookupErrorTitle;
+        setRetryItem((prev) => {
+          if (!prev || prev.id !== item.id) return prev;
+          const next = advanceRetryQueueAfterFailure(prev, errMsg);
+          setRetryCountdownSeconds(
+            next.status === 'waiting'
+              ? Math.max(0, Math.ceil((next.nextRetryAtMillis - Date.now()) / 1000))
+              : null,
+          );
+          return next;
+        });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : strings.lookupErrorTitle;
+        setRetryItem((prev) => {
+          if (!prev || prev.id !== item.id) return prev;
+          const next = advanceRetryQueueAfterFailure(prev, errMsg);
+          setRetryCountdownSeconds(
+            next.status === 'waiting'
+              ? Math.max(0, Math.ceil((next.nextRetryAtMillis - Date.now()) / 1000))
+              : null,
+          );
+          return next;
+        });
+      }
+    },
+    [
+      applyServerPage,
+      sessionId,
+      showToast,
+      strings.lookupErrorTitle,
+      strings.resilienceQueueRecoveredToast,
+    ],
+  );
+
+  // Background ticker for active auto-retry queue
+  useEffect(() => {
+    if (!retryItem || retryItem.status !== 'waiting') return;
+    const id = window.setInterval(() => {
+      const current = retryItemRef.current;
+      if (!current || current.status !== 'waiting') return;
+      const rem = Math.max(0, Math.ceil((current.nextRetryAtMillis - Date.now()) / 1000));
+      setRetryCountdownSeconds(rem);
+      if (rem === 0 && !isBusyRef.current) {
+        void probeRetryQueueItem(current);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [probeRetryQueueItem, retryItem]);
+
+  // Sync token refresh timer ticker while viewing Web Portal or Smart Fetch
+  const isFetcherActive = activeTab === 'portal' || activeTab === 'lookup';
   useEffect(() => {
     const intervalSec = prefs.syncTokenTimerSeconds;
-    if (intervalSec <= 0 || activeTab !== 'portal') {
+    if (intervalSec <= 0 || !isFetcherActive) {
       return;
     }
 
@@ -143,30 +535,40 @@ export function App() {
       const elapsed = Math.max(0, Math.floor((Date.now() - timerAnchorRef.current) / 1000));
       const remaining = Math.max(0, intervalSec - elapsed);
       setSyncTokenRemainingSeconds(remaining);
-      if (remaining === 0) {
+      if (remaining === 0 && !isBusyRef.current) {
         setShowTokenRefreshPopup(true);
       }
     }, 1000);
 
     return () => window.clearInterval(id);
-  }, [activeTab, prefs.syncTokenTimerSeconds]);
-
-  const resetTimerCountdown = useCallback((seconds: number) => {
-    timerAnchorRef.current = Date.now();
-    setShowTokenRefreshPopup(false);
-    setSyncTokenRemainingSeconds(seconds > 0 ? seconds : null);
-  }, []);
+  }, [isFetcherActive, prefs.syncTokenTimerSeconds]);
 
   const handleSelectTab = useCallback(
     (tab: WebTab) => {
       setActiveTab(tab);
-      if (tab === 'portal') {
+      if (tab === 'portal' || tab === 'lookup') {
         resetTimerCountdown(prefs.syncTokenTimerSeconds);
       } else {
         setShowTokenRefreshPopup(false);
       }
+      if (
+        tab === 'lookup' &&
+        !lookupPage &&
+        !isLookupLoading &&
+        (!retryItem || retryItem.status !== 'paused')
+      ) {
+        void loadLookupModule(lookupSection);
+      }
     },
-    [prefs.syncTokenTimerSeconds, resetTimerCountdown],
+    [
+      isLookupLoading,
+      loadLookupModule,
+      lookupPage,
+      lookupSection,
+      prefs.syncTokenTimerSeconds,
+      resetTimerCountdown,
+      retryItem,
+    ],
   );
 
   const handleSelectSection = useCallback(
@@ -177,6 +579,93 @@ export function App() {
     [discoveredMenu],
   );
 
+  const handleSelectDropdownChange = async (field: FormSelectField, newValue: string) => {
+    if (!lookupPage) return;
+    const updatedSelects = { ...selectValues, [field.name]: newValue };
+    const changedIdx = lookupPage.selectFields.findIndex((f) => f.name === field.name);
+    if (changedIdx >= 0) {
+      for (let i = changedIdx + 1; i < lookupPage.selectFields.length; i += 1) {
+        delete updatedSelects[lookupPage.selectFields[i].name];
+      }
+    }
+    setSelectValues(updatedSelects);
+    if (!field.triggersPostBack) return;
+
+    const seq = ++requestSeqRef.current;
+    setIsPostingBack(true);
+    setLookupError(null);
+    try {
+      const res = await fetch('/api/portal/postback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          page: lookupPage,
+          eventTarget: field.name,
+          eventArgument: '',
+          selectValues: updatedSelects,
+          radioValues,
+          textValues,
+          fetchCaptchaImage: Boolean(lookupPage.captchaImageUrl),
+          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
+        }),
+      });
+      const data = (await res.json()) as PortalPageResponse & { error?: string };
+      if (seq !== requestSeqRef.current) return;
+      if (data.tokenState) setTokenState(data.tokenState);
+      if (!res.ok || !data.reachable || !data.page) {
+        throw new Error(data.errorMessage || data.error || `HTTP ${res.status}`);
+      }
+      applyServerPage(data.page, data.tokenState, { resetTimer: false, preserveExistingText: true });
+    } catch (err) {
+      if (seq === requestSeqRef.current) {
+        setLookupError(err instanceof Error ? err.message : 'Postback failed');
+      }
+    } finally {
+      if (seq === requestSeqRef.current) setIsPostingBack(false);
+    }
+  };
+
+  const handleSelectRadioChange = async (group: FormRadioGroup, opt: FormRadioOption) => {
+    const updatedRadios = { ...radioValues, [group.name]: opt.value };
+    setRadioValues(updatedRadios);
+    if (!lookupPage || !opt.triggersPostBack) return;
+
+    const seq = ++requestSeqRef.current;
+    setIsPostingBack(true);
+    setLookupError(null);
+    try {
+      const res = await fetch('/api/portal/postback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          page: lookupPage,
+          eventTarget: opt.postBackTarget || group.name,
+          eventArgument: '',
+          selectValues,
+          radioValues: updatedRadios,
+          textValues,
+          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
+        }),
+      });
+      const data = (await res.json()) as PortalPageResponse & { error?: string };
+      if (seq !== requestSeqRef.current) return;
+      if (data.tokenState) setTokenState(data.tokenState);
+      if (!res.ok || !data.reachable || !data.page) {
+        setLookupError(data.errorMessage || data.error || `HTTP ${res.status}`);
+        return;
+      }
+      applyServerPage(data.page, data.tokenState, { resetTimer: false, preserveExistingText: true });
+    } catch (err) {
+      if (seq === requestSeqRef.current) {
+        setLookupError(err instanceof Error ? err.message : 'Postback failed');
+      }
+    } finally {
+      if (seq === requestSeqRef.current) setIsPostingBack(false);
+    }
+  };
+
   const handleRefreshCaptchaToken = useCallback(async () => {
     setIsRefreshingToken(true);
     try {
@@ -185,13 +674,50 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId,
-          refererUrl: portalUrl,
+          imageUrl: activeTab === 'lookup' ? lookupPage?.captchaImageUrl : undefined,
+          refererUrl: activeTab === 'lookup' && lookupPage ? lookupPage.currentUrl : portalUrl,
+          page: activeTab === 'lookup' ? lookupPage ?? undefined : undefined,
+          selectValues: activeTab === 'lookup' ? selectValues : undefined,
+          radioValues: activeTab === 'lookup' ? radioValues : undefined,
+          textValues: activeTab === 'lookup' ? textValues : undefined,
         }),
       });
-      const data = (await res.json()) as PortalCaptchaResponse & { error?: string };
+      const data = (await res.json()) as PortalCaptchaResponse & {
+        page?: NativePortalPage;
+        error?: string;
+      };
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       if (data.tokenState) {
         setTokenState(data.tokenState);
+      }
+      if (activeTab === 'lookup' && data.page) {
+        applyServerPage(data.page, data.tokenState, {
+          resetTimer: true,
+          preserveExistingText: true,
+          clearCaptcha: true,
+        });
+        showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
+        return;
+      }
+      if (activeTab === 'lookup' && lookupPage) {
+        setLookupPage((prev) =>
+          prev
+            ? {
+                ...prev,
+                captchaImageDataUrl: data.captchaImageDataUrl,
+                captchaRefreshToken: data.tokenState.token,
+              }
+            : prev,
+        );
+        setTextValues((prev) => {
+          const next = { ...prev };
+          for (const tf of lookupPage.textFields) {
+            if (tf.isCaptchaField) next[tf.name] = '';
+          }
+          return next;
+        });
+      }
+      if (data.tokenState) {
         showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
       }
       resetTimerCountdown(prefs.syncTokenTimerSeconds);
@@ -201,13 +727,19 @@ export function App() {
       setIsRefreshingToken(false);
     }
   }, [
+    activeTab,
+    applyServerPage,
+    lookupPage,
     portalUrl,
     prefs.syncTokenTimerSeconds,
+    radioValues,
     resetTimerCountdown,
+    selectValues,
     sessionId,
     showToast,
     strings.captchaTokenRefreshedToast,
     strings.lookupCaptchaUnavailable,
+    textValues,
   ]);
 
   const handleResetSessionToken = useCallback(async () => {
@@ -225,12 +757,18 @@ export function App() {
         showToast(`${strings.sessionTokenResetToast} (${data.tokenState.token})`);
       }
       resetTimerCountdown(prefs.syncTokenTimerSeconds);
+      if (activeTab === 'lookup') {
+        await loadLookupModule(lookupSection, undefined, true);
+      }
     } catch {
       showToast(strings.saveErrorToast);
     } finally {
       setIsRefreshingToken(false);
     }
   }, [
+    activeTab,
+    loadLookupModule,
+    lookupSection,
     prefs.syncTokenTimerSeconds,
     resetTimerCountdown,
     sessionId,
@@ -238,6 +776,85 @@ export function App() {
     strings.saveErrorToast,
     strings.sessionTokenResetToast,
   ]);
+
+  const handleSubmitLookupForm = async (button: FormSubmitButton) => {
+    if (!lookupPage) return;
+    const seq = ++requestSeqRef.current;
+    setIsPostingBack(true);
+    setLookupError(null);
+    try {
+      const res = await fetch('/api/portal/postback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          page: lookupPage,
+          eventTarget: button.isPostBackLink ? button.postBackTarget || '' : '',
+          eventArgument: button.isPostBackLink ? button.postBackArgument || '' : '',
+          selectValues,
+          radioValues,
+          textValues,
+          submitButton: button,
+          fetchCaptchaImage: true,
+          sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
+        }),
+      });
+      const data = (await res.json()) as PortalPageResponse & { error?: string };
+      if (seq !== requestSeqRef.current) return;
+      if (data.tokenState) setTokenState(data.tokenState);
+      if (!res.ok || !data.reachable || !data.page) {
+        throw new Error(data.errorMessage || data.error || `HTTP ${res.status}`);
+      }
+      applyServerPage(data.page, data.tokenState, {
+        resetTimer: true,
+        preserveExistingText: true,
+        clearCaptcha: true,
+      });
+    } catch (err) {
+      if (seq === requestSeqRef.current) {
+        setLookupError(err instanceof Error ? err.message : 'Submit failed');
+      }
+    } finally {
+      if (seq === requestSeqRef.current) setIsPostingBack(false);
+    }
+  };
+
+  const handleExportLookupPdf = () => {
+    if (!lookupPage || lookupPage.tables.length === 0) return;
+    const title = lookupPage.pageTitle || `Jamabandi ${lookupSection}`;
+    const { dataUrl } = generatePdfDataUrlFromTables({
+      title,
+      sourceUrl: lookupPage.currentUrl,
+      tables: lookupPage.tables,
+      serverNotice: lookupPage.serverNotice,
+    });
+    downloadDataUrlAsPdf(dataUrl, title);
+    showToast(strings.downloadPdfAction);
+  };
+
+  const handleApplyPreset = (preset: (typeof presets)[number]) => {
+    const token = preset.khasraNumber || preset.khewatNumber || preset.ownerName || preset.village;
+    if (token) {
+      void navigator.clipboard?.writeText(token).catch(() => {});
+      showToast(`${strings.copiedToastPrefix} ${token}`);
+      if (lookupPage) {
+        const nonCaptcha = lookupPage.textFields.find((f) => !f.isCaptchaField);
+        if (nonCaptcha) {
+          setTextValues((prev) => ({ ...prev, [nonCaptcha.name]: token }));
+        }
+      }
+    }
+  };
+
+  const handleOpenInWebPortal = useCallback(
+    (url: string, section: PortalSectionId) => {
+      setPortalSection(section);
+      setPortalUrl(url);
+      setActiveTab('portal');
+      resetTimerCountdown(prefs.syncTokenTimerSeconds);
+    },
+    [prefs.syncTokenTimerSeconds, resetTimerCountdown],
+  );
 
   const handleUpdateSyncTokenTimer = useCallback(
     (rawSeconds: number) => {
@@ -293,12 +910,70 @@ export function App() {
           />
         )}
 
+        {activeTab === 'lookup' && (
+          <LiveLookupScreen
+            strings={strings}
+            sectionId={lookupSection}
+            targetUrl={resolvePortalUrl(lookupSection, discoveredMenu)}
+            page={lookupPage}
+            selectValues={selectValues}
+            radioValues={radioValues}
+            textValues={textValues}
+            isLoading={isLookupLoading}
+            isPostingBack={isPostingBack}
+            errorMessage={lookupError}
+            resilience={lookupResilience}
+            retryItem={retryItem}
+            retryCountdownSeconds={retryCountdownSeconds}
+            tokenState={tokenState}
+            syncTokenTimerSeconds={prefs.syncTokenTimerSeconds}
+            syncTokenRemainingSeconds={syncTokenRemainingSeconds}
+            wideTableView={prefs.desktopViewport}
+            presets={presets}
+            onSelectModule={(id) => void loadLookupModule(id)}
+            onReloadPage={() => void loadLookupModule(lookupSection, undefined, true)}
+            onResyncApi={() => void handleResyncApi()}
+            onQueueAutoRetry={() => queueAutoRetryFor(lookupSection)}
+            onRetryQueueNow={() => {
+              if (retryItem) void probeRetryQueueItem(retryItem);
+            }}
+            onToggleRetryPause={() => {
+              setRetryItem((prev) => {
+                if (!prev) return prev;
+                if (prev.status === 'paused') {
+                  const nextAt = Date.now() + 5000;
+                  setRetryCountdownSeconds(5);
+                  return { ...prev, status: 'waiting', nextRetryAtMillis: nextAt };
+                }
+                setRetryCountdownSeconds(null);
+                return { ...prev, status: 'paused' };
+              });
+            }}
+            onCancelRetryQueue={() => {
+              setRetryItem(null);
+              setRetryCountdownSeconds(null);
+            }}
+            onSelectDropdownChange={(f, val) => void handleSelectDropdownChange(f, val)}
+            onSelectRadioChange={(g, opt) => void handleSelectRadioChange(g, opt)}
+            onTextChange={(name, val) => setTextValues((p) => ({ ...p, [name]: val }))}
+            onRefreshCaptcha={() => void handleRefreshCaptchaToken()}
+            onResetSessionToken={() => void handleResetSessionToken()}
+            onSubmitForm={(btn) => void handleSubmitLookupForm(btn)}
+            onExportPdf={handleExportLookupPdf}
+            onOpenInWebPortal={handleOpenInWebPortal}
+            onApplyPreset={handleApplyPreset}
+            onOpenTimerSettings={() => handleSelectTab('settings')}
+          />
+        )}
+
         {activeTab === 'settings' && (
           <SettingsScreen
             strings={strings}
             language={prefs.language}
             theme={prefs.theme}
             desktopViewport={prefs.desktopViewport}
+            autoFallbackSnapshot={prefs.autoFallbackSnapshot}
+            autoQueueOnTraffic={prefs.autoQueueOnTraffic}
             syncTokenTimerSeconds={prefs.syncTokenTimerSeconds}
             tokenState={tokenState}
             isRefreshingToken={isRefreshingToken}
@@ -307,6 +982,12 @@ export function App() {
             onToggleDesktopViewport={(enabled) =>
               setPrefs((p) => ({ ...p, desktopViewport: enabled }))
             }
+            onToggleAutoFallbackSnapshot={(enabled) =>
+              setPrefs((p) => ({ ...p, autoFallbackSnapshot: enabled }))
+            }
+            onToggleAutoQueueOnTraffic={(enabled) =>
+              setPrefs((p) => ({ ...p, autoQueueOnTraffic: enabled }))
+            }
             onUpdateSyncTokenTimer={handleUpdateSyncTokenTimer}
             onResetSessionToken={() => void handleResetSessionToken()}
             onResetDefaults={handleResetDefaults}
@@ -314,7 +995,7 @@ export function App() {
         )}
       </main>
 
-      {showTokenRefreshPopup && activeTab === 'portal' && (
+      {showTokenRefreshPopup && isFetcherActive && (
         <TokenRefreshDialog
           strings={strings}
           tokenState={tokenState}

@@ -96,7 +96,7 @@ export function saveVaultRecords(records: SavedRecord[]): void {
 export function loadPlotPresets(): PlotPreset[] {
   const stored = safeReadJson<unknown>(STORAGE_KEYS.PRESETS, []);
   if (!Array.isArray(stored)) return [];
-  return stored.filter(
+  const filtered = stored.filter(
     (item): item is PlotPreset =>
       Boolean(item) &&
       typeof item === 'object' &&
@@ -104,6 +104,10 @@ export function loadPlotPresets(): PlotPreset[] {
       typeof (item as PlotPreset).label === 'string' &&
       (item as PlotPreset).id !== 'preset_demo_palwal',
   );
+  if (filtered.length !== stored.length) {
+    safeWriteJson(STORAGE_KEYS.PRESETS, filtered);
+  }
+  return filtered;
 }
 
 export function saveVaultSafePresets(presets: PlotPreset[]): void {

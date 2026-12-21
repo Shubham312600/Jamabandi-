@@ -315,7 +315,9 @@ app.post('/api/portal/captcha', async (req, res) => {
 
   if (imageUrl && typeof imageUrl === 'string') {
     try {
-      const dataUrl = await fetchCaptchaImageAsDataUrl(session, imageUrl, safeRef);
+      const dataUrl = await fetchCaptchaImageAsDataUrl(session, imageUrl, safeRef, {
+        cacheBust: true,
+      });
       if (dataUrl) {
         res.json({
           reachable: true,
@@ -463,10 +465,15 @@ app.post(
 // Proxied official assets (CSS, JS, CAPTCHA images, fonts, PDFs) with strict allowlist & MIME checks
 app.get('/api/portal/asset', async (req, res) => {
   const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+  const rawReferer = typeof req.query.referer === 'string' ? req.query.referer : undefined;
   const querySid = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
   let safeUrl: string;
+  let safeReferer: string | undefined;
   try {
     safeUrl = validatePortalUrl(rawUrl);
+    if (rawReferer) {
+      safeReferer = validatePortalUrl(rawReferer);
+    }
   } catch (err) {
     res
       .status(400)
@@ -477,13 +484,21 @@ app.get('/api/portal/asset', async (req, res) => {
 
   const { session } = getOrCreateSession(querySid);
   try {
-    const asset = await fetchLivePortalAsset(session, safeUrl);
+    const asset = await fetchLivePortalAsset(session, safeUrl, safeReferer);
     res
       .status(200)
       .set('Content-Type', asset.contentType)
       .set('X-Content-Type-Options', 'nosniff')
-      .set('Cache-Control', 'private, max-age=300')
-      .send(asset.buffer);
+      .set(
+        'Cache-Control',
+        asset.isDynamic
+          ? 'no-store, no-cache, must-revalidate'
+          : 'private, max-age=300',
+      );
+    if (asset.isDynamic) {
+      res.set('Pragma', 'no-cache').set('Expires', '0');
+    }
+    res.send(asset.buffer);
   } catch {
     res.status(502).set('X-Content-Type-Options', 'nosniff').send('Asset unavailable');
   }

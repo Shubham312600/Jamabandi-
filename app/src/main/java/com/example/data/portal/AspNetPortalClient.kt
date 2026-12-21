@@ -47,13 +47,22 @@ import kotlin.random.Random
 private class SessionCookieJar : CookieJar {
     private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
 
+    private fun hostsSharePortalSession(hostA: String, hostB: String): Boolean {
+        val a = hostA.lowercase()
+        val b = hostB.lowercase()
+        if (a == b || a.endsWith(".$b")) return true
+        val apexPair = setOf("jamabandi.nic.in", "www.jamabandi.nic.in")
+        return a in apexPair && b in apexPair
+    }
+
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         val host = url.host.lowercase()
+        val now = System.currentTimeMillis()
         val existing = store.getOrPut(host) { mutableListOf() }
         synchronized(existing) {
             cookies.forEach { incoming ->
                 existing.removeAll { it.name == incoming.name && it.path == incoming.path }
-                if (incoming.expiresAt > System.currentTimeMillis()) {
+                if (incoming.expiresAt > now) {
                     existing.add(incoming)
                 }
             }
@@ -63,23 +72,27 @@ private class SessionCookieJar : CookieJar {
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         val now = System.currentTimeMillis()
         val host = url.host.lowercase()
-        val result = mutableListOf<Cookie>()
+        val resultByKey = linkedMapOf<String, Cookie>()
         store.forEach { (storedHost, list) ->
-            if (host == storedHost || host.endsWith(".$storedHost")) {
+            if (hostsSharePortalSession(host, storedHost)) {
                 synchronized(list) {
                     list.removeAll { it.expiresAt <= now }
-                    result.addAll(list.filter { it.matches(url) })
+                    list.forEach { cookie ->
+                        if (url.encodedPath.startsWith(cookie.path)) {
+                            resultByKey["${cookie.name}|${cookie.path}"] = cookie
+                        }
+                    }
                 }
             }
         }
-        return result
+        return resultByKey.values.toList()
     }
 
     fun hasCookiesForHost(host: String): Boolean {
         val now = System.currentTimeMillis()
         val normalized = host.lowercase()
         return store.entries.any { (storedHost, list) ->
-            (normalized == storedHost || normalized.endsWith(".$storedHost")) &&
+            hostsSharePortalSession(normalized, storedHost) &&
                 synchronized(list) {
                     list.removeAll { it.expiresAt <= now }
                     list.isNotEmpty()
@@ -105,7 +118,7 @@ private class SessionCookieJar : CookieJar {
         val normalized = host.lowercase()
         val out = mutableListOf<Cookie>()
         store.forEach { (storedHost, list) ->
-            if (normalized == storedHost || normalized.endsWith(".$storedHost")) {
+            if (hostsSharePortalSession(normalized, storedHost)) {
                 synchronized(list) {
                     list.removeAll { it.expiresAt <= now }
                     out.addAll(list)
@@ -208,13 +221,19 @@ object AspNetPortalClient {
         )
     }
 
-    fun resetAllSessionAndCaptchaTokens(): CaptchaTokenState {
+    fun resetAllSessionAndCaptchaTokens(onCookiesCleared: (() -> Unit)? = null): CaptchaTokenState {
         warmNakalCache = null
         cookieJar.clearAll()
-        runCatching {
+        val callbackInvoked = runCatching {
             val cm = CookieManager.getInstance()
-            cm.removeAllCookies(null)
-            cm.flush()
+            cm.removeAllCookies {
+                runCatching { cm.flush() }
+                onCookiesCleared?.invoke()
+            }
+            true
+        }.getOrDefault(false)
+        if (!callbackInvoked) {
+            onCookiesCleared?.invoke()
         }
         val freshToken = nextCaptchaToken()
         val count = captchaRefreshCount.incrementAndGet()
@@ -230,7 +249,7 @@ object AspNetPortalClient {
         runCatching { menuClient.dispatcher.cancelAll() }
     }
 
-    fun forceHardResync(): CaptchaTokenState {
+    fun forceHardResync(onCookiesCleared: (() -> Unit)? = null): CaptchaTokenState {
         warmNakalCache = null
         inFlightNakalDeferred?.cancel()
         inFlightNakalDeferred = null
@@ -243,7 +262,7 @@ object AspNetPortalClient {
         runCatching { client.connectionPool.evictAll() }
         runCatching { imageClient.connectionPool.evictAll() }
         runCatching { menuClient.connectionPool.evictAll() }
-        return resetAllSessionAndCaptchaTokens()
+        return resetAllSessionAndCaptchaTokens(onCookiesCleared)
     }
 
     fun isCaptchaRejectedNotice(notice: String?): Boolean {
@@ -762,11 +781,19 @@ object AspNetPortalClient {
                 var doc = Jsoup.parse(html, finalUrl)
 
                 // If ASP.NET returned Error Page or dropped session/form state during cascading postback,
-                // resync fresh cookies + __VIEWSTATE from canonical module URL and replay the selection once.
+                // only replay non-CAPTCHA postbacks. Never replay a user's old CAPTCHA text into a brand-new session.
                 val droppedForm = doc.select("form").isEmpty() ||
                     (page.hiddenFields.containsKey("__VIEWSTATE") &&
                         doc.select("input[name=__VIEWSTATE]").isEmpty())
+                val hasSubmittedCaptcha = page.textFields
+                    .filter { it.isCaptchaField }
+                    .any { !(textValues[it.name] ?: it.value).isBlank() }
                 if (isPortalErrorPage(doc, finalUrl) || droppedForm) {
+                    if (hasSubmittedCaptcha) {
+                        throw PortalErrorPageException(
+                            "jamabandi.nic.in session expired before submitting CAPTCHA. Tap Resync API to load a fresh CAPTCHA."
+                        )
+                    }
                     cookieJar.clearAll()
                     httpClient.connectionPool.evictAll()
                     delay(100)
@@ -825,20 +852,20 @@ object AspNetPortalClient {
                 if (imageUrl.startsWith("data:image", ignoreCase = true)) {
                     decodeDataUriImage(imageUrl) ?: error("Invalid data URI captcha")
                 } else {
-                    val bustedUrl = appendTokenQuery(imageUrl, refreshToken)
+                    val bustedUrl = appendTokenQuery(imageUrl)
                     fetchImageBytesRaw(bustedUrl, refererUrl) ?: error("Empty or invalid captcha image")
                 }
             }
         }
     }
 
-    private fun appendTokenQuery(rawUrl: String, token: String): String {
+    private fun appendTokenQuery(rawUrl: String): String {
         val cleaned = rawUrl
             .replace(Regex("([?&])(_t|_tok)=[^&]*"), "$1")
             .replace("?&", "?")
             .trimEnd('?', '&')
         val separator = if (cleaned.contains("?")) "&" else "?"
-        return "$cleaned${separator}_tok=${URLEncoder.encode(token, "UTF-8")}&_t=${System.currentTimeMillis()}"
+        return "$cleaned${separator}_t=${System.currentTimeMillis()}"
     }
 
     private fun fetchImageBytesRaw(imageUrl: String, refererUrl: String): ByteArray? {
@@ -848,6 +875,8 @@ object AspNetPortalClient {
                 .url(parsedImageUrl)
                 .header("User-Agent", DESKTOP_USER_AGENT)
                 .header("Referer", refererUrl)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("Pragma", "no-cache")
                 .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
                 .header("Connection", "close")
                 .build()
@@ -864,11 +893,14 @@ object AspNetPortalClient {
         return runCatching {
             conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
+                useCaches = false
                 connectTimeout = 3_000
                 readTimeout = 4_000
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
                 setRequestProperty("Referer", refererUrl)
+                setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
+                setRequestProperty("Pragma", "no-cache")
                 setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
                 setRequestProperty("Connection", "close")
                 val cookies = cookieJar.cookieHeaderFor(imageUrl)
@@ -1282,8 +1314,7 @@ object AspNetPortalClient {
             }
             val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
             if (absUrl.startsWith("http", ignoreCase = true) && fetchImageOverNetwork) {
-                val tokenizedUrl = appendTokenQuery(absUrl, captchaToken)
-                val bytes = fetchImageBytesRaw(tokenizedUrl, currentUrl)
+                val bytes = fetchImageBytesRaw(absUrl, currentUrl)
                 if (bytes != null) {
                     return CaptchaResolution(imageUrl = absUrl, imageBytes = bytes, textPrompt = null)
                 }

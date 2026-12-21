@@ -228,7 +228,7 @@ const ENGLISH_STRINGS: AppStrings = {
   appTitle: 'Jamabandi Haryana',
   appSubtitle: 'Official Haryana Land Records Web Portal',
   navHome: 'Services',
-  navLookup: 'Live Fetch',
+  navLookup: 'Smart Fetch',
   navPortal: 'Web Portal',
   navVault: 'Vault',
   navGuide: 'Guide',
@@ -310,8 +310,9 @@ const ENGLISH_STRINGS: AppStrings = {
   transparencyTitle: 'Independent Civic Utility',
   transparencyBody:
     'Connects directly to the official Haryana Revenue Department portal (jamabandi.nic.in). Not an official government app.',
-  lookupTitle: 'Live Backend Fetcher',
-  lookupSubtitle: 'Real-time ASP.NET form & table engine',
+  lookupTitle: 'Smart Resilient Fetch',
+  lookupSubtitle:
+    'Automatic mirror failover, saved snapshots, and background retry when jamabandi.nic.in is busy',
   lookupLiveBadge: 'Live ASP.NET Session',
   lookupLoadingPage: 'Priority connecting to jamabandi.nic.in...',
   lookupPostBackProgress: 'Syncing cascading options & server response...',
@@ -555,7 +556,7 @@ const HINDI_STRINGS: AppStrings = {
   appTitle: 'जमाबंदी हरियाणा',
   appSubtitle: 'आधिकारिक हरियाणा भूमि अभिलेख वेब पोर्टल',
   navHome: 'सेवाएं',
-  navLookup: 'लाइव फ़ेच',
+  navLookup: 'स्मार्ट फ़ेच',
   navPortal: 'वेब पोर्टल',
   navVault: 'वॉल्ट',
   navGuide: 'गाइड',
@@ -636,8 +637,9 @@ const HINDI_STRINGS: AppStrings = {
   transparencyTitle: 'स्वतंत्र नागरिक उपयोगिता ऐप',
   transparencyBody:
     'यह ऐप सीधे हरियाणा राजस्व विभाग के आधिकारिक पोर्टल (jamabandi.nic.in) से जुड़ता है। यह सरकारी ऐप नहीं है।',
-  lookupTitle: 'लाइव बैकएंड फ़ेचर',
-  lookupSubtitle: 'रीयल-टाइम ASP.NET फ़ॉर्म और तालिका इंजन',
+  lookupTitle: 'स्मार्ट फ़ेच सिस्टम',
+  lookupSubtitle:
+    'वेबसाइट व्यस्त या डाउन होने पर मिरर फ़ेलओवर, सेव स्नैपशॉट और ऑटो-रीट्राई के साथ लाइव रिकॉर्ड',
   lookupLiveBadge: 'लाइव ASP.NET सत्र',
   lookupLoadingPage: 'jamabandi.nic.in से तेज़ प्राथमिकता कनेक्शन...',
   lookupPostBackProgress: 'विकल्प और सर्वर परिणाम सिंक हो रहे हैं...',

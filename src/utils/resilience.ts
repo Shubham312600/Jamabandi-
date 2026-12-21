@@ -188,3 +188,39 @@ export function loadBrowserMenuSnapshot(): CachedPortalMenuSnapshot | null {
     return null;
   }
 }
+
+export function saveRetryQueueItem(item: RetryQueueItem | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (!item) {
+      window.localStorage.removeItem(RESILIENCE_STORAGE_KEYS.RETRY_QUEUE);
+      return;
+    }
+    window.localStorage.setItem(RESILIENCE_STORAGE_KEYS.RETRY_QUEUE, JSON.stringify(item));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadRetryQueueItem(): RetryQueueItem | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(RESILIENCE_STORAGE_KEYS.RETRY_QUEUE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RetryQueueItem;
+    if (
+      !parsed ||
+      typeof parsed.id !== 'string' ||
+      typeof parsed.sectionId !== 'string' ||
+      typeof parsed.url !== 'string' ||
+      typeof parsed.attempts !== 'number' ||
+      typeof parsed.maxAttempts !== 'number' ||
+      typeof parsed.nextRetryAtMillis !== 'number'
+    ) {
+      return null;
+    }
+    return parsed.status === 'probing' ? { ...parsed, status: 'waiting' } : parsed;
+  } catch {
+    return null;
+  }
+}

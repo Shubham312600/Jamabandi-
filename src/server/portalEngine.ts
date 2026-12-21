@@ -56,6 +56,7 @@ interface StoredCookie {
 
 export interface SessionRecord {
   cookies: StoredCookie[];
+  preferredHost?: string | null;
   refreshCount: number;
   lastToken: string;
   lastRefreshedAtMillis: number;
@@ -204,6 +205,7 @@ export function resetSessionTokens(session: SessionRecord): CaptchaTokenState {
   session.warmNakalPage = null;
   session.warmNakalInFlight = null;
   session.cookies = [];
+  session.preferredHost = null;
   session.lastToken = nextCaptchaToken();
   session.refreshCount += 1;
   session.lastRefreshedAtMillis = Date.now();
@@ -303,16 +305,59 @@ function saveSetCookies(session: SessionRecord, urlStr: string, headers: Headers
   }
 }
 
-function cookieHeaderForUrl(session: SessionRecord, urlStr: string): string {
+const APEX_PORTAL_PAIR = new Set(['jamabandi.nic.in', 'www.jamabandi.nic.in']);
+
+export function hostsSharePortalSession(hostA: string, hostB: string): boolean {
+  const a = hostA.toLowerCase();
+  const b = hostB.toLowerCase();
+  if (a === b || a.endsWith(`.${b}`)) return true;
+  return APEX_PORTAL_PAIR.has(a) && APEX_PORTAL_PAIR.has(b);
+}
+
+export function isDynamicPortalAssetUrl(rawUrl: string): boolean {
+  const lower = rawUrl.toLowerCase();
+  return (
+    lower.includes('.ashx') ||
+    lower.includes('.axd') ||
+    lower.includes('.aspx') ||
+    lower.includes('captcha') ||
+    lower.includes('cimage') ||
+    lower.includes('secimg') ||
+    lower.includes('capimg') ||
+    lower.includes('verify') ||
+    lower.includes('random')
+  );
+}
+
+function pinSessionHost(session: SessionRecord, rawUrl: string): string {
+  const safe = validatePortalUrl(rawUrl);
+  if (!session.preferredHost) return safe;
+  try {
+    const parsed = new URL(safe);
+    const currentHost = parsed.hostname.toLowerCase();
+    if (APEX_PORTAL_PAIR.has(currentHost) && APEX_PORTAL_PAIR.has(session.preferredHost)) {
+      parsed.hostname = session.preferredHost;
+      return validatePortalUrl(parsed.toString());
+    }
+  } catch {
+    return safe;
+  }
+  return safe;
+}
+
+export function cookieHeaderForUrl(session: SessionRecord, urlStr: string): string {
   const parsed = new URL(urlStr);
   const host = parsed.hostname.toLowerCase();
   const pathname = parsed.pathname || '/';
   const now = Date.now();
   session.cookies = session.cookies.filter((c) => c.expiresAt > now);
-  return session.cookies
-    .filter((c) => (host === c.domain || host.endsWith(`.${c.domain}`)) && pathname.startsWith(c.path))
-    .map((c) => `${c.name}=${c.value}`)
-    .join('; ');
+  const deduped = new Map<string, string>();
+  for (const c of session.cookies) {
+    if (hostsSharePortalSession(host, c.domain) && pathname.startsWith(c.path)) {
+      deduped.set(`${c.name}|${c.path}`, `${c.name}=${c.value}`);
+    }
+  }
+  return Array.from(deduped.values()).join('; ');
 }
 
 async function fetchWithTimeout(
@@ -597,6 +642,15 @@ async function performFormPageGet(
   ) {
     const cacheKey = normalizeSnapshotKey(safeUrl);
     portalPageSnapshotCache.set(cacheKey, sanitizePageForSnapshotCache(res.value));
+  }
+
+  try {
+    const finalHost = new URL(res.value.currentUrl).hostname.toLowerCase();
+    if (APEX_PORTAL_PAIR.has(finalHost)) {
+      session.preferredHost = finalHost;
+    }
+  } catch {
+    // Ignore malformed URLs
   }
 
   return {
@@ -909,8 +963,18 @@ export async function submitLivePostBack(
     }
   }
 
+  const hasSubmittedCaptcha = page.textFields
+    .filter((f) => f.isCaptchaField)
+    .some((f) => Boolean((params.textValues[f.name] ?? f.value ?? '').trim()));
+
   if (needsReplay) {
+    if (hasSubmittedCaptcha) {
+      throw new PortalErrorPageError(
+        'jamabandi.nic.in session expired before submitting CAPTCHA. Refresh CAPTCHA and try again.',
+      );
+    }
     session.cookies = [];
+    session.preferredHost = null;
     const { page: freshBase } = await performFormPageGet(session, canonicalUrl, timeoutMs, {
       maxAttempts: 2,
     });
@@ -947,15 +1011,19 @@ export async function fetchCaptchaImageAsDataUrl(
   session: SessionRecord,
   imageUrl: string,
   refererUrl: string,
+  options?: { cacheBust?: boolean },
 ): Promise<string | null> {
   if (/^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=]+$/i.test(imageUrl.trim())) {
     return imageUrl.trim();
   }
   try {
-    const urlObj = new URL(validatePortalUrl(imageUrl));
-    urlObj.searchParams.set('_tok', session.lastToken);
-    urlObj.searchParams.set('_t', String(Date.now()));
-    const safeReferer = validatePortalUrl(refererUrl);
+    const pinnedUrl = pinSessionHost(session, imageUrl);
+    const urlObj = new URL(pinnedUrl);
+    if (options?.cacheBust) {
+      urlObj.searchParams.delete('_tok');
+      urlObj.searchParams.set('_t', String(Date.now()));
+    }
+    const safeReferer = pinSessionHost(session, refererUrl);
     const cookieHeader = cookieHeaderForUrl(session, urlObj.toString());
     const res = await fetchWithTimeout(
       urlObj.toString(),
@@ -964,11 +1032,14 @@ export async function fetchCaptchaImageAsDataUrl(
         headers: {
           'User-Agent': DESKTOP_USER_AGENT,
           Referer: safeReferer,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
           Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
       },
       6000,
+      session,
     );
     saveSetCookies(session, res.url || urlObj.toString(), res.headers);
     if (!res.ok) return null;
@@ -1932,11 +2003,28 @@ export async function fetchLiveEmbedFrame(params: {
     });
     response = resilient.value.response;
     finalUrl = resilient.value.finalUrl;
+    try {
+      const finalHost = new URL(finalUrl).hostname.toLowerCase();
+      if (APEX_PORTAL_PAIR.has(finalHost)) {
+        params.session.preferredHost = finalHost;
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
   } else {
+    const pinnedPostUrl = pinSessionHost(params.session, safeUrl);
     const direct = await fetchPortalWithSafeRedirects(
       params.session,
-      safeUrl,
-      { method: 'POST', headers: requestHeaders, body: params.body },
+      pinnedPostUrl,
+      {
+        method: 'POST',
+        headers: {
+          ...requestHeaders,
+          Referer: pinnedPostUrl,
+          Origin: new URL(pinnedPostUrl).origin,
+        },
+        body: params.body,
+      },
       6500,
     );
     response = direct.response;
@@ -1974,8 +2062,13 @@ const SAFE_ASSET_PREFIXES = [
 export async function fetchLivePortalAsset(
   session: SessionRecord,
   assetUrl: string,
-): Promise<{ contentType: string; buffer: Buffer }> {
-  const safeUrl = validatePortalUrl(assetUrl);
+  refererUrl?: string,
+): Promise<{ contentType: string; buffer: Buffer; isDynamic: boolean }> {
+  const safeUrl = pinSessionHost(session, assetUrl);
+  const isDynamic = isDynamicPortalAssetUrl(safeUrl);
+  const safeReferer = refererUrl
+    ? pinSessionHost(session, refererUrl)
+    : `${new URL(safeUrl).origin}/`;
   const { response } = await fetchPortalWithSafeRedirects(
     session,
     safeUrl,
@@ -1983,7 +2076,13 @@ export async function fetchLivePortalAsset(
       method: 'GET',
       headers: {
         Accept: '*/*',
-        Referer: PORTAL_HOME_URL,
+        Referer: safeReferer,
+        ...(isDynamic
+          ? {
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              Pragma: 'no-cache',
+            }
+          : {}),
       },
     },
     6000,
@@ -2002,5 +2101,5 @@ export async function fetchLivePortalAsset(
   if (buf.length > 10 * 1024 * 1024) {
     throw new Error('Asset exceeds size limit');
   }
-  return { contentType: rawType, buffer: buf };
+  return { contentType: rawType, buffer: buf, isDynamic };
 }

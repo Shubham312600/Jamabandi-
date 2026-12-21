@@ -118,7 +118,11 @@ export function LiveLookupScreen({
   const captchaFields = page?.textFields.filter((f) => f.isCaptchaField) ?? [];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 pb-24 md:pb-10">
+    <div
+      className={`mx-auto space-y-5 px-4 py-6 pb-24 md:pb-10 ${
+        wideTableView ? 'max-w-7xl' : 'max-w-4xl'
+      }`}
+    >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -137,7 +141,7 @@ export function LiveLookupScreen({
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>{strings.lookupClearForm}</span>
+            <span>{strings.retryConnection}</span>
           </button>
           {page && (
             <button

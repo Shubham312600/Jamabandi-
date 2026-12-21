@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  Archive,
+  Clock,
   ExternalLink,
   Languages,
   Monitor,
@@ -21,12 +23,16 @@ interface SettingsScreenProps {
   language: AppLanguage;
   theme: AppTheme;
   desktopViewport: boolean;
+  autoFallbackSnapshot: boolean;
+  autoQueueOnTraffic: boolean;
   syncTokenTimerSeconds: number;
   tokenState: CaptchaTokenState;
   isRefreshingToken?: boolean;
   onSelectLanguage: (lang: AppLanguage) => void;
   onSelectTheme: (theme: AppTheme) => void;
   onToggleDesktopViewport: (enabled: boolean) => void;
+  onToggleAutoFallbackSnapshot: (enabled: boolean) => void;
+  onToggleAutoQueueOnTraffic: (enabled: boolean) => void;
   onUpdateSyncTokenTimer: (seconds: number) => void;
   onResetSessionToken: () => void;
   onResetDefaults: () => void;
@@ -37,12 +43,16 @@ export function SettingsScreen({
   language,
   theme,
   desktopViewport,
+  autoFallbackSnapshot,
+  autoQueueOnTraffic,
   syncTokenTimerSeconds,
   tokenState,
   isRefreshingToken = false,
   onSelectLanguage,
   onSelectTheme,
   onToggleDesktopViewport,
+  onToggleAutoFallbackSnapshot,
+  onToggleAutoQueueOnTraffic,
   onUpdateSyncTokenTimer,
   onResetSessionToken,
   onResetDefaults,
@@ -274,6 +284,78 @@ export function SettingsScreen({
                 />
               </button>
             </div>
+          </div>
+
+          {/* Saved Snapshot Fallback */}
+          <div className="flex items-center justify-between gap-4 p-4 sm:p-5">
+            <div className="flex items-start gap-3">
+              <Archive
+                className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-primary)]"
+                aria-hidden="true"
+              />
+              <div>
+                <h2 className="text-sm font-bold text-[var(--color-on-surface)]">
+                  {strings.resilienceFallbackSettingTitle}
+                </h2>
+                <p className="text-xs text-[var(--color-on-surface-variant)]">
+                  {strings.resilienceFallbackSettingSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoFallbackSnapshot}
+              aria-label={strings.resilienceFallbackSettingTitle}
+              data-testid="settings-fallback-snapshot-switch"
+              onClick={() => onToggleAutoFallbackSnapshot(!autoFallbackSnapshot)}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                autoFallbackSnapshot ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-outline)]'
+              }`}
+            >
+              <span
+                className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                  autoFallbackSnapshot ? 'translate-x-5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Auto-Queue on High Traffic */}
+          <div className="flex items-center justify-between gap-4 p-4 sm:p-5">
+            <div className="flex items-start gap-3">
+              <Clock
+                className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-secondary)]"
+                aria-hidden="true"
+              />
+              <div>
+                <h2 className="text-sm font-bold text-[var(--color-on-surface)]">
+                  {strings.resilienceAutoQueueSettingTitle}
+                </h2>
+                <p className="text-xs text-[var(--color-on-surface-variant)]">
+                  {strings.resilienceAutoQueueSettingSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoQueueOnTraffic}
+              aria-label={strings.resilienceAutoQueueSettingTitle}
+              data-testid="settings-auto-queue-switch"
+              onClick={() => onToggleAutoQueueOnTraffic(!autoQueueOnTraffic)}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                autoQueueOnTraffic ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-outline)]'
+              }`}
+            >
+              <span
+                className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                  autoQueueOnTraffic ? 'translate-x-5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
           </div>
 
           {/* Active Session Token */}

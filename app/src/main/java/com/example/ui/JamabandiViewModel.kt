@@ -434,7 +434,7 @@ class JamabandiViewModel(
                         selectValues = updatedSelects,
                         radioValues = latestState.radioValues,
                         textValues = latestState.textValues,
-                        fetchCaptchaImage = latestPage.captchaImageBytes == null,
+                        fetchCaptchaImage = latestPage.captchaImageUrl != null,
                         sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                     )
                     applyPostBackResult(result, previousPage = latestPage)
@@ -467,7 +467,7 @@ class JamabandiViewModel(
                         selectValues = current.selectValues,
                         radioValues = updatedRadios,
                         textValues = current.textValues,
-                        fetchCaptchaImage = page.captchaImageBytes == null,
+                        fetchCaptchaImage = page.captchaImageUrl != null,
                         sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                     )
                     applyPostBackResult(result, previousPage = page)
@@ -601,10 +601,10 @@ class JamabandiViewModel(
         }
     }
 
-    fun resetSessionAndCaptchaToken(toastMessage: String) {
+    fun resetSessionAndCaptchaToken(toastMessage: String, onCookiesCleared: (() -> Unit)? = null) {
         warmupNakalJob?.cancel()
         activeLookupJob?.cancel()
-        val freshState = AspNetPortalClient.forceHardResync()
+        val freshState = AspNetPortalClient.forceHardResync(onCookiesCleared)
         _captchaTokenState.value = freshState
         timerAnchorMillis = System.currentTimeMillis()
         _showTokenRefreshPrompt.value = false

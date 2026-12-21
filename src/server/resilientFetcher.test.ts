@@ -18,6 +18,8 @@ import {
   calculateRetryQueueDelaySeconds,
   createRetryQueueItem,
   formatSnapshotAge,
+  loadRetryQueueItem,
+  saveRetryQueueItem,
   stripPageForBrowserCache,
 } from '../utils/resilience.ts';
 import { validatePortalUrl } from './portalEngine.ts';
@@ -196,5 +198,34 @@ describe('Resilient Fetching Engine (Traffic & Downtime Protection)', () => {
     const after2 = advanceRetryQueueAfterFailure(after1, 'HTTP 503', 29_000);
     assert.equal(after2.status, 'failed');
     assert.equal(after2.attempts, 2);
+  });
+
+  it('persists and restores retry queue items and resets stale probing status on reload', () => {
+    const store = new Map<string, string>();
+    (globalThis as unknown as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    };
+    try {
+      const item = createRetryQueueItem({
+        sectionId: 'nakal',
+        url: 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+        label: 'Jamabandi Nakal',
+        now: 1000,
+      });
+      saveRetryQueueItem({ ...item, status: 'probing' });
+      const restored = loadRetryQueueItem();
+      assert.ok(restored);
+      assert.equal(restored.sectionId, 'nakal');
+      assert.equal(restored.status, 'waiting');
+
+      saveRetryQueueItem(null);
+      assert.equal(loadRetryQueueItem(), null);
+    } finally {
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
   });
 });

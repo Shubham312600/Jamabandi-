@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Globe, Landmark, Languages, Settings } from 'lucide-react';
+import { Globe, Landmark, Languages, Settings, Zap } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 
-export type WebTab = 'portal' | 'settings';
+export type WebTab = 'portal' | 'lookup' | 'settings';
 
 interface TopNavProps {
   activeTab: WebTab;
@@ -21,6 +21,7 @@ export function TopNav({
 
   const navItems: { id: WebTab; label: string; icon: typeof Globe }[] = [
     { id: 'portal', label: strings.navPortal, icon: Globe },
+    { id: 'lookup', label: strings.navLookup, icon: Zap },
     { id: 'settings', label: strings.navSettings, icon: Settings },
   ];
 

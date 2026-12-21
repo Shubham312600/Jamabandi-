@@ -237,6 +237,7 @@ fun PortalScreen(
         }
         if (changed && webView.url != null) {
             showBrandedLoading = true
+            runCatching { CookieManager.getInstance().flush() }
             webView.reload()
         }
     }
@@ -756,14 +757,13 @@ private fun isNetworkCurrentlyAvailable(context: Context): Boolean {
 }
 
 internal fun refreshWebViewCaptcha(webView: WebView, token: String) {
-    val safeToken = token.replace("'", "")
     val script = """
         (function() {
             var inputs = document.querySelectorAll("input[type='text'], input:not([type])");
             for (var j = 0; j < inputs.length; j++) {
                 var inp = inputs[j];
                 var imeta = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
-                if (imeta.indexOf('captcha') !== -1 || imeta.indexOf('txtcode') !== -1) {
+                if (imeta.indexOf('captcha') !== -1 || imeta.indexOf('txtcode') !== -1 || imeta.indexOf('verif') !== -1) {
                     inp.value = '';
                 }
             }
@@ -784,8 +784,7 @@ internal fun refreshWebViewCaptcha(webView: WebView, token: String) {
                         try {
                             var u = new URL(img.src);
                             u.searchParams.delete('_tok');
-                            u.searchParams.delete('_t');
-                            u.searchParams.set('_t', String(Date.now()) + '_' + '$safeToken');
+                            u.searchParams.set('_t', String(Date.now()));
                             img.src = u.toString();
                         } catch (err) {
                             var sep = img.src.indexOf('?') !== -1 ? '&' : '?';
