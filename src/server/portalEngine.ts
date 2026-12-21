@@ -426,8 +426,8 @@ export async function fetchLivePortalMenu(): Promise<{
             },
             timeoutMs,
           );
+          const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
           if (!res.ok) {
-            const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
             const msg = `HTTP ${res.status}`;
             if (isRetryableHttpStatus(res.status)) {
               throw new Error(retryAfterMs ? `${msg} (Retry-After ${Math.ceil(retryAfterMs / 1000)}s)` : msg);
@@ -1837,6 +1837,32 @@ export function renderFrameUnavailableHtml(params: {
         color: ${errColor};
         border: 1px solid ${border};
       }
+      @media (max-width: 640px) {
+        body {
+          align-items: flex-start;
+          padding: 14px;
+        }
+        .card {
+          padding: 16px;
+          border-radius: 12px;
+        }
+        h1 {
+          font-size: 17px;
+          margin-bottom: 8px;
+        }
+        p {
+          font-size: 13px;
+          margin-bottom: 10px;
+        }
+        .err {
+          margin-bottom: 12px;
+        }
+        a.btn {
+          width: 100%;
+          box-sizing: border-box;
+          padding: 9px 14px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -1863,26 +1889,59 @@ export async function fetchLiveEmbedFrame(params: {
   extraHeaders?: Record<string, string>;
 }): Promise<{ contentType: string; body: string | Buffer }> {
   const safeUrl = validatePortalUrl(params.targetUrl);
-  const { response, finalUrl } = await fetchPortalWithSafeRedirects(
-    params.session,
-    safeUrl,
-    {
-      method: params.method,
-      headers: {
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        ...(params.extraHeaders || {}),
-        ...(params.method === 'POST'
-          ? {
-              'Content-Type': 'application/x-www-form-urlencoded',
-              Referer: safeUrl,
-              Origin: new URL(safeUrl).origin,
-            }
-          : {}),
+  const requestHeaders: Record<string, string> = {
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    ...(params.extraHeaders || {}),
+    ...(params.method === 'POST'
+      ? {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: safeUrl,
+          Origin: new URL(safeUrl).origin,
+        }
+      : {}),
+  };
+
+  let response: Response;
+  let finalUrl: string;
+
+  if (params.method === 'GET') {
+    const failoverUrls = buildFailoverUrls(safeUrl, validatePortalUrl);
+    const resilient = await runWithResilience({
+      urls: failoverUrls,
+      circuitBreaker: portalCircuitBreaker,
+      maxAttempts: 2,
+      baseTimeoutMs: 5500,
+      baseBackoffMs: 300,
+      maxBackoffMs: 1200,
+      executeAttempt: async (candidateUrl, timeoutMs) => {
+        const result = await fetchPortalWithSafeRedirects(
+          params.session,
+          candidateUrl,
+          { method: 'GET', headers: requestHeaders },
+          timeoutMs,
+        );
+        if (!result.response.ok && isRetryableHttpStatus(result.response.status)) {
+          const retryAfterMs = parseRetryAfterMs(result.response.headers.get('retry-after'));
+          const msg = `HTTP ${result.response.status}`;
+          throw new Error(
+            retryAfterMs ? `${msg} (Retry-After ${Math.ceil(retryAfterMs / 1000)}s)` : msg,
+          );
+        }
+        return { value: result };
       },
-      body: params.body,
-    },
-    6000,
-  );
+    });
+    response = resilient.value.response;
+    finalUrl = resilient.value.finalUrl;
+  } else {
+    const direct = await fetchPortalWithSafeRedirects(
+      params.session,
+      safeUrl,
+      { method: 'POST', headers: requestHeaders, body: params.body },
+      6500,
+    );
+    response = direct.response;
+    finalUrl = direct.finalUrl;
+  }
 
   const rawType = (response.headers.get('content-type') || 'text/html').toLowerCase();
   if (rawType.includes('text/html') || rawType.includes('application/xhtml+xml')) {

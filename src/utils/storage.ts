@@ -21,12 +21,12 @@ export interface AppPreferences {
   autoQueueOnTraffic: boolean;
 }
 
-const DEFAULT_PREFS: AppPreferences = {
+export const DEFAULT_PREFERENCES: AppPreferences = {
   language: 'en',
   theme: 'light',
   desktopViewport: true,
   webPortalEnabled: true,
-  syncTokenTimerSeconds: 120,
+  syncTokenTimerSeconds: 0,
   autoFallbackSnapshot: true,
   autoQueueOnTraffic: true,
 };
@@ -56,20 +56,20 @@ export function loadPreferences(): AppPreferences {
   return {
     language: raw.language === 'hi' ? 'hi' : 'en',
     theme: raw.theme === 'dark' ? 'dark' : 'light',
-    desktopViewport: typeof raw.desktopViewport === 'boolean' ? raw.desktopViewport : DEFAULT_PREFS.desktopViewport,
-    webPortalEnabled: typeof raw.webPortalEnabled === 'boolean' ? raw.webPortalEnabled : DEFAULT_PREFS.webPortalEnabled,
+    desktopViewport: typeof raw.desktopViewport === 'boolean' ? raw.desktopViewport : DEFAULT_PREFERENCES.desktopViewport,
+    webPortalEnabled: typeof raw.webPortalEnabled === 'boolean' ? raw.webPortalEnabled : DEFAULT_PREFERENCES.webPortalEnabled,
     syncTokenTimerSeconds:
       typeof raw.syncTokenTimerSeconds === 'number'
         ? clampSyncTokenTimerSeconds(raw.syncTokenTimerSeconds)
-        : DEFAULT_PREFS.syncTokenTimerSeconds,
+        : DEFAULT_PREFERENCES.syncTokenTimerSeconds,
     autoFallbackSnapshot:
       typeof raw.autoFallbackSnapshot === 'boolean'
         ? raw.autoFallbackSnapshot
-        : DEFAULT_PREFS.autoFallbackSnapshot,
+        : DEFAULT_PREFERENCES.autoFallbackSnapshot,
     autoQueueOnTraffic:
       typeof raw.autoQueueOnTraffic === 'boolean'
         ? raw.autoQueueOnTraffic
-        : DEFAULT_PREFS.autoQueueOnTraffic,
+        : DEFAULT_PREFERENCES.autoQueueOnTraffic,
   };
 }
 

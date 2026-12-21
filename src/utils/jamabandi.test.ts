@@ -119,6 +119,7 @@ describe('Preferences Storage, Strings & Catalog Verification', () => {
       assert.deepEqual(loadPreferences(), DEFAULT_PREFERENCES);
 
       savePreferences({
+        ...DEFAULT_PREFERENCES,
         language: 'hi',
         theme: 'dark',
         desktopViewport: false,

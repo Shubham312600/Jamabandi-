@@ -5,7 +5,9 @@ import type { FormSubmitButton, NativePortalPage } from './src/shared/types.ts';
 import {
   buildTokenState,
   fetchCaptchaImageAsDataUrl,
+  fetchLiveEmbedFrame,
   fetchLiveFormPageResilient,
+  fetchLivePortalAsset,
   fetchLivePortalMenu,
   getOrCreateSession,
   getPortalResilienceStatus,
@@ -13,6 +15,7 @@ import {
   PORTAL_HOME_URL,
   PORTAL_NAKAL_URL,
   recordSessionTokenRefresh,
+  renderFrameUnavailableHtml,
   resetSessionTokens,
   resyncPortalSession,
   submitLivePostBack,
@@ -342,6 +345,148 @@ app.post('/api/portal/reset-session', (req, res) => {
   const { id, session } = getOrCreateSession(sessionId);
   const tokenState = resetSessionTokens(session);
   res.json({ sessionId: id, tokenState });
+});
+
+// Embedded proxy frame (GET & ASP.NET POST postbacks) with strict host allowlist and safe fallback HTML
+async function handlePortalFrameRequest(
+  req: express.Request,
+  res: express.Response,
+  method: 'GET' | 'POST',
+) {
+  const queryUrl = typeof req.query.url === 'string' ? req.query.url : PORTAL_HOME_URL;
+  const querySid = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+  const lang = req.query.lang === 'hi' ? 'hi' : 'en';
+  const theme = req.query.theme === 'dark' ? 'dark' : 'light';
+  const { id, session } = getOrCreateSession(querySid);
+
+  // Append non-proxy query parameters for HTML GET forms (which strip query strings from action)
+  let targetRaw = queryUrl;
+  if (method === 'GET') {
+    try {
+      const targetObj = new URL(queryUrl);
+      for (const [key, val] of Object.entries(req.query)) {
+        if (key === 'sessionId' || key === 'url' || key === 'lang' || key === 'theme' || key === '_r') {
+          continue;
+        }
+        if (typeof val === 'string') {
+          targetObj.searchParams.set(key, val);
+        }
+      }
+      targetRaw = targetObj.toString();
+    } catch {
+      targetRaw = queryUrl;
+    }
+  }
+
+  let safeUrl: string;
+  try {
+    safeUrl = validatePortalUrl(targetRaw);
+  } catch (err) {
+    res
+      .status(400)
+      .set('X-Content-Type-Options', 'nosniff')
+      .set('Cache-Control', 'no-store')
+      .type('text/html; charset=utf-8')
+      .send(
+        renderFrameUnavailableHtml({
+          targetUrl: PORTAL_HOME_URL,
+          sessionId: id,
+          errorMessage: err instanceof Error ? err.message : 'Invalid portal URL',
+          lang,
+          theme,
+        }),
+      );
+    return;
+  }
+
+  try {
+    const encodedBody =
+      method === 'POST' && req.body && typeof req.body === 'object'
+        ? new URLSearchParams(
+            Object.entries(req.body as Record<string, unknown>).flatMap(([k, v]) =>
+              Array.isArray(v)
+                ? v.map((item) => [k, String(item)] as [string, string])
+                : v !== undefined
+                  ? [[k, String(v)] as [string, string]]
+                  : [],
+            ),
+          ).toString()
+        : undefined;
+
+    const frame = await fetchLiveEmbedFrame({
+      session,
+      sessionId: id,
+      targetUrl: safeUrl,
+      method,
+      body: encodedBody,
+    });
+    res
+      .status(200)
+      .set('Content-Type', frame.contentType)
+      .set('X-Content-Type-Options', 'nosniff')
+      .set('Cache-Control', 'no-store')
+      .send(frame.body);
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'jamabandi.nic.in is currently busy or unreachable from this network.';
+    res
+      .status(502)
+      .set('X-Content-Type-Options', 'nosniff')
+      .set('Cache-Control', 'no-store')
+      .type('text/html; charset=utf-8')
+      .send(
+        renderFrameUnavailableHtml({
+          targetUrl: safeUrl,
+          sessionId: id,
+          errorMessage: message,
+          lang,
+          theme,
+        }),
+      );
+  }
+}
+
+app.get('/api/portal/frame', (req, res) => {
+  void handlePortalFrameRequest(req, res, 'GET');
+});
+
+app.post(
+  '/api/portal/frame',
+  express.urlencoded({ extended: false, limit: '2mb' }),
+  (req, res) => {
+    void handlePortalFrameRequest(req, res, 'POST');
+  },
+);
+
+// Proxied official assets (CSS, JS, CAPTCHA images, fonts, PDFs) with strict allowlist & MIME checks
+app.get('/api/portal/asset', async (req, res) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+  const querySid = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+  let safeUrl: string;
+  try {
+    safeUrl = validatePortalUrl(rawUrl);
+  } catch (err) {
+    res
+      .status(400)
+      .set('X-Content-Type-Options', 'nosniff')
+      .send(err instanceof Error ? err.message : 'Invalid asset URL');
+    return;
+  }
+
+  const { session } = getOrCreateSession(querySid);
+  try {
+    const asset = await fetchLivePortalAsset(session, safeUrl);
+    res
+      .status(200)
+      .set('Content-Type', asset.contentType)
+      .set('X-Content-Type-Options', 'nosniff')
+      .set('Cache-Control', 'private, max-age=300')
+      .send(asset.buffer);
+  } catch {
+    res.status(502).set('X-Content-Type-Options', 'nosniff').send('Asset unavailable');
+  }
 });
 
 async function startServer() {
