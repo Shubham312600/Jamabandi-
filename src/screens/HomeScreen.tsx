@@ -167,8 +167,12 @@ export function HomeScreen({
           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-primary)]">
             <ShieldCheck className="h-4 w-4" />
             <span className="tabular-nums">
-              {strings.captchaTokenLabel}: {tokenState.token}
-              {tokenState.refreshCount > 0 ? ` · #${tokenState.refreshCount}` : ''}
+              {tokenState.hasActiveSessionCookie
+                ? strings.sessionCookieActiveLabel
+                : strings.sessionCookieNoneLabel}
+              {tokenState.captchaState && tokenState.captchaState !== 'not_requested'
+                ? ` · ${tokenState.captchaState}`
+                : ''}
             </span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-[var(--color-on-surface-variant)] tabular-nums">

@@ -159,6 +159,11 @@ export function SmartFetchErrorPanel({
                   {strings.diagFailingStageLabel}: {stageLabel(effectiveStage, strings)}
                 </span>
               )}
+              {diagnosticsReport?.correlationId && (
+                <span className="inline-flex items-center rounded-md border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-2 py-0.5 font-mono text-[10px] text-[var(--color-on-surface-variant)]">
+                  ID: {diagnosticsReport.correlationId}
+                </span>
+              )}
             </div>
           </div>
         </div>

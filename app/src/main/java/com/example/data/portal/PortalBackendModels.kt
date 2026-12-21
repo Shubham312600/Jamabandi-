@@ -88,8 +88,31 @@ data class NativePortalPage(
     val serverNotice: String?
 )
 
+enum class CaptchaState {
+    NOT_REQUESTED,
+    CHALLENGE_AVAILABLE,
+    USER_INPUT_REQUIRED,
+    SUBMITTED,
+    ACCEPTED,
+    REJECTED,
+    EXPIRED,
+    UNKNOWN
+}
+
+enum class ModuleCapabilityStatus {
+    VERIFIED_LIVE,
+    BROWSER_ONLY,
+    AUTHENTICATION_REQUIRED,
+    CAPTCHA_REQUIRED,
+    PERMISSION_REQUIRED,
+    TEMPORARILY_UNAVAILABLE,
+    UNSUPPORTED,
+    NOT_TESTED
+}
+
 data class CaptchaTokenState(
-    val token: String = "",
+    val captchaState: CaptchaState = CaptchaState.NOT_REQUESTED,
+    val challengePresent: Boolean = false,
     val refreshCount: Int = 0,
     val lastRefreshedAtMillis: Long = 0L,
     val hasActiveSessionCookie: Boolean = false
@@ -102,11 +125,16 @@ enum class PortalErrorCode {
     CONNECTION_RESET,
     REQUEST_TIMEOUT,
     HTTP_ACCESS_DENIED,
+    HTTP_RATE_LIMITED,
     HTTP_SERVER_ERROR,
+    REDIRECT_REJECTED,
     SESSION_EXPIRED,
     CAPTCHA_REQUIRED,
+    CAPTCHA_REJECTED,
     INVALID_PORTAL_RESPONSE,
-    UNSUPPORTED_PORTAL_RESPONSE
+    UNSUPPORTED_PORTAL_RESPONSE,
+    PORTAL_MAINTENANCE,
+    UNKNOWN_NETWORK_ERROR
 }
 
 enum class FetchMode {

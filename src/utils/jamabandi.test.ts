@@ -298,8 +298,11 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
         name: 'ASP.NET_SessionId',
         value: 'warm123',
         domain: 'jamabandi.nic.in',
+        hostOnly: true,
         path: '/',
-        expiresAt: 0,
+        expiresAt: Date.now() + 60_000,
+        secure: true,
+        httpOnly: true,
       },
     ];
     session.warmNakalPage = { fetchedAt: Date.now(), page: warmPage };
@@ -315,8 +318,11 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
         name: 'ASP.NET_SessionId',
         value: 'stale999',
         domain: 'jamabandi.nic.in',
+        hostOnly: true,
         path: '/',
-        expiresAt: 0,
+        expiresAt: Date.now() + 60_000,
+        secure: true,
+        httpOnly: true,
       },
     ];
     const originalFetch = globalThis.fetch;
@@ -623,8 +629,11 @@ describe('Jamabandi Nakal ASP.NET Session & CAPTCHA End-to-End Lookup', () => {
         name: 'ASP.NET_SessionId',
         value: 'node-www-sid-1',
         domain: 'www.jamabandi.nic.in',
+        hostOnly: true,
         path: '/',
         expiresAt: Date.now() + 60_000,
+        secure: true,
+        httpOnly: true,
       },
     ];
     assert.equal(
@@ -681,7 +690,8 @@ describe('Jamabandi Nakal ASP.NET Session & CAPTCHA End-to-End Lookup', () => {
               captchaTextPrompt: null,
               captchaRefreshTarget: null,
               captchaRefreshArgument: '',
-              captchaRefreshToken: 'CAP-TEST',
+              captchaState: 'user_input_required',
+              captchaChallengeRevision: 1,
               fetchDurationMs: 1,
               cachedDropdownCount: 0,
               tables: [],

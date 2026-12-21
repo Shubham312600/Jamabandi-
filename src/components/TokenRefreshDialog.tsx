@@ -59,8 +59,10 @@ export function TokenRefreshDialog({
                 {strings.syncTokenPopupTitle}
               </h2>
               <p className="tabular-nums text-xs text-[var(--color-on-surface-variant)]">
-                {strings.portalSessionMeta}: {tokenState.token} · #{tokenState.refreshCount} ·{' '}
-                {intervalSeconds}s
+                {tokenState.hasActiveSessionCookie
+                  ? strings.sessionCookieActiveLabel
+                  : strings.sessionCookieNoneLabel}
+                {` · CAPTCHA: ${tokenState.captchaState ?? 'not_requested'} · ${intervalSeconds}s`}
               </p>
             </div>
           </div>

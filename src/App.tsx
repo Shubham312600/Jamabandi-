@@ -95,7 +95,8 @@ export function App() {
   const [importError, setImportError] = useState<string | null>(null);
 
   const [tokenState, setTokenState] = useState<CaptchaTokenState>(() => ({
-    token: '--',
+    captchaState: 'not_requested',
+    challengePresent: false,
     refreshCount: 0,
     lastRefreshedAtMillis: 0,
     hasActiveSessionCookie: false,
@@ -793,7 +794,7 @@ export function App() {
           preserveExistingText: true,
           clearCaptcha: true,
         });
-        showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
+        showToast(strings.captchaTokenRefreshedToast);
         return;
       }
       if (activeTab === 'lookup' && lookupPage) {
@@ -802,7 +803,8 @@ export function App() {
             ? {
                 ...prev,
                 captchaImageDataUrl: data.captchaImageDataUrl,
-                captchaRefreshToken: data.tokenState.token,
+                captchaState: data.captchaState ?? data.tokenState?.captchaState ?? 'unknown',
+                captchaChallengeRevision: (prev.captchaChallengeRevision ?? 0) + 1,
               }
             : prev,
         );
@@ -815,7 +817,7 @@ export function App() {
         });
       }
       if (data.tokenState) {
-        showToast(`${strings.captchaTokenRefreshedToast} (${data.tokenState.token})`);
+        showToast(strings.captchaTokenRefreshedToast);
       }
       resetTimerCountdown(prefs.syncTokenTimerSeconds);
     } catch {

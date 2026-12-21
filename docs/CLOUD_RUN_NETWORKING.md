@@ -34,8 +34,25 @@ Do **not** deploy proxies, rotating IP pools, or workarounds to bypass governmen
    - Provide the single reserved static egress IP to the portal owner through official channels.
    - Never spoof headers, copy browser cookies across users, or disable TLS certificate validation.
 
+## Multi-Instance Session Architecture & Environment Variables
+
+The backend defines a `SessionStore` interface and AES-256-GCM cookie encryption helpers in `src/server/sessionStore.ts`, plus a per-session async mutex (`SessionOperationLock`) to serialize stateful ASP.NET WebForms postbacks per session while allowing independent users to proceed concurrently.
+
+- **Single-instance / Preview default**: `InMemorySessionStore` (bounded LRU, TTL eviction). No paid external service is added automatically.
+- **Multi-instance Cloud Run requirement**: Set `max-instances=1` if using in-memory sessions, **or** attach a managed Redis-compatible / encrypted database adapter implementing `SessionStore` with distributed locks.
+
+Environment variables (documented in `.env.example`, no secrets committed):
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | HTTP listening port (default `3000`) |
+| `SESSION_SECRET` | Persistent HMAC key for opaque session ownership tokens |
+| `SESSION_ENCRYPTION_KEY` | Persistent key for AES-256-GCM encryption of stored cookies at rest |
+| `SESSION_TTL_MINUTES` | Session expiration TTL in minutes (default `120`) |
+| `PORTAL_REQUEST_TIMEOUT_MS` | Outbound portal request timeout in ms (default `6500`) |
+
 ## Recommended Operating Modes
 
 - **Mode A — Official Web Portal**: Works directly from the user's device network (preferred when no server-side integration permission exists).
 - **Mode B — Browser-Assisted Local Import**: Users save their downloaded `.html`, `.htm`, `.csv`, or `.txt` record from the official portal and import it locally (scripts/embeds stripped before inert parsing).
-- **Mode C — Backend Integration**: Only enabled for permitted server-side access; reports structured diagnostics (`DNS_FAILURE`, `TCP_CONNECTION_FAILED`, `TLS_HANDSHAKE_FAILED`, `CONNECTION_RESET`, `REQUEST_TIMEOUT`, `HTTP_ACCESS_DENIED`, `HTTP_SERVER_ERROR`, `SESSION_EXPIRED`, `CAPTCHA_REQUIRED`, `INVALID_PORTAL_RESPONSE`, `UNSUPPORTED_PORTAL_RESPONSE`) whenever connectivity fails.
+- **Mode C — Backend Integration**: Only enabled for permitted server-side access; reports structured diagnostics across 16 standard error codes (`DNS_FAILURE`, `TCP_CONNECTION_FAILED`, `TLS_HANDSHAKE_FAILED`, `CONNECTION_RESET`, `REQUEST_TIMEOUT`, `HTTP_ACCESS_DENIED`, `HTTP_RATE_LIMITED`, `HTTP_SERVER_ERROR`, `REDIRECT_REJECTED`, `SESSION_EXPIRED`, `CAPTCHA_REQUIRED`, `CAPTCHA_REJECTED`, `INVALID_PORTAL_RESPONSE`, `UNSUPPORTED_PORTAL_RESPONSE`, `PORTAL_MAINTENANCE`, `UNKNOWN_NETWORK_ERROR`) with a correlation ID whenever connectivity or portal validation fails.

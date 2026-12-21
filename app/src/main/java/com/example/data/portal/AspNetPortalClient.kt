@@ -153,7 +153,6 @@ object AspNetPortalClient {
     private val cookieJar = SessionCookieJar()
     private val sessionMutex = Mutex()
     private val menuMutex = Mutex()
-    private val captchaTokenSeq = AtomicLong(0L)
     private val captchaRefreshCount = AtomicInteger(0)
 
     @Volatile
@@ -230,6 +229,8 @@ object AspNetPortalClient {
                 PortalErrorCode.TLS_HANDSHAKE_FAILED to DiagnosticStageName.TLS
             err is ConnectException || raw.contains("failed to connect") || raw.contains("connection refused") || raw.contains("econnrefused") ->
                 PortalErrorCode.TCP_CONNECTION_FAILED to DiagnosticStageName.TCP
+            parsedHttp == 429 ->
+                PortalErrorCode.HTTP_RATE_LIMITED to DiagnosticStageName.HTTPS
             parsedHttp == 401 || parsedHttp == 403 ->
                 PortalErrorCode.HTTP_ACCESS_DENIED to DiagnosticStageName.HTTPS
             parsedHttp != null && parsedHttp in 500..599 ->
@@ -241,10 +242,18 @@ object AspNetPortalClient {
                 PortalErrorCode.CONNECTION_RESET to (stage ?: DiagnosticStageName.HTTPS)
             err is PortalErrorPageException || raw.contains("session expired") || raw.contains("error page") ->
                 PortalErrorCode.SESSION_EXPIRED to DiagnosticStageName.CONTENT
+            raw.contains("invalid captcha") || raw.contains("wrong captcha") || raw.contains("incorrect captcha") ->
+                PortalErrorCode.CAPTCHA_REJECTED to DiagnosticStageName.CONTENT
             raw.contains("captcha") ->
                 PortalErrorCode.CAPTCHA_REQUIRED to DiagnosticStageName.CONTENT
-            raw.contains("unsupported") || raw.contains("blocked host") || raw.contains("not allowed") ->
+            raw.contains("maintenance") ->
+                PortalErrorCode.PORTAL_MAINTENANCE to DiagnosticStageName.CONTENT
+            raw.contains("redirect") || raw.contains("blocked host") || raw.contains("allowlist") ->
+                PortalErrorCode.REDIRECT_REJECTED to DiagnosticStageName.REDIRECT
+            raw.contains("unsupported") || raw.contains("not allowed") ->
                 PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE to (stage ?: DiagnosticStageName.CONTENT)
+            err is java.io.IOException ->
+                PortalErrorCode.UNKNOWN_NETWORK_ERROR to (stage ?: DiagnosticStageName.HTTPS)
             else ->
                 PortalErrorCode.INVALID_PORTAL_RESPONSE to (stage ?: DiagnosticStageName.CONTENT)
         }
@@ -646,29 +655,31 @@ object AspNetPortalClient {
         return !hasInteractiveControls && !hasDataTable
     }
 
-    fun nextCaptchaToken(): String {
-        val seq = captchaTokenSeq.incrementAndGet()
-        val nonce = Random.nextInt(0x1000, 0xFFFF).toString(16).uppercase()
-        return "CAP-${seq.toString().padStart(4, '0')}-$nonce"
-    }
-
     fun hasActiveSessionForPortal(): Boolean {
         return cookieJar.hasCookiesForHost("jamabandi.nic.in")
     }
 
-    fun currentCaptchaTokenState(token: String = nextCaptchaToken()): CaptchaTokenState {
+    fun currentCaptchaTokenState(
+        captchaState: CaptchaState = CaptchaState.NOT_REQUESTED,
+        challengePresent: Boolean = false
+    ): CaptchaTokenState {
         return CaptchaTokenState(
-            token = token,
+            captchaState = captchaState,
+            challengePresent = challengePresent,
             refreshCount = captchaRefreshCount.get(),
             lastRefreshedAtMillis = System.currentTimeMillis(),
             hasActiveSessionCookie = hasActiveSessionForPortal()
         )
     }
 
-    fun recordTokenRefresh(token: String = nextCaptchaToken()): CaptchaTokenState {
+    fun recordTokenRefresh(
+        captchaState: CaptchaState = CaptchaState.UNKNOWN,
+        challengePresent: Boolean = false
+    ): CaptchaTokenState {
         val count = captchaRefreshCount.incrementAndGet()
         return CaptchaTokenState(
-            token = token,
+            captchaState = captchaState,
+            challengePresent = challengePresent,
             refreshCount = count,
             lastRefreshedAtMillis = System.currentTimeMillis(),
             hasActiveSessionCookie = hasActiveSessionForPortal()
@@ -692,10 +703,10 @@ object AspNetPortalClient {
         if (!callbackInvoked) {
             onCookiesCleared?.invoke()
         }
-        val freshToken = nextCaptchaToken()
         val count = captchaRefreshCount.incrementAndGet()
         return CaptchaTokenState(
-            token = freshToken,
+            captchaState = CaptchaState.NOT_REQUESTED,
+            challengePresent = false,
             refreshCount = count,
             lastRefreshedAtMillis = System.currentTimeMillis(),
             hasActiveSessionCookie = false
@@ -1091,12 +1102,10 @@ object AspNetPortalClient {
             runPortalCatching {
                 val startMs = System.currentTimeMillis()
                 val (doc, finalUrl) = fetchCleanDocument(target, nakalPriorityClient)
-                val token = nextCaptchaToken()
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 val parsed = parseDocumentToPage(
                     doc = doc,
                     currentUrl = finalUrl,
-                    captchaToken = token,
                     fetchCaptchaImage = true,
                     fetchDurationMs = elapsed
                 )
@@ -1145,12 +1154,10 @@ object AspNetPortalClient {
             runPortalCatching {
                 val startMs = System.currentTimeMillis()
                 val (doc, finalUrl) = fetchCleanDocument(cleanTarget, httpClient)
-                val token = nextCaptchaToken()
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 val parsed = parseDocumentToPage(
                     doc = doc,
                     currentUrl = finalUrl,
-                    captchaToken = token,
                     fetchCaptchaImage = fetchCaptchaImage,
                     fetchDurationMs = elapsed
                 )
@@ -1282,7 +1289,6 @@ object AspNetPortalClient {
                     val freshPage = parseDocumentToPage(
                         doc = freshDoc,
                         currentUrl = freshUrl,
-                        captchaToken = nextCaptchaToken(),
                         fetchCaptchaImage = false,
                         fetchDurationMs = 1L
                     )
@@ -1310,12 +1316,10 @@ object AspNetPortalClient {
                     }
                 }
 
-                val token = nextCaptchaToken()
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 val parsed = parseDocumentToPage(
                     doc = doc,
                     currentUrl = finalUrl,
-                    captchaToken = token,
                     fetchCaptchaImage = fetchCaptchaImage,
                     fetchDurationMs = elapsed
                 )
@@ -1335,8 +1339,7 @@ object AspNetPortalClient {
 
     suspend fun fetchImageBytesWithSession(
         imageUrl: String,
-        refererUrl: String,
-        refreshToken: String = nextCaptchaToken()
+        refererUrl: String
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             runPortalCatching {
@@ -1421,7 +1424,6 @@ object AspNetPortalClient {
     fun parseDocumentToPage(
         doc: Document,
         currentUrl: String,
-        captchaToken: String = nextCaptchaToken(),
         fetchCaptchaImage: Boolean = true,
         fetchDurationMs: Long = 0L
     ): NativePortalPage {
@@ -1597,7 +1599,6 @@ object AspNetPortalClient {
             doc = doc,
             currentUrl = currentUrl,
             textFields = textFields,
-            captchaToken = captchaToken,
             fetchImageOverNetwork = fetchCaptchaImage
         )
         val captchaImageUrl = captchaResolution.imageUrl
@@ -1690,7 +1691,7 @@ object AspNetPortalClient {
             captchaTextPrompt = captchaTextPrompt,
             captchaRefreshTarget = captchaRefreshControl?.first,
             captchaRefreshArgument = captchaRefreshControl?.second.orEmpty(),
-            captchaRefreshToken = captchaToken,
+            captchaRefreshToken = captchaRefreshCount.get().toString(),
             fetchDurationMs = fetchDurationMs,
             tables = parsedTables,
             actionLinks = actionLinks,
@@ -1742,7 +1743,6 @@ object AspNetPortalClient {
         doc: Document,
         currentUrl: String,
         textFields: List<FormTextField>,
-        captchaToken: String,
         fetchImageOverNetwork: Boolean = true
     ): CaptchaResolution {
         val candidateImgs = linkedSetOf<Element>()

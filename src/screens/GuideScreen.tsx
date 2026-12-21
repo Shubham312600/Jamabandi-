@@ -295,7 +295,10 @@ export function GuideScreen({
                 {strings.captchaTokenLabel}
               </h2>
               <p className="tabular-nums text-xs text-[var(--color-on-surface-variant)]">
-                {tokenState.token} · #{tokenState.refreshCount}
+                {tokenState.hasActiveSessionCookie
+                  ? strings.sessionCookieActiveLabel
+                  : strings.sessionCookieNoneLabel}
+                {` · CAPTCHA: ${tokenState.captchaState ?? 'not_requested'}`}
               </p>
             </div>
           </div>

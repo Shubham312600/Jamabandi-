@@ -454,6 +454,22 @@ export function LiveLookupScreen({
             );
           })}
         </div>
+        {(() => {
+          const activeMod = PORTAL_MODULES.find((m) => m.id === sectionId);
+          if (!activeMod) return null;
+          return (
+            <p
+              data-testid="active-module-capability"
+              className="text-[11px] leading-snug text-[var(--color-on-surface-variant)]"
+            >
+              <span className="font-mono font-semibold text-[var(--color-primary)]">
+                {activeMod.capabilityStatus}
+              </span>
+              {activeMod.requiresCaptcha ? ' · manual CAPTCHA' : ''}
+              {activeMod.statusNote ? ` — ${activeMod.statusNote}` : ''}
+            </p>
+          );
+        })()}
       </div>
 
       {/* Plot Preset Quick Fill Strip */}

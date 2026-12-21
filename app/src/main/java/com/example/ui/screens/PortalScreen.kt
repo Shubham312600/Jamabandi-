@@ -266,7 +266,7 @@ fun PortalScreen(
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, true)
+            setAcceptThirdPartyCookies(webView, false)
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -803,7 +803,7 @@ private fun isNetworkCurrentlyAvailable(context: Context): Boolean {
     }
 }
 
-internal fun refreshWebViewCaptcha(webView: WebView, token: String) {
+internal fun refreshWebViewCaptcha(webView: WebView) {
     val script = """
         (function() {
             var inputs = document.querySelectorAll("input[type='text'], input:not([type])");

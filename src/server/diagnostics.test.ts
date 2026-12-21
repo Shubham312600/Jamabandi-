@@ -9,7 +9,7 @@ import {
 } from './portalEngine.ts';
 import { parseImportedOfficialDocument } from '../utils/documentImport.ts';
 
-test('classifyPortalError distinguishes all 11 required error codes', () => {
+test('classifyPortalError distinguishes all 16 required error codes', () => {
   assert.equal(
     classifyPortalError(Object.assign(new Error('getaddrinfo ENOTFOUND jamabandi.nic.in'), { code: 'ENOTFOUND' }), 'dns').code,
     'DNS_FAILURE',
@@ -39,16 +39,32 @@ test('classifyPortalError distinguishes all 11 required error codes', () => {
     'HTTP_ACCESS_DENIED',
   );
   assert.equal(
+    classifyPortalError(new Error('HTTP 429'), 'https', { httpStatus: 429 }).code,
+    'HTTP_RATE_LIMITED',
+  );
+  assert.equal(
     classifyPortalError(new Error('HTTP 502'), 'https', { httpStatus: 502 }).code,
     'HTTP_SERVER_ERROR',
+  );
+  assert.equal(
+    classifyPortalError(new Error('Detected redirect loop'), 'redirect').code,
+    'REDIRECT_REJECTED',
   );
   assert.equal(
     classifyPortalError(new Error('ASP.NET session expired — ViewState missing'), 'content').code,
     'SESSION_EXPIRED',
   );
   assert.equal(
-    classifyPortalError(new Error('Invalid CAPTCHA verification code'), 'content').code,
+    classifyPortalError(new Error('CAPTCHA required before form submit'), 'content').code,
     'CAPTCHA_REQUIRED',
+  );
+  assert.equal(
+    classifyPortalError(new Error('Invalid CAPTCHA verification code'), 'content').code,
+    'CAPTCHA_REJECTED',
+  );
+  assert.equal(
+    classifyPortalError(new Error('Portal is under maintenance'), 'content').code,
+    'PORTAL_MAINTENANCE',
   );
   assert.equal(
     classifyPortalError(new Error('Unsupported content-type: application/octet-stream'), 'content', {
@@ -59,6 +75,10 @@ test('classifyPortalError distinguishes all 11 required error codes', () => {
   assert.equal(
     classifyPortalError(new Error('Empty response from portal'), 'content').code,
     'INVALID_PORTAL_RESPONSE',
+  );
+  assert.equal(
+    classifyPortalError(Object.assign(new Error('fetch failed'), { code: 'EPROTO_CUSTOM' }), 'https').code,
+    'UNKNOWN_NETWORK_ERROR',
   );
 });
 
@@ -98,8 +118,11 @@ test('getOrCreateSession enforces strict per-user ownership and resetSessionToke
     name: 'ASP.NET_SessionId',
     value: 'opaque-session-alpha',
     domain: 'jamabandi.nic.in',
+    hostOnly: true,
     path: '/',
     expiresAt: Date.now() + 60_000,
+    secure: true,
+    httpOnly: true,
   });
   assert.equal(createdB.session.cookies.length, 0);
 

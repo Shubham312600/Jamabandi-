@@ -88,6 +88,26 @@ export interface ParsedResultTable {
   rowLinks?: ParsedActionLink[];
 }
 
+export type CaptchaState =
+  | 'not_requested'
+  | 'challenge_available'
+  | 'user_input_required'
+  | 'submitted'
+  | 'accepted'
+  | 'rejected'
+  | 'expired'
+  | 'unknown';
+
+export type ModuleCapabilityStatus =
+  | 'verified_live'
+  | 'browser_only'
+  | 'authentication_required'
+  | 'captcha_required'
+  | 'permission_required'
+  | 'temporarily_unavailable'
+  | 'unsupported'
+  | 'not_tested';
+
 export interface NativePortalPage {
   currentUrl: string;
   formActionUrl: string;
@@ -102,7 +122,10 @@ export interface NativePortalPage {
   captchaTextPrompt: string | null;
   captchaRefreshTarget: string | null;
   captchaRefreshArgument: string;
-  captchaRefreshToken: string;
+  /** Explicit server-derived CAPTCHA workflow state; never a fabricated token. */
+  captchaState?: CaptchaState;
+  /** Monotonic integer bumped when a fresh real portal challenge/page is fetched. */
+  captchaChallengeRevision?: number;
   fetchDurationMs: number;
   cachedDropdownCount: number;
   tables: ParsedResultTable[];
@@ -111,7 +134,8 @@ export interface NativePortalPage {
 }
 
 export interface CaptchaTokenState {
-  token: string;
+  captchaState: CaptchaState;
+  challengePresent: boolean;
   refreshCount: number;
   lastRefreshedAtMillis: number;
   hasActiveSessionCookie: boolean;
@@ -171,11 +195,16 @@ export type PortalErrorCode =
   | 'CONNECTION_RESET'
   | 'REQUEST_TIMEOUT'
   | 'HTTP_ACCESS_DENIED'
+  | 'HTTP_RATE_LIMITED'
   | 'HTTP_SERVER_ERROR'
+  | 'REDIRECT_REJECTED'
   | 'SESSION_EXPIRED'
   | 'CAPTCHA_REQUIRED'
+  | 'CAPTCHA_REJECTED'
   | 'INVALID_PORTAL_RESPONSE'
-  | 'UNSUPPORTED_PORTAL_RESPONSE';
+  | 'UNSUPPORTED_PORTAL_RESPONSE'
+  | 'PORTAL_MAINTENANCE'
+  | 'UNKNOWN_NETWORK_ERROR';
 
 export type FetchMode = 'official_portal' | 'browser_assisted' | 'backend_integration';
 
@@ -203,6 +232,7 @@ export interface DiagnosticStageResult {
 }
 
 export interface PortalDiagnosticsReport {
+  correlationId?: string;
   targetUrl: string;
   host: string;
   checkedAtMillis: number;
@@ -256,9 +286,11 @@ export interface PortalMenuResponse {
 
 export interface PortalPageResponse {
   reachable: boolean;
+  correlationId?: string;
   sessionId: string;
   sessionToken?: string;
   sessionStatus?: SessionStatus;
+  captchaState?: CaptchaState;
   fetchMode?: FetchMode;
   page: NativePortalPage | null;
   tokenState: CaptchaTokenState;
@@ -274,8 +306,10 @@ export interface PortalPageResponse {
 
 export interface PortalCaptchaResponse {
   reachable: boolean;
+  correlationId?: string;
   sessionId: string;
   sessionStatus?: SessionStatus;
+  captchaState?: CaptchaState;
   captchaImageDataUrl: string | null;
   tokenState: CaptchaTokenState;
   errorMessage?: string;

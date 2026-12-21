@@ -590,12 +590,10 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 viewModel.refreshNativeCaptcha(strings.captchaTokenRefreshedToast)
                                 viewModel.snoozeTokenRefreshPrompt()
                             } else {
-                                val token = AspNetPortalClient.nextCaptchaToken()
                                 if (currentRoute == ROUTE_PORTAL) {
-                                    refreshWebViewCaptcha(portalWebView, token)
+                                    refreshWebViewCaptcha(portalWebView)
                                 }
                                 viewModel.notifyCaptchaTokenRefreshed(
-                                    token = token,
                                     toastMessage = strings.captchaTokenRefreshedToast
                                 )
                                 viewModel.snoozeTokenRefreshPrompt()

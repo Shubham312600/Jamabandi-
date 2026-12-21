@@ -296,7 +296,7 @@ const ENGLISH_STRINGS: AppStrings = {
   heroSubtitle:
     'Fetch live District, Tehsil, and Village forms directly from jamabandi.nic.in, calculate stamp duty, and store PDFs in your offline Vault.',
   openLivePortalCta: 'Web Portal',
-  openNativeLookupCta: 'Live Backend Fetch',
+  openNativeLookupCta: 'Backend Fetch',
   servicesSectionTitle: 'All Haryana Portal Services',
   servicesSectionSubtitle: 'Every jamabandi.nic.in module with live portal routing and zero dummy data',
   categories: {
@@ -370,7 +370,7 @@ const ENGLISH_STRINGS: AppStrings = {
   lookupTitle: 'Smart Resilient Fetch',
   lookupSubtitle:
     'Automatic mirror failover, saved snapshots, and background retry when jamabandi.nic.in is busy',
-  lookupLiveBadge: 'Live ASP.NET Session',
+  lookupLiveBadge: 'ASP.NET WebForms Session',
   lookupLoadingPage: 'Priority connecting to jamabandi.nic.in...',
   lookupPostBackProgress: 'Syncing cascading options & server response...',
   lookupErrorTitle: 'Could not reach jamabandi.nic.in directly',
@@ -389,7 +389,7 @@ const ENGLISH_STRINGS: AppStrings = {
   resyncApiAction: 'Resync API',
   resyncApiSuccessToast: 'Reconnected & resynced with jamabandi.nic.in',
   priorityFastestBadge: 'Priority • Fastest',
-  lookupResultsTitle: 'Live Server Results',
+  lookupResultsTitle: 'Portal Response Results',
   lookupExportPdfCta: 'Save Result PDF',
   lookupOpenWebViewCta: 'Open in Web Portal',
   lookupActionLinksTitle: 'Portal Document Links',
@@ -682,7 +682,7 @@ const HINDI_STRINGS: AppStrings = {
   heroSubtitle:
     'jamabandi.nic.in से सीधे लाइव ज़िला, तहसील और गाँव के फॉर्म प्राप्त करें, स्टाम्प ड्यूटी जोड़ें और PDF ऑफ़लाइन वॉल्ट में सहेजें।',
   openLivePortalCta: 'वेब पोर्टल',
-  openNativeLookupCta: 'लाइव बैकएंड फ़ेच',
+  openNativeLookupCta: 'बैकएंड फ़ेच',
   servicesSectionTitle: 'सभी हरियाणा पोर्टल सेवाएं',
   servicesSectionSubtitle: 'jamabandi.nic.in के हर मॉड्यूल तक वास्तविक और लाइव पहुंच',
   categories: {
@@ -755,7 +755,7 @@ const HINDI_STRINGS: AppStrings = {
   lookupTitle: 'स्मार्ट फ़ेच सिस्टम',
   lookupSubtitle:
     'वेबसाइट व्यस्त या डाउन होने पर मिरर फ़ेलओवर, सेव स्नैपशॉट और ऑटो-रीट्राई के साथ लाइव रिकॉर्ड',
-  lookupLiveBadge: 'लाइव ASP.NET सत्र',
+  lookupLiveBadge: 'ASP.NET WebForms सत्र',
   lookupLoadingPage: 'jamabandi.nic.in से तेज़ प्राथमिकता कनेक्शन...',
   lookupPostBackProgress: 'विकल्प और सर्वर परिणाम सिंक हो रहे हैं...',
   lookupErrorTitle: 'jamabandi.nic.in से सीधा संपर्क नहीं हो सका',
@@ -774,7 +774,7 @@ const HINDI_STRINGS: AppStrings = {
   resyncApiAction: 'रीसिंक API',
   resyncApiSuccessToast: 'jamabandi.nic.in से नया सत्र जुड़ गया',
   priorityFastestBadge: 'प्राथमिकता • सबसे तेज़',
-  lookupResultsTitle: 'लाइव सर्वर परिणाम',
+  lookupResultsTitle: 'पोर्टल प्रतिक्रिया परिणाम',
   lookupExportPdfCta: 'परिणाम PDF सेव करें',
   lookupOpenWebViewCta: 'वेब पोर्टल में खोलें',
   lookupActionLinksTitle: 'पोर्टल दस्तावेज़ लिंक',

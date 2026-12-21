@@ -335,7 +335,8 @@ fun HomeScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${strings.captchaTokenLabel}: ${captchaTokenState.token} (#${captchaTokenState.refreshCount})",
+                                text = (if (captchaTokenState.hasActiveSessionCookie) strings.sessionCookieActiveLabel else strings.sessionCookieNoneLabel) +
+                                    " · ${captchaTokenState.captchaState.name}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

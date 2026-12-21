@@ -62,19 +62,67 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun captchaRefreshTokenSystem_generatesUniqueTokensAndResetsCleanly() {
-        val first = AspNetPortalClient.nextCaptchaToken()
-        val second = AspNetPortalClient.nextCaptchaToken()
-
-        assertTrue(first.startsWith("CAP-"))
-        assertTrue(second.startsWith("CAP-"))
-        assertNotEquals(first, second)
-
+    fun sessionReset_clearsCookiesAndUsesTruthfulCaptchaState() {
         val resetState = AspNetPortalClient.resetAllSessionAndCaptchaTokens()
-        assertTrue(resetState.token.startsWith("CAP-"))
-        assertNotEquals(second, resetState.token)
-        assertTrue(resetState.refreshCount >= 1)
         assertFalse(resetState.hasActiveSessionCookie)
+        assertFalse(resetState.challengePresent)
+        assertTrue(resetState.refreshCount >= 1)
+        assertEquals(
+            com.example.data.portal.CaptchaState.NOT_REQUESTED,
+            resetState.captchaState
+        )
+    }
+
+    @Test
+    fun portalCatalog_capabilityParityAndSafeFallback() {
+        assertEquals(11, PortalSection.catalogModules.size)
+        assertEquals(
+            listOf(
+                "nakal",
+                "nakal_verify",
+                "girdawari",
+                "mutation",
+                "court_cases",
+                "deed",
+                "appointment_slots",
+                "collector_rates",
+                "stamp_duty",
+                "map",
+                "deed_templates"
+            ),
+            PortalSection.catalogModules.map { it.id }
+        )
+
+        // Unknown/future capability strings must never resolve to VERIFIED_LIVE
+        assertEquals(
+            com.example.data.portal.ModuleCapabilityStatus.NOT_TESTED,
+            PortalSection.parseCapabilityStatus("unknown_future_status")
+        )
+        assertEquals(
+            com.example.data.portal.ModuleCapabilityStatus.NOT_TESTED,
+            PortalSection.parseCapabilityStatus(null)
+        )
+        assertEquals(
+            com.example.data.portal.ModuleCapabilityStatus.CAPTCHA_REQUIRED,
+            PortalSection.parseCapabilityStatus("captcha_required")
+        )
+        assertEquals(
+            com.example.data.portal.ModuleCapabilityStatus.BROWSER_ONLY,
+            PortalSection.MAP.capabilityStatus
+        )
+        assertEquals(
+            com.example.data.portal.ModuleCapabilityStatus.VERIFIED_LIVE,
+            PortalSection.STAMP_DUTY.capabilityStatus
+        )
+
+        // Configuring a native fetcher must never imply VERIFIED_LIVE
+        PortalSection.catalogModules.filter { it.supportsNativeFetcher }.forEach { mod ->
+            assertNotEquals(
+                com.example.data.portal.ModuleCapabilityStatus.VERIFIED_LIVE,
+                mod.capabilityStatus
+            )
+            assertTrue(mod.statusNote.isNotBlank())
+        }
     }
 
     @Test

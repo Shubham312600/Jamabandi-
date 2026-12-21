@@ -2,6 +2,7 @@ import * as cheerio from 'cheerio';
 import crypto from 'node:crypto';
 import net from 'node:net';
 import type {
+  CaptchaState,
   CaptchaTokenState,
   DiagnosticStageName,
   DiscoveredMenuLink,
@@ -19,7 +20,15 @@ import type {
   SelectOption,
   SessionStatus,
 } from '../shared/types.ts';
+import {
+  APEX_PORTAL_PAIR,
+  applySetCookies,
+  buildCookieHeader,
+  hostsSharePortalSession,
+  type StoredCookie,
+} from './cookieJar.ts';
 import { classifyPortalError } from './diagnostics.ts';
+import { InMemorySessionStore, SessionOperationLock } from './sessionStore.ts';
 import {
   buildFailoverUrls,
   isRetryableHttpStatus,
@@ -34,6 +43,8 @@ import {
   runWithResilience,
   sanitizePageForSnapshotCache,
 } from './resilientFetcher.ts';
+
+export { hostsSharePortalSession };
 
 const ALLOWED_PORTAL_HOSTS = new Set([
   'jamabandi.nic.in',
@@ -50,20 +61,17 @@ const WARM_NAKAL_TTL_MS = 45_000;
 const DESKTOP_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-interface StoredCookie {
-  name: string;
-  value: string;
-  domain: string;
-  path: string;
-  expiresAt: number;
-}
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
 
 export interface SessionRecord {
+  id: string;
   cookies: StoredCookie[];
   ownerTokenHash: string;
   preferredHost?: string | null;
   refreshCount: number;
-  lastToken: string;
+  captchaState: CaptchaState;
+  challengePresent: boolean;
+  challengeRevision: number;
   lastRefreshedAtMillis: number;
   lastLiveSuccessAtMillis: number | null;
   lastErrorCode: PortalErrorCode | null;
@@ -135,11 +143,15 @@ export function isPortalErrorPage($: cheerio.CheerioAPI, currentUrl: string): bo
   return !hasInteractiveControls && !hasDataTable;
 }
 
-const sessions = new Map<string, SessionRecord>();
-let globalTokenSeq = 0;
-
 const MAX_SESSIONS = 200;
-const SESSION_TTL_MS = 1000 * 60 * 60 * 2;
+const parsedTtlMin = Number(process.env.SESSION_TTL_MINUTES);
+const SESSION_TTL_MS =
+  Number.isFinite(parsedTtlMin) && parsedTtlMin >= 5 && parsedTtlMin <= 1440
+    ? Math.round(parsedTtlMin * 60_000)
+    : 1000 * 60 * 60 * 2;
+
+const sessions = new InMemorySessionStore<SessionRecord>(MAX_SESSIONS);
+const sessionLock = new SessionOperationLock();
 
 const SESSION_HMAC_KEY = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 let lastGlobalErrorCode: PortalErrorCode | null = null;
@@ -148,9 +160,12 @@ function stageForErrorCode(code: PortalErrorCode): DiagnosticStageName {
   if (code === 'DNS_FAILURE') return 'dns';
   if (code === 'TCP_CONNECTION_FAILED') return 'tcp';
   if (code === 'TLS_HANDSHAKE_FAILED') return 'tls';
+  if (code === 'REDIRECT_REJECTED') return 'redirect';
   if (
     code === 'SESSION_EXPIRED' ||
     code === 'CAPTCHA_REQUIRED' ||
+    code === 'CAPTCHA_REJECTED' ||
+    code === 'PORTAL_MAINTENANCE' ||
     code === 'UNSUPPORTED_PORTAL_RESPONSE'
   ) {
     return 'content';
@@ -203,10 +218,41 @@ function safeHashEqual(hexA: string, hexB: string): boolean {
   }
 }
 
-export function nextCaptchaToken(): string {
-  globalTokenSeq += 1;
-  const nonce = crypto.randomBytes(2).toString('hex').toUpperCase();
-  return `CAP-${String(globalTokenSeq).padStart(4, '0')}-${nonce}`;
+function isCaptchaRejectedNotice(text?: string | null): boolean {
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('invalid captcha') ||
+    lower.includes('wrong captcha') ||
+    lower.includes('incorrect captcha') ||
+    lower.includes('captcha mismatch') ||
+    lower.includes('captcha does not match') ||
+    lower.includes('enter valid captcha') ||
+    lower.includes('enter correct captcha')
+  );
+}
+
+export function deriveCaptchaState(
+  page: Pick<
+    NativePortalPage,
+    'captchaImageDataUrl' | 'captchaImageUrl' | 'captchaTextPrompt' | 'textFields' | 'tables' | 'serverNotice'
+  > | null | undefined,
+  options?: { hadSubmittedCaptcha?: boolean; sessionExpired?: boolean },
+): CaptchaState {
+  if (options?.sessionExpired) return 'expired';
+  if (!page) return 'unknown';
+  if (isCaptchaRejectedNotice(page.serverNotice)) return 'rejected';
+  const hasCaptchaInput = page.textFields.some((f) => f.isCaptchaField);
+  const hasRealChallenge = Boolean(
+    (page.captchaImageDataUrl && page.captchaImageDataUrl.startsWith('data:image/')) ||
+      page.captchaTextPrompt,
+  );
+  if (options?.hadSubmittedCaptcha && page.tables.length > 0 && !isCaptchaRejectedNotice(page.serverNotice)) {
+    return 'accepted';
+  }
+  if (hasRealChallenge) return 'challenge_available';
+  if (hasCaptchaInput) return 'user_input_required';
+  return 'not_requested';
 }
 
 export function getOrCreateSession(
@@ -214,15 +260,7 @@ export function getOrCreateSession(
   ownerToken?: string,
 ): { id: string; session: SessionRecord; sessionToken?: string; forbidden?: boolean } {
   const now = Date.now();
-  for (const [key, val] of sessions.entries()) {
-    if (now - val.updatedAt > SESSION_TTL_MS) {
-      sessions.delete(key);
-    }
-  }
-  if (sessions.size >= MAX_SESSIONS) {
-    const oldestKey = sessions.keys().next().value;
-    if (oldestKey) sessions.delete(oldestKey);
-  }
+  sessions.evictExpired(SESSION_TTL_MS, now);
 
   const cleanId =
     sessionId && /^[a-zA-Z0-9_-]{8,64}$/.test(sessionId) ? sessionId : crypto.randomUUID();
@@ -248,10 +286,13 @@ export function getOrCreateSession(
 
   const issuedToken = crypto.randomBytes(24).toString('base64url');
   const session: SessionRecord = {
+    id: cleanId,
     cookies: [],
     ownerTokenHash: hashOwnerToken(issuedToken),
-    refreshCount: 1,
-    lastToken: nextCaptchaToken(),
+    refreshCount: 0,
+    captchaState: 'not_requested',
+    challengePresent: false,
+    challengeRevision: 0,
     lastRefreshedAtMillis: now,
     lastLiveSuccessAtMillis: null,
     lastErrorCode: null,
@@ -267,7 +308,8 @@ export function getOrCreateSession(
 
 export function buildTokenState(session: SessionRecord): CaptchaTokenState {
   return {
-    token: session.lastToken,
+    captchaState: session.captchaState,
+    challengePresent: session.challengePresent,
     refreshCount: session.refreshCount,
     lastRefreshedAtMillis: session.lastRefreshedAtMillis,
     hasActiveSessionCookie: session.cookies.length > 0,
@@ -284,11 +326,21 @@ export function deriveSessionStatus(session: SessionRecord, page?: NativePortalP
   return session.sessionStatus;
 }
 
-export function recordSessionTokenRefresh(session: SessionRecord, token?: string): CaptchaTokenState {
-  session.lastToken = token || nextCaptchaToken();
-  session.refreshCount += 1;
-  session.lastRefreshedAtMillis = Date.now();
-  session.updatedAt = Date.now();
+export function recordSessionTokenRefresh(
+  session: SessionRecord,
+  options?: { captchaState?: CaptchaState; challengePresent?: boolean; bumpRevision?: boolean },
+): CaptchaTokenState {
+  if (options?.captchaState) session.captchaState = options.captchaState;
+  if (typeof options?.challengePresent === 'boolean') {
+    session.challengePresent = options.challengePresent;
+  }
+  if (options?.bumpRevision !== false) {
+    session.challengeRevision += 1;
+    session.refreshCount += 1;
+  }
+  const now = Date.now();
+  session.lastRefreshedAtMillis = now;
+  session.updatedAt = now;
   return buildTokenState(session);
 }
 
@@ -311,7 +363,9 @@ export function resetSessionTokens(session: SessionRecord): CaptchaTokenState {
   session.preferredHost = null;
   session.lastErrorCode = null;
   session.sessionStatus = 'reset';
-  session.lastToken = nextCaptchaToken();
+  session.captchaState = 'not_requested';
+  session.challengePresent = false;
+  session.challengeRevision += 1;
   session.refreshCount += 1;
   session.lastRefreshedAtMillis = Date.now();
   session.updatedAt = Date.now();
@@ -364,59 +418,7 @@ export function isOfficialMenuUrl(rawUrl: string): boolean {
 }
 
 function saveSetCookies(session: SessionRecord, urlStr: string, headers: Headers): void {
-  const parsedUrl = new URL(urlStr);
-  const host = parsedUrl.hostname.toLowerCase();
-  const getSetCookie = (headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
-  const rawList: string[] =
-    typeof getSetCookie === 'function'
-      ? getSetCookie.call(headers)
-      : headers.get('set-cookie')
-        ? [headers.get('set-cookie') as string]
-        : [];
-
-  for (const raw of rawList) {
-    const parts = raw.split(';').map((p) => p.trim());
-    const first = parts[0];
-    if (!first) continue;
-    const eqIdx = first.indexOf('=');
-    if (eqIdx <= 0) continue;
-    const name = first.slice(0, eqIdx).trim();
-    const value = first.slice(eqIdx + 1).trim();
-    let domain = host;
-    let path = '/';
-    let expiresAt = Number.MAX_SAFE_INTEGER;
-    for (const attr of parts.slice(1)) {
-      const [k, ...rest] = attr.split('=');
-      const key = k.trim().toLowerCase();
-      const val = rest.join('=').trim();
-      if (key === 'domain' && val) {
-        domain = val.replace(/^\./, '').toLowerCase();
-      } else if (key === 'path' && val) {
-        path = val;
-      } else if (key === 'max-age' && val) {
-        const secs = Number(val);
-        if (!Number.isNaN(secs)) expiresAt = Date.now() + secs * 1000;
-      } else if (key === 'expires' && val) {
-        const ts = Date.parse(val);
-        if (!Number.isNaN(ts)) expiresAt = ts;
-      }
-    }
-    session.cookies = session.cookies.filter(
-      (c) => !(c.name === name && c.domain === domain && c.path === path),
-    );
-    if (expiresAt > Date.now()) {
-      session.cookies.push({ name, value, domain, path, expiresAt });
-    }
-  }
-}
-
-const APEX_PORTAL_PAIR = new Set(['jamabandi.nic.in', 'www.jamabandi.nic.in']);
-
-export function hostsSharePortalSession(hostA: string, hostB: string): boolean {
-  const a = hostA.toLowerCase();
-  const b = hostB.toLowerCase();
-  if (a === b || a.endsWith(`.${b}`)) return true;
-  return APEX_PORTAL_PAIR.has(a) && APEX_PORTAL_PAIR.has(b);
+  session.cookies = applySetCookies(session.cookies, urlStr, headers);
 }
 
 export function isDynamicPortalAssetUrl(rawUrl: string): boolean {
@@ -451,18 +453,28 @@ function pinSessionHost(session: SessionRecord, rawUrl: string): string {
 }
 
 export function cookieHeaderForUrl(session: SessionRecord, urlStr: string): string {
-  const parsed = new URL(urlStr);
-  const host = parsed.hostname.toLowerCase();
-  const pathname = parsed.pathname || '/';
-  const now = Date.now();
-  session.cookies = session.cookies.filter((c) => c.expiresAt > now);
-  const deduped = new Map<string, string>();
-  for (const c of session.cookies) {
-    if (hostsSharePortalSession(host, c.domain) && pathname.startsWith(c.path)) {
-      deduped.set(`${c.name}|${c.path}`, `${c.name}=${c.value}`);
+  const { header, activeCookies } = buildCookieHeader(session.cookies, urlStr);
+  session.cookies = activeCookies;
+  return header;
+}
+
+function stripSensitiveHeadersForCrossHost(headersInit?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headersInit) return out;
+  const entries =
+    headersInit instanceof Headers
+      ? Array.from(headersInit.entries())
+      : Array.isArray(headersInit)
+        ? headersInit
+        : Object.entries(headersInit);
+  for (const [k, v] of entries) {
+    const lower = k.toLowerCase();
+    if (lower === 'cookie' || lower === 'authorization' || lower === 'origin' || lower === 'referer') {
+      continue;
     }
+    out[k] = String(v);
   }
-  return Array.from(deduped.values()).join('; ');
+  return out;
 }
 
 async function fetchWithTimeout(
@@ -474,6 +486,9 @@ async function fetchWithTimeout(
   let currentUrl = validatePortalUrl(urlStr);
   let method = (init.method || 'GET').toUpperCase();
   let body = init.body;
+  let headers: HeadersInit | undefined = init.headers;
+  const visited = new Set<string>([currentUrl]);
+
   for (let hop = 0; hop < 5; hop += 1) {
     const controller = new AbortController();
     session?.activeControllers.add(controller);
@@ -482,6 +497,7 @@ async function fetchWithTimeout(
     try {
       res = await fetch(currentUrl, {
         ...init,
+        headers,
         method,
         body: method === 'POST' ? body : undefined,
         signal: controller.signal,
@@ -507,8 +523,18 @@ async function fetchWithTimeout(
       if (!loc) return { response: res, finalUrl: currentUrl };
       const nextRaw = resolveAbsUrl(currentUrl, loc);
       if (!nextRaw) throw new Error('Invalid redirect target from portal');
-      currentUrl = validatePortalUrl(nextRaw);
-      if (res.status !== 307 && res.status !== 308) {
+      const prevHost = new URL(currentUrl).hostname.toLowerCase();
+      const nextUrl = validatePortalUrl(nextRaw);
+      const nextHost = new URL(nextUrl).hostname.toLowerCase();
+      if (visited.has(nextUrl)) {
+        throw new Error('Redirect loop detected from jamabandi.nic.in');
+      }
+      visited.add(nextUrl);
+      if (!hostsSharePortalSession(prevHost, nextHost)) {
+        headers = stripSensitiveHeadersForCrossHost(headers);
+      }
+      currentUrl = nextUrl;
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';
         body = undefined;
       }
@@ -1054,100 +1080,125 @@ export async function submitLivePostBack(
     sourceModuleUrl?: string;
   },
 ): Promise<NativePortalPage> {
-  const start = Date.now();
-  const canonicalUrl = validatePortalUrl(
-    isPortalErrorUrlPath(params.sourceModuleUrl)
-      ? PORTAL_NAKAL_URL
-      : params.sourceModuleUrl || (isPortalErrorUrlPath(page.currentUrl) ? PORTAL_NAKAL_URL : page.currentUrl),
-  );
-  const priorityNakal = isNakalPriorityUrl(canonicalUrl) || isNakalPriorityUrl(page.currentUrl);
-  const timeoutMs = priorityNakal ? 6500 : 8000;
-
-  const executeSinglePost = async (basePage: NativePortalPage) => {
-    const postTarget = isPortalErrorUrlPath(basePage.formActionUrl)
-      ? canonicalUrl
-      : basePage.formActionUrl || canonicalUrl;
-    const postUrl = validatePortalUrl(postTarget);
-    const referer = isPortalErrorUrlPath(basePage.currentUrl) ? canonicalUrl : basePage.currentUrl;
-    const body = buildPostBackBody(basePage, params);
-    const origin = new URL(referer).origin;
-    const { response: res, finalUrl } = await fetchPortalWithSafeRedirects(
-      session,
-      postUrl,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Referer: referer,
-          Origin: origin,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-        body: body.toString(),
-      },
-      timeoutMs,
+  return sessionLock.runExclusive(session.id, async () => {
+    const start = Date.now();
+    const canonicalUrl = validatePortalUrl(
+      isPortalErrorUrlPath(params.sourceModuleUrl)
+        ? PORTAL_NAKAL_URL
+        : params.sourceModuleUrl || (isPortalErrorUrlPath(page.currentUrl) ? PORTAL_NAKAL_URL : page.currentUrl),
     );
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const html = await res.text();
-    return { html, finalUrl };
-  };
+    const priorityNakal = isNakalPriorityUrl(canonicalUrl) || isNakalPriorityUrl(page.currentUrl);
+    const timeoutMs = priorityNakal ? 6500 : 8000;
 
-  let postResult: { html: string; finalUrl: string } | null = null;
-  let needsReplay = false;
-  try {
-    postResult = await executeSinglePost(page);
-    const $check = cheerio.load(postResult.html);
-    const droppedViewState =
-      Boolean(page.hiddenFields.__VIEWSTATE) && $check('input[name="__VIEWSTATE"]').length === 0;
-    if (isPortalErrorPage($check, postResult.finalUrl) || $check('form').length === 0 || droppedViewState) {
-      needsReplay = true;
+    const executeSinglePost = async (basePage: NativePortalPage) => {
+      const postTarget = isPortalErrorUrlPath(basePage.formActionUrl)
+        ? canonicalUrl
+        : basePage.formActionUrl || canonicalUrl;
+      const postUrl = validatePortalUrl(postTarget);
+      const referer = isPortalErrorUrlPath(basePage.currentUrl) ? canonicalUrl : basePage.currentUrl;
+      const body = buildPostBackBody(basePage, params);
+      const origin = new URL(referer).origin;
+      const { response: res, finalUrl } = await fetchPortalWithSafeRedirects(
+        session,
+        postUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Referer: referer,
+            Origin: origin,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          },
+          body: body.toString(),
+        },
+        timeoutMs,
+      );
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const html = await res.text();
+      if (Buffer.byteLength(html, 'utf8') > MAX_HTML_BYTES) {
+        throw new Error('Invalid portal response: exceeded maximum allowed HTML size');
+      }
+      return { html, finalUrl };
+    };
+
+    const hasSubmittedCaptcha = page.textFields
+      .filter((f) => f.isCaptchaField)
+      .some((f) => Boolean((params.textValues[f.name] ?? f.value ?? '').trim()));
+    const isFinalSubmit = Boolean(params.submitButton && params.submitButton.name);
+
+    let postResult: { html: string; finalUrl: string } | null = null;
+    let needsReplay = false;
+    try {
+      postResult = await executeSinglePost(page);
+      const $check = cheerio.load(postResult.html);
+      const droppedViewState =
+        Boolean(page.hiddenFields.__VIEWSTATE) && $check('input[name="__VIEWSTATE"]').length === 0;
+      if (isPortalErrorPage($check, postResult.finalUrl) || $check('form').length === 0 || droppedViewState) {
+        needsReplay = true;
+      }
+    } catch (err) {
+      // Never blindly retry state-changing submit buttons or CAPTCHA submissions
+      if (
+        !hasSubmittedCaptcha &&
+        !isFinalSubmit &&
+        err instanceof Error &&
+        /timed out|http (429|5\d\d)|econnreset|fetch failed/i.test(err.message)
+      ) {
+        needsReplay = true;
+      } else {
+        throw err;
+      }
     }
-  } catch (err) {
-    if (err instanceof Error && /timed out|http (429|5\d\d)|econnreset|fetch failed/i.test(err.message)) {
-      needsReplay = true;
+
+    if (needsReplay) {
+      if (hasSubmittedCaptcha) {
+        session.captchaState = 'expired';
+        session.lastErrorCode = 'SESSION_EXPIRED';
+        throw new PortalErrorPageError(
+          'jamabandi.nic.in session expired before submitting CAPTCHA. Refresh CAPTCHA and try again.',
+        );
+      }
+      if (isFinalSubmit) {
+        session.lastErrorCode = 'SESSION_EXPIRED';
+        throw new PortalErrorPageError(
+          'jamabandi.nic.in session expired during submission. Reload the form before submitting again.',
+        );
+      }
+      session.cookies = [];
+      session.preferredHost = null;
+      const { page: freshBase } = await performFormPageGet(session, canonicalUrl, timeoutMs, {
+        maxAttempts: 2,
+      });
+      postResult = await executeSinglePost(freshBase);
+      const $replayed = cheerio.load(postResult.html);
+      if (isPortalErrorPage($replayed, postResult.finalUrl)) {
+        throw new PortalErrorPageError(
+          'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
+        );
+      }
+    }
+
+    const elapsed = Math.max(1, Date.now() - start);
+    const parsed = await parseHtmlToPage(
+      session,
+      postResult!.html,
+      postResult!.finalUrl,
+      elapsed,
+      Boolean(params.fetchCaptchaImage),
+      { hadSubmittedCaptcha: hasSubmittedCaptcha },
+    );
+    session.lastLiveSuccessAtMillis = Date.now();
+    if (parsed.captchaState === 'rejected') {
+      session.lastErrorCode = 'CAPTCHA_REJECTED';
     } else {
-      throw err;
+      session.lastErrorCode = null;
+      lastGlobalErrorCode = null;
     }
-  }
-
-  const hasSubmittedCaptcha = page.textFields
-    .filter((f) => f.isCaptchaField)
-    .some((f) => Boolean((params.textValues[f.name] ?? f.value ?? '').trim()));
-
-  if (needsReplay) {
-    if (hasSubmittedCaptcha) {
-      throw new PortalErrorPageError(
-        'jamabandi.nic.in session expired before submitting CAPTCHA. Refresh CAPTCHA and try again.',
-      );
-    }
-    session.cookies = [];
-    session.preferredHost = null;
-    const { page: freshBase } = await performFormPageGet(session, canonicalUrl, timeoutMs, {
-      maxAttempts: 2,
-    });
-    postResult = await executeSinglePost(freshBase);
-    const $replayed = cheerio.load(postResult.html);
-    if (isPortalErrorPage($replayed, postResult.finalUrl)) {
-      throw new PortalErrorPageError(
-        'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
-      );
-    }
-  }
-
-  const elapsed = Math.max(1, Date.now() - start);
-  const parsed = await parseHtmlToPage(
-    session,
-    postResult!.html,
-    postResult!.finalUrl,
-    elapsed,
-    Boolean(params.fetchCaptchaImage),
-  );
-  session.lastLiveSuccessAtMillis = Date.now();
-  session.lastErrorCode = null;
-  lastGlobalErrorCode = null;
-  session.sessionStatus = deriveSessionStatus(session, parsed);
-  return parsed;
+    session.sessionStatus = deriveSessionStatus(session, parsed);
+    return parsed;
+  });
 }
 
 const SAFE_IMAGE_MIMES = new Set([
@@ -1244,6 +1295,7 @@ export async function parseHtmlToPage(
   currentUrl: string,
   fetchDurationMs: number,
   fetchCaptchaImage: boolean,
+  parseOptions?: { hadSubmittedCaptcha?: boolean; sessionExpired?: boolean },
 ): Promise<NativePortalPage> {
   const $ = cheerio.load(html);
   if (isPortalErrorPage($, currentUrl)) {
@@ -1592,8 +1644,25 @@ export async function parseHtmlToPage(
       .replace(/\s+/g, ' ')
       .trim() || null;
 
-  const token = nextCaptchaToken();
-  recordSessionTokenRefresh(session, token);
+  const realChallengePresent = Boolean(
+    (captchaImageDataUrl && captchaImageDataUrl.startsWith('data:image/')) || captchaTextPrompt,
+  );
+  const captchaState = deriveCaptchaState(
+    {
+      captchaImageDataUrl,
+      captchaImageUrl,
+      captchaTextPrompt,
+      textFields,
+      tables,
+      serverNotice: notice,
+    },
+    parseOptions,
+  );
+  recordSessionTokenRefresh(session, {
+    captchaState,
+    challengePresent: realChallengePresent,
+    bumpRevision: realChallengePresent || Boolean(parseOptions?.hadSubmittedCaptcha),
+  });
 
   return {
     currentUrl,
@@ -1609,7 +1678,8 @@ export async function parseHtmlToPage(
     captchaTextPrompt,
     captchaRefreshTarget: captchaRefreshControl?.target ?? null,
     captchaRefreshArgument: captchaRefreshControl?.argument ?? '',
-    captchaRefreshToken: token,
+    captchaState,
+    captchaChallengeRevision: session.challengeRevision,
     fetchDurationMs,
     cachedDropdownCount: 0,
     tables,
@@ -1648,6 +1718,8 @@ async function fetchPortalWithSafeRedirects(
   let currentUrl = validatePortalUrl(initialUrl);
   let method = init.method;
   let body = init.body;
+  let customHeaders: Record<string, string> = { ...(init.headers || {}) };
+  const visited = new Set<string>([currentUrl]);
 
   for (let hop = 0; hop < 5; hop += 1) {
     const cookieHeader = cookieHeaderForUrl(session, currentUrl);
@@ -1662,7 +1734,7 @@ async function fetchPortalWithSafeRedirects(
         headers: {
           'User-Agent': DESKTOP_USER_AGENT,
           'Accept-Language': 'en-US,en;q=0.9',
-          ...(init.headers || {}),
+          ...customHeaders,
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
         body: method === 'POST' ? body : undefined,
@@ -1689,8 +1761,18 @@ async function fetchPortalWithSafeRedirects(
       if (!loc) return { response: res, finalUrl: currentUrl };
       const nextRaw = resolveAbsUrl(currentUrl, loc);
       if (!nextRaw) throw new Error('Invalid redirect target from portal');
-      currentUrl = validatePortalUrl(nextRaw);
-      if (res.status !== 307 && res.status !== 308) {
+      const prevHost = new URL(currentUrl).hostname.toLowerCase();
+      const nextUrl = validatePortalUrl(nextRaw);
+      const nextHost = new URL(nextUrl).hostname.toLowerCase();
+      if (visited.has(nextUrl)) {
+        throw new Error('Redirect loop detected from jamabandi.nic.in');
+      }
+      visited.add(nextUrl);
+      if (!hostsSharePortalSession(prevHost, nextHost)) {
+        customHeaders = stripSensitiveHeadersForCrossHost(customHeaders);
+      }
+      currentUrl = nextUrl;
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';
         body = undefined;
       }

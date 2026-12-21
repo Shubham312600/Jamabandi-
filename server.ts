@@ -3,7 +3,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FormSubmitButton, NativePortalPage } from './src/shared/types.ts';
 import { PORTAL_MODULES } from './src/data/catalog.ts';
-import { classifyPortalError, runPortalDiagnostics } from './src/server/diagnostics.ts';
+import {
+  classifyPortalError,
+  createCorrelationId,
+  logPortalDiagnostic,
+  runPortalDiagnostics,
+} from './src/server/diagnostics.ts';
+import {
+  assertSupportedSessionStoreConfig,
+  hasPersistentEncryptionKey,
+} from './src/server/sessionStore.ts';
 import {
   buildTokenState,
   deriveSessionStatus,
@@ -14,7 +23,6 @@ import {
   fetchLivePortalMenu,
   getOrCreateSession,
   getPortalResilienceStatus,
-  nextCaptchaToken,
   PORTAL_HOME_URL,
   PORTAL_NAKAL_URL,
   recordSessionTokenRefresh,
@@ -66,7 +74,8 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
       const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
       res.set('Retry-After', String(retryAfterSec)).status(429).json({
         reachable: false,
-        errorCode: 'REQUEST_TIMEOUT',
+        correlationId: createCorrelationId(),
+        errorCode: 'HTTP_RATE_LIMITED',
         errorMessage: `Rate limit reached. Please wait ${retryAfterSec}s before retrying.`,
       });
       return;
@@ -161,11 +170,15 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+const SESSION_STORE_MODE = assertSupportedSessionStoreConfig();
+
 app.get('/api/portal/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'jamabandi-portal-backend',
     runtime: process.env.K_SERVICE ? `Cloud Run (${process.env.K_SERVICE})` : `Node.js ${process.version}`,
+    sessionStoreMode: SESSION_STORE_MODE,
+    encryptionKeyConfigured: hasPersistentEncryptionKey(),
     timestamp: Date.now(),
   });
 });
@@ -279,16 +292,29 @@ app.post('/api/portal/page', async (req, res) => {
     return;
   }
 
+  const correlationId = createCorrelationId();
   try {
     const result = await fetchLiveFormPageResilient(session, safeUrl, {
       forceFresh: Boolean(forceFresh),
       allowStaleCache: Boolean(allowStaleCache),
     });
+    logPortalDiagnostic({
+      correlationId,
+      moduleId: typeof moduleId === 'string' ? moduleId : 'portal',
+      stage: result.errorStage ?? 'content',
+      host: new URL(safeUrl).hostname,
+      durationMs: result.page?.fetchDurationMs ?? null,
+      errorCode: result.errorCode ?? null,
+      attempt: result.resilience?.attempts ?? null,
+      source: result.resilience?.source === 'stale_cache' ? 'stale_cache' : 'live',
+    });
     res.json({
       reachable: result.reachable,
+      correlationId,
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: result.sessionStatus,
+      captchaState: result.page?.captchaState ?? session.captchaState,
       fetchMode: 'backend_integration',
       page: result.page,
       tokenState: buildTokenState(session),
@@ -301,11 +327,21 @@ app.post('/api/portal/page', async (req, res) => {
     });
   } catch (err) {
     const classified = classifyPortalError(err, 'https');
+    logPortalDiagnostic({
+      correlationId,
+      moduleId: typeof moduleId === 'string' ? moduleId : 'portal',
+      stage: classified.stage,
+      host: new URL(safeUrl).hostname,
+      errorCode: classified.code,
+      source: 'live',
+    });
     res.json({
       reachable: false,
+      correlationId,
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: deriveSessionStatus(session),
+      captchaState: session.captchaState,
       fetchMode: 'backend_integration',
       page: null,
       tokenState: buildTokenState(session),
@@ -490,6 +526,7 @@ app.post('/api/portal/captcha', async (req, res) => {
   if (!auth) return;
   const { id, session } = auth;
 
+  const correlationId = createCorrelationId();
   // If the ASP.NET page exposes a __doPostBack refresh button/link, execute real postback
   if (page && page.captchaRefreshTarget && typeof page.currentUrl === 'string') {
     try {
@@ -502,30 +539,36 @@ app.post('/api/portal/captcha', async (req, res) => {
         textValues: sanitizeFieldRecord(textValues),
         fetchCaptchaImage: true,
       });
+      const hasImage = Boolean(updated.captchaImageDataUrl);
       res.json({
         reachable: true,
+        correlationId,
         sessionId: id,
+        captchaState: hasImage ? 'challenge_available' : updated.captchaState ?? 'unknown',
         captchaImageDataUrl: updated.captchaImageDataUrl,
         page: updated,
         tokenState: buildTokenState(session),
       });
       return;
     } catch (err) {
-      const tokenState = recordSessionTokenRefresh(session, nextCaptchaToken());
+      const classified = classifyPortalError(err, 'https');
+      const tokenState = recordSessionTokenRefresh(session, {
+        captchaState: classified.code === 'SESSION_EXPIRED' ? 'expired' : 'unknown',
+        challengePresent: false,
+      });
       res.json({
         reachable: false,
+        correlationId,
         sessionId: id,
+        captchaState: tokenState.captchaState,
         captchaImageDataUrl: null,
         tokenState,
-        errorMessage:
-          err instanceof Error ? err.message : 'Unable to refresh live captcha right now.',
+        errorCode: classified.code,
+        errorMessage: classified.explanation,
       });
       return;
     }
   }
-
-  const token = nextCaptchaToken();
-  const tokenState = recordSessionTokenRefresh(session, token);
 
   if (imageUrl && typeof imageUrl === 'string') {
     try {
@@ -533,9 +576,15 @@ app.post('/api/portal/captcha', async (req, res) => {
         cacheBust: true,
       });
       if (dataUrl) {
+        const tokenState = recordSessionTokenRefresh(session, {
+          captchaState: 'challenge_available',
+          challengePresent: true,
+        });
         res.json({
           reachable: true,
+          correlationId,
           sessionId: id,
+          captchaState: 'challenge_available',
           captchaImageDataUrl: dataUrl,
           tokenState,
         });
@@ -546,11 +595,18 @@ app.post('/api/portal/captcha', async (req, res) => {
     }
   }
 
+  const tokenState = recordSessionTokenRefresh(session, {
+    captchaState: 'unknown',
+    challengePresent: false,
+  });
   res.json({
     reachable: false,
+    correlationId,
     sessionId: id,
+    captchaState: 'unknown',
     captchaImageDataUrl: null,
     tokenState,
+    errorCode: 'CAPTCHA_REQUIRED',
     errorMessage: 'Live captcha image is unavailable from jamabandi.nic.in right now.',
   });
 });

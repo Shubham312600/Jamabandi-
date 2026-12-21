@@ -48,7 +48,8 @@ const SAMPLE_PAGE: NativePortalPage = {
   captchaTextPrompt: 'ABCD',
   captchaRefreshTarget: 'lnkRefresh',
   captchaRefreshArgument: '',
-  captchaRefreshToken: 'CAP-0001-XXXX',
+  captchaState: 'challenge_available',
+  captchaChallengeRevision: 1,
   fetchDurationMs: 120,
   cachedDropdownCount: 0,
   tables: [{ title: 'Result', headers: ['Col'], rows: [['Val']] }],
@@ -163,7 +164,8 @@ describe('Resilient Fetching Engine (Traffic & Downtime Protection)', () => {
     assert.equal(sanitized.captchaImageDataUrl, null);
     assert.equal(sanitized.tables.length, 0);
     assert.equal(sanitized.cachedDropdownCount, 1);
-    assert.equal(sanitized.captchaRefreshToken, 'SNAPSHOT');
+    assert.equal(sanitized.captchaState, 'not_requested');
+    assert.equal(sanitized.captchaChallengeRevision, 0);
 
     const browserStripped = stripPageForBrowserCache(SAMPLE_PAGE);
     assert.equal(browserStripped.captchaImageDataUrl, null);

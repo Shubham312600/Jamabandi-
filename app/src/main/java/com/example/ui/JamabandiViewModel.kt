@@ -733,16 +733,17 @@ class JamabandiViewModel(
         activeLookupJob?.cancel()
         activeLookupJob = viewModelScope.launch {
             _nativeLookupState.update { it.copy(isPostingBack = true) }
-            val freshToken = AspNetPortalClient.nextCaptchaToken()
             try {
                 val bytesResult = AspNetPortalClient.fetchImageBytesWithSession(
                     imageUrl = captchaUrl,
-                    refererUrl = sanitizeModuleUrl(current.section, page.currentUrl),
-                    refreshToken = freshToken
+                    refererUrl = sanitizeModuleUrl(current.section, page.currentUrl)
                 )
                 bytesResult.fold(
                     onSuccess = { bytes ->
-                        syncCaptchaTokenState(freshToken)
+                        syncCaptchaTokenState(
+                            captchaState = CaptchaState.CHALLENGE_AVAILABLE,
+                            challengePresent = true
+                        )
                         _nativeLookupState.update { state ->
                             val cleanedTexts = state.textValues.toMutableMap().apply {
                                 state.page?.textFields?.filter { it.isCaptchaField }?.forEach { put(it.name, "") }
@@ -752,7 +753,7 @@ class JamabandiViewModel(
                                 textValues = cleanedTexts,
                                 page = state.page?.copy(
                                     captchaImageBytes = bytes,
-                                    captchaRefreshToken = freshToken
+                                    captchaRefreshToken = _captchaTokenState.value.refreshCount.toString()
                                 )
                             )
                         }
@@ -771,9 +772,11 @@ class JamabandiViewModel(
         }
     }
 
-    fun notifyCaptchaTokenRefreshed(token: String? = null, toastMessage: String) {
-        val resolved = token?.takeIf { it.isNotBlank() } ?: AspNetPortalClient.nextCaptchaToken()
-        val updated = AspNetPortalClient.recordTokenRefresh(resolved)
+    fun notifyCaptchaTokenRefreshed(toastMessage: String) {
+        val updated = AspNetPortalClient.recordTokenRefresh(
+            captchaState = CaptchaState.UNKNOWN,
+            challengePresent = false
+        )
         _captchaTokenState.value = updated
         timerAnchorMillis = System.currentTimeMillis()
         _showTokenRefreshPrompt.value = false
@@ -813,16 +816,25 @@ class JamabandiViewModel(
         }
     }
 
-    private fun syncCaptchaTokenState(token: String, incrementCount: Boolean = true) {
-        val resolved = token.ifBlank { AspNetPortalClient.nextCaptchaToken() }
+    private fun syncCaptchaTokenState(
+        captchaState: CaptchaState = CaptchaState.UNKNOWN,
+        challengePresent: Boolean = false,
+        incrementCount: Boolean = true
+    ) {
         if (incrementCount) {
             timerAnchorMillis = System.currentTimeMillis()
             _showTokenRefreshPrompt.value = false
         }
         _captchaTokenState.value = if (incrementCount) {
-            AspNetPortalClient.recordTokenRefresh(resolved)
+            AspNetPortalClient.recordTokenRefresh(
+                captchaState = captchaState,
+                challengePresent = challengePresent
+            )
         } else {
-            AspNetPortalClient.currentCaptchaTokenState(resolved)
+            AspNetPortalClient.currentCaptchaTokenState(
+                captchaState = captchaState,
+                challengePresent = challengePresent
+            )
         }
     }
 
@@ -876,7 +888,15 @@ class JamabandiViewModel(
     ) {
         result.fold(
             onSuccess = { rawPage ->
-                syncCaptchaTokenState(rawPage.captchaRefreshToken)
+                val hasRealChallenge = rawPage.captchaImageBytes != null || !rawPage.captchaTextPrompt.isNullOrBlank()
+                syncCaptchaTokenState(
+                    captchaState = when {
+                        hasRealChallenge -> CaptchaState.CHALLENGE_AVAILABLE
+                        rawPage.textFields.any { it.isCaptchaField } -> CaptchaState.USER_INPUT_REQUIRED
+                        else -> CaptchaState.NOT_REQUESTED
+                    },
+                    challengePresent = hasRealChallenge
+                )
                 val initialSelects = rawPage.selectFields.associate { it.name to it.selectedValue }
                 runCatching {
                     repository.cachePageDropdowns(section.id, rawPage.selectFields, initialSelects)
@@ -980,7 +1000,17 @@ class JamabandiViewModel(
                     cachedDropdownCount = cacheHits
                 )
 
-                syncCaptchaTokenState(finalPage.captchaRefreshToken, incrementCount = rawUpdated.captchaImageBytes != null)
+                val hasRealChallenge = finalPage.captchaImageBytes != null || !finalPage.captchaTextPrompt.isNullOrBlank()
+                syncCaptchaTokenState(
+                    captchaState = when {
+                        captchaRejected -> CaptchaState.REJECTED
+                        hasRealChallenge -> CaptchaState.CHALLENGE_AVAILABLE
+                        finalPage.textFields.any { it.isCaptchaField } -> CaptchaState.USER_INPUT_REQUIRED
+                        else -> CaptchaState.NOT_REQUESTED
+                    },
+                    challengePresent = hasRealChallenge,
+                    incrementCount = rawUpdated.captchaImageBytes != null
+                )
 
                 _nativeLookupState.update { prev ->
                     prev.copy(
@@ -1038,9 +1068,14 @@ class JamabandiViewModel(
             PortalErrorCode.CONNECTION_RESET -> "The remote host closed or reset the connection before sending a response."
             PortalErrorCode.REQUEST_TIMEOUT -> "jamabandi.nic.in did not respond before the timeout expired. Run Diagnostics or try again."
             PortalErrorCode.HTTP_ACCESS_DENIED -> "The portal denied access to this request (HTTP 401/403)."
+            PortalErrorCode.HTTP_RATE_LIMITED -> "The portal rate-limited requests (HTTP 429). Wait before retrying."
             PortalErrorCode.HTTP_SERVER_ERROR -> "The government portal returned a server error (HTTP 5xx)."
+            PortalErrorCode.REDIRECT_REJECTED -> "Portal redirect was rejected because it looped or targeted an unapproved host."
             PortalErrorCode.SESSION_EXPIRED -> "Your portal session expired or returned an error page. Tap Reset Session to start fresh."
             PortalErrorCode.CAPTCHA_REQUIRED -> "CAPTCHA verification is required by jamabandi.nic.in before proceeding."
+            PortalErrorCode.CAPTCHA_REJECTED -> "The portal rejected the CAPTCHA entry. Refresh the image and enter the new code."
+            PortalErrorCode.PORTAL_MAINTENANCE -> "The official portal appears to be temporarily undergoing maintenance."
+            PortalErrorCode.UNKNOWN_NETWORK_ERROR -> raw.ifBlank { "An unclassified network error occurred while contacting the portal." }
             PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE -> raw.ifBlank { "The portal returned an unsupported response type or blocked redirect." }
             PortalErrorCode.INVALID_PORTAL_RESPONSE -> raw.ifBlank { fallback }
         }

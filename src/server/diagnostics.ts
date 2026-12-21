@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
@@ -9,6 +10,40 @@ import type {
   PortalDiagnosticsReport,
   PortalErrorCode,
 } from '../shared/types.ts';
+
+export function createCorrelationId(): string {
+  return crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+}
+
+/**
+ * Logs ONLY sanitized diagnostic metadata (no cookies, auth headers, CAPTCHA answers, or record payloads).
+ */
+export function logPortalDiagnostic(entry: {
+  correlationId: string;
+  moduleId?: string | null;
+  stage: DiagnosticStageName;
+  host: string;
+  durationMs?: number | null;
+  httpStatus?: number | null;
+  errorCode?: PortalErrorCode | null;
+  attempt?: number | null;
+  source?: 'live' | 'stale_cache' | 'diagnostics';
+}): void {
+  const safeHost = entry.host.replace(/[^a-zA-Z0-9.-]/g, '').slice(0, 80) || 'unknown';
+  const line = {
+    ts: new Date().toISOString(),
+    cid: entry.correlationId,
+    mod: entry.moduleId ?? 'portal',
+    stage: entry.stage,
+    host: safeHost,
+    ms: entry.durationMs ?? null,
+    status: entry.httpStatus ?? null,
+    code: entry.errorCode ?? null,
+    attempt: entry.attempt ?? null,
+    src: entry.source ?? 'live',
+  };
+  console.info('[portal-diag]', JSON.stringify(line));
+}
 
 export interface ClassifiedPortalError {
   code: PortalErrorCode;
@@ -89,6 +124,14 @@ export function classifyPortalError(
 ): ClassifiedPortalError {
   const status = context?.httpStatus ?? null;
   if (status !== null) {
+    if (status === 429) {
+      return {
+        code: 'HTTP_RATE_LIMITED',
+        stage: 'https',
+        explanation: 'Official portal rate-limited requests from this backend (HTTP 429). Wait before retrying.',
+        retryable: true,
+      };
+    }
     if (status === 401 || status === 403 || status === 407) {
       return {
         code: 'HTTP_ACCESS_DENIED',
@@ -120,14 +163,58 @@ export function classifyPortalError(
   const lower = rawMsg.toLowerCase();
 
   if (
-    lower.includes('captcha required') ||
     lower.includes('invalid captcha') ||
+    lower.includes('wrong captcha') ||
+    lower.includes('incorrect captcha') ||
+    lower.includes('captcha mismatch') ||
+    lower.includes('captcha does not match') ||
+    lower.includes('captcha rejected')
+  ) {
+    return {
+      code: 'CAPTCHA_REJECTED',
+      stage: 'content',
+      explanation: 'Official portal rejected the CAPTCHA entry. Refresh the challenge image and enter the new code manually.',
+      retryable: false,
+    };
+  }
+
+  if (
+    lower.includes('captcha required') ||
     lower.includes('verification code')
   ) {
     return {
       code: 'CAPTCHA_REQUIRED',
       stage: 'content',
       explanation: 'Portal requires fresh manual CAPTCHA verification inside an active session.',
+      retryable: false,
+    };
+  }
+
+  if (
+    lower.includes('under maintenance') ||
+    lower.includes('scheduled maintenance') ||
+    lower.includes('portal maintenance') ||
+    lower.includes('temporarily down for maintenance')
+  ) {
+    return {
+      code: 'PORTAL_MAINTENANCE',
+      stage: 'content',
+      explanation: 'Official portal indicates it is temporarily undergoing maintenance.',
+      retryable: true,
+    };
+  }
+
+  if (
+    lower.includes('redirect loop') ||
+    lower.includes('too many redirects') ||
+    lower.includes('invalid redirect') ||
+    lower.includes('host not in haryana jamabandi allowlist') ||
+    lower.includes('redirect target')
+  ) {
+    return {
+      code: 'REDIRECT_REJECTED',
+      stage: 'redirect',
+      explanation: 'Portal redirect was rejected because it looped, exceeded hop limits, or pointed to an unapproved host.',
       retryable: false,
     };
   }
@@ -270,11 +357,29 @@ export function classifyPortalError(
     };
   }
 
+  if (/http\s+429/i.test(lower)) {
+    return {
+      code: 'HTTP_RATE_LIMITED',
+      stage: 'https',
+      explanation: 'Official portal rate-limited requests from this backend (HTTP 429).',
+      retryable: true,
+    };
+  }
+
   if (/http\s+5\d\d/i.test(lower)) {
     return {
       code: 'HTTP_SERVER_ERROR',
       stage: 'https',
       explanation: 'Official portal returned a server-side HTTP 5xx error.',
+      retryable: true,
+    };
+  }
+
+  if (rawCode || /network|socket|fetch failed/i.test(lower)) {
+    return {
+      code: 'UNKNOWN_NETWORK_ERROR',
+      stage,
+      explanation: rawMsg ? rawMsg.slice(0, 220) : 'Unclassified network error while contacting the portal.',
       retryable: true,
     };
   }
@@ -448,6 +553,7 @@ export async function runPortalDiagnostics(
   const tlsTimeoutMs = Math.min(8000, Math.max(1000, options?.tlsTimeoutMs ?? 4500));
   const httpsTimeoutMs = Math.min(10000, Math.max(1500, options?.httpsTimeoutMs ?? 6000));
 
+  const correlationId = createCorrelationId();
   const stages: DiagnosticStageResult[] = [];
   const dnsAddresses: string[] = [];
   const redirectChain: string[] = [safeUrl];
@@ -461,24 +567,37 @@ export async function runPortalDiagnostics(
     primaryErrorCode: PortalErrorCode | null,
     failingStage: DiagnosticStageName | null,
     explanation: string,
-  ): PortalDiagnosticsReport => ({
-    targetUrl: safeUrl,
-    host,
-    checkedAtMillis: Date.now(),
-    runtime: detectRuntimeLabel(),
-    overallOk,
-    primaryErrorCode,
-    failingStage,
-    explanation,
-    dnsAddresses,
-    redirectChain,
-    httpStatus,
-    contentType,
-    tlsProtocol,
-    tlsAuthorized,
-    totalDurationMs: Math.max(1, Date.now() - startedAt),
-    stages,
-  });
+  ): PortalDiagnosticsReport => {
+    const totalDurationMs = Math.max(1, Date.now() - startedAt);
+    logPortalDiagnostic({
+      correlationId,
+      stage: failingStage ?? 'content',
+      host,
+      durationMs: totalDurationMs,
+      httpStatus,
+      errorCode: primaryErrorCode,
+      source: 'diagnostics',
+    });
+    return {
+      correlationId,
+      targetUrl: safeUrl,
+      host,
+      checkedAtMillis: Date.now(),
+      runtime: detectRuntimeLabel(),
+      overallOk,
+      primaryErrorCode,
+      failingStage,
+      explanation,
+      dnsAddresses,
+      redirectChain,
+      httpStatus,
+      contentType,
+      tlsProtocol,
+      tlsAuthorized,
+      totalDurationMs,
+      stages,
+    };
+  };
 
   // 1. DNS resolution + SSRF private/reserved IP defense-in-depth check
   const dnsStart = Date.now();
@@ -586,12 +705,36 @@ export async function runPortalDiagnostics(
             ok: false,
             durationMs: Math.max(1, Date.now() - httpsStart),
             detail: msg,
-            errorCode: 'INVALID_PORTAL_RESPONSE',
+            errorCode: 'REDIRECT_REJECTED',
           });
-          return finalize(false, 'INVALID_PORTAL_RESPONSE', 'redirect', msg);
+          return finalize(false, 'REDIRECT_REJECTED', 'redirect', msg);
         }
         const nextUrlRaw = new URL(probe.location, currentUrl).toString();
-        const nextSafeUrl = validateUrlFn(nextUrlRaw);
+        let nextSafeUrl: string;
+        try {
+          nextSafeUrl = validateUrlFn(nextUrlRaw);
+        } catch (redirectErr) {
+          const msg = redirectErr instanceof Error ? redirectErr.message : 'Redirect target rejected';
+          stages.push({
+            stage: 'redirect',
+            ok: false,
+            durationMs: Math.max(1, Date.now() - httpsStart),
+            detail: msg,
+            errorCode: 'REDIRECT_REJECTED',
+          });
+          return finalize(false, 'REDIRECT_REJECTED', 'redirect', msg);
+        }
+        if (redirectChain.includes(nextSafeUrl)) {
+          const msg = 'Detected a redirect loop from the official portal.';
+          stages.push({
+            stage: 'redirect',
+            ok: false,
+            durationMs: Math.max(1, Date.now() - httpsStart),
+            detail: msg,
+            errorCode: 'REDIRECT_REJECTED',
+          });
+          return finalize(false, 'REDIRECT_REJECTED', 'redirect', msg);
+        }
         redirectChain.push(nextSafeUrl);
         currentUrl = nextSafeUrl;
         continue;
@@ -651,6 +794,22 @@ export async function runPortalDiagnostics(
         errorCode: 'UNSUPPORTED_PORTAL_RESPONSE',
       });
       return finalize(false, 'UNSUPPORTED_PORTAL_RESPONSE', 'content', msg);
+    }
+
+    if (
+      lowerBody.includes('under maintenance') ||
+      lowerBody.includes('scheduled maintenance') ||
+      lowerBody.includes('temporarily unavailable due to maintenance')
+    ) {
+      const msg = 'Portal appears to be undergoing scheduled maintenance.';
+      stages.push({
+        stage: 'content',
+        ok: false,
+        durationMs: 1,
+        detail: msg,
+        errorCode: 'PORTAL_MAINTENANCE',
+      });
+      return finalize(false, 'PORTAL_MAINTENANCE', 'content', msg);
     }
 
     if (

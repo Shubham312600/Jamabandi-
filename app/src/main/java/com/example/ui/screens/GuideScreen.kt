@@ -256,7 +256,8 @@ fun GuideScreen(
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = "${captchaTokenState.token} · #${captchaTokenState.refreshCount}",
+                                    text = (if (captchaTokenState.hasActiveSessionCookie) strings.sessionCookieActiveLabel else strings.sessionCookieNoneLabel) +
+                                        " · CAPTCHA: ${captchaTokenState.captchaState.name}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
