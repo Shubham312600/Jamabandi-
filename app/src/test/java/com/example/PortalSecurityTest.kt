@@ -144,8 +144,14 @@ class PortalSecurityTest {
                 .firstOrNull { it.name == "SHARED" }
         )
 
-        // Injectable clock expiry without sleep
-        val shortLived = Cookie.parse(base, "TEMP=abc; Path=/; Max-Age=10")!!
+        // Injectable clock expiry without sleep (explicit expiresAt avoids System.currentTimeMillis() drift)
+        val shortLived = Cookie.Builder()
+            .name("TEMP")
+            .value("abc")
+            .hostOnlyDomain("jamabandi.nic.in")
+            .path("/")
+            .expiresAt(nowMs + 10_000L)
+            .build()
         jar.saveFromResponse(base, listOf(shortLived))
         assertNotNull(
             jar.loadForRequest("https://jamabandi.nic.in/".toHttpUrl()).firstOrNull { it.name == "TEMP" }
