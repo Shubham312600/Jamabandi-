@@ -14,11 +14,12 @@ on:
         required: false
         default: ''
       build_variant:
-        description: 'Build variant (release publishes to GitHub Releases; debug uploads CI artifact only).'
+        description: 'Build mode: auto (signed release if secrets set, else CI-only debug APK), release (requires signing secrets), or debug (CI artifact only).'
         required: false
         type: choice
-        default: 'release'
+        default: 'auto'
         options:
+          - auto
           - release
           - debug
 
@@ -63,6 +64,15 @@ jobs:
 
       - name: Resolve versionName, versionCode, applicationId, and release tag
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_VARIANT: ${{ inputs.build_variant }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          HAS_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASS: ${{ secrets.STORE_PASSWORD != '' }}
+          HAS_KEY_PASS: ${{ secrets.KEY_PASSWORD != '' }}
         run: |
           APP_ID=$(grep -E '^\s*applicationId\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')
           VER=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')
@@ -71,15 +81,37 @@ jobs:
             echo "::error::Could not parse applicationId/versionName/versionCode from app/build.gradle.kts"
             exit 1
           fi
-          INPUT_TAG=$(printf '%s' "${{ inputs.tag_name }}" | tr -d '[:space:]')
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
+
+          CLEAN_TAG=$(printf '%s' "$INPUT_TAG" | tr -d '[:space:]')
+          if [ -n "$CLEAN_TAG" ]; then
+            TAG="$CLEAN_TAG"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_NAME"
           else
             TAG="v${VER}"
           fi
-          VARIANT="${{ inputs.build_variant || 'release' }}"
+
+          HAS_RELEASE_SECRETS="false"
+          if [ "$HAS_KEYSTORE" = "true" ] && [ "$HAS_STORE_PASS" = "true" ] && [ "$HAS_KEY_PASS" = "true" ]; then
+            HAS_RELEASE_SECRETS="true"
+          elif [ -f my-upload-key.jks ] && [ "$HAS_STORE_PASS" = "true" ] && [ "$HAS_KEY_PASS" = "true" ]; then
+            HAS_RELEASE_SECRETS="true"
+          fi
+
+          if [ "$INPUT_VARIANT" = "debug" ]; then
+            VARIANT="debug"
+          elif [ "$INPUT_VARIANT" = "release" ]; then
+            VARIANT="release"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VARIANT="release"
+          elif [ "$HAS_RELEASE_SECRETS" = "true" ]; then
+            VARIANT="release"
+          else
+            # Branch push with no release signing secrets: build CI-only debug artifact, never publish to GitHub Releases.
+            VARIANT="debug"
+            echo "::warning::Release signing secrets are not configured. Building a CI-only debug APK artifact; stable GitHub Release publishing is skipped."
+          fi
+
           SHORT_SHA="${GITHUB_SHA::7}"
           APK_NAME="Jamabandi-Haryana-${TAG}-code${CODE}-${VARIANT}-${SHORT_SHA}.apk"
           echo "app_id=${APP_ID}" >> "$GITHUB_OUTPUT"
@@ -87,9 +119,10 @@ jobs:
           echo "version_code=${CODE}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "variant=${VARIANT}" >> "$GITHUB_OUTPUT"
+          echo "has_release_secrets=${HAS_RELEASE_SECRETS}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Resolved build: appId=${APP_ID}, tag=${TAG}, versionName=${VER}, versionCode=${CODE}, variant=${VARIANT}, sha=${SHORT_SHA}"
+          echo "Resolved build: event=${GITHUB_EVENT_NAME}, appId=${APP_ID}, tag=${TAG}, versionName=${VER}, versionCode=${CODE}, variant=${VARIANT}, hasSecrets=${HAS_RELEASE_SECRETS}, sha=${SHORT_SHA}"
 
       - name: Run unit tests and Android lint
         run: |
@@ -226,7 +259,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release-upload-key.jks"
 
       - name: Publish verified signed release APK to GitHub Releases
-        if: steps.meta.outputs.variant == 'release'
+        if: steps.meta.outputs.variant == 'release' && steps.meta.outputs.has_release_secrets == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
