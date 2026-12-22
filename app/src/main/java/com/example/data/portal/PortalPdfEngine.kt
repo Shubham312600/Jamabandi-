@@ -142,14 +142,15 @@ object PortalPdfEngine {
         contentDisposition: String?,
         mimeType: String?
     ): Result<Triple<File, String, Long>> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatching<Triple<File, String, Long>> {
             val validatedStart = PortalUrlPolicy.validatePortalUrl(url)
                 ?: error("Blocked unapproved or non-HTTPS download URL")
 
-            var hopUrl = validatedStart
+            var hopUrl: String = validatedStart
             val visited = hashSetOf<String>()
             var redirects = 0
-            while (true) {
+            var downloaded: Triple<File, String, Long>? = null
+            while (downloaded == null) {
                 if (!visited.add(hopUrl)) {
                     error("Blocked download redirect loop")
                 }
@@ -198,9 +199,10 @@ object PortalPdfEngine {
                             input.copyTo(output)
                         }
                     }
-                    return@runCatching Triple(finalFile, cleanDisplayName, finalFile.length())
+                    downloaded = Triple(finalFile, cleanDisplayName, finalFile.length())
                 }
             }
+            downloaded ?: error("Unexpected download termination")
         }
     }
 
