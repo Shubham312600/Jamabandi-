@@ -889,6 +889,18 @@ object AspNetPortalClient {
         return parsed.newBuilder().host(altHost).build().toString()
     }
 
+    private fun isTransientGetResetError(err: Throwable): Boolean {
+        val raw = err.message.orEmpty().lowercase()
+        return err is SocketException ||
+            err is java.io.EOFException ||
+            err is java.net.ProtocolException ||
+            raw.contains("connection reset") ||
+            raw.contains("broken pipe") ||
+            raw.contains("unexpected end of stream") ||
+            raw.contains("stream was reset") ||
+            raw.contains("eof")
+    }
+
     private suspend fun executeGetWithFallback(
         url: String,
         httpClient: OkHttpClient = client,
@@ -908,105 +920,120 @@ object AspNetPortalClient {
         var lastError: Exception? = null
         for (attempt in candidateUrls.indices) {
             val startUrl = candidateUrls[attempt]
-            try {
-                var hopUrl = startUrl
-                var currentReferer = refererUrl?.let { PortalUrlPolicy.validatePortalUrl(it) }
-                val visited = hashSetOf<String>()
-                var redirects = 0
-                while (true) {
-                    if (!visited.add(hopUrl)) {
-                        throw IllegalStateException("Redirect loop detected.")
-                    }
-                    val headers = linkedMapOf(
-                        "User-Agent" to DESKTOP_USER_AGENT,
-                        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                        "Accept-Language" to "en-IN,en;q=0.9,hi;q=0.8",
-                        "Upgrade-Insecure-Requests" to "1",
-                        "Connection" to "keep-alive"
-                    )
-                    if (!currentReferer.isNullOrBlank()) {
-                        headers["Referer"] = currentReferer
-                    }
-                    val transport = transportOverrideForTesting
-                    val (code, location, bodyText, respUrl) = if (transport != null) {
-                        val raw = transport.execute("GET", hopUrl, headers, null)
-                        if (raw.setCookies.isNotEmpty()) {
-                            cookieJar.saveRawSetCookies(raw.finalUrl, raw.setCookies)
+            val maxSocketRetries = if (transportOverrideForTesting == null) 1 else 0
+            for (socketRetry in 0..maxSocketRetries) {
+                val forceFreshSocket = socketRetry > 0 || attempt > 0
+                try {
+                    var hopUrl = startUrl
+                    var currentReferer = refererUrl?.let { PortalUrlPolicy.validatePortalUrl(it) }
+                    val visited = hashSetOf<String>()
+                    var redirects = 0
+                    while (true) {
+                        if (!visited.add(hopUrl)) {
+                            throw IllegalStateException("Redirect loop detected.")
                         }
-                        Quad(raw.code, raw.location, raw.body, raw.finalUrl)
-                    } else {
-                        val reqBuilder = Request.Builder().url(hopUrl)
-                        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-                        httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
-                            val status = response.code
-                            val loc = response.header("Location")
-                            val resolvedRespUrl = response.request.url.toString()
-                            val body = if (status in 200..299) {
-                                response.body?.string() ?: error("Empty response from portal")
-                            } else {
-                                ""
+                        val headers = linkedMapOf(
+                            "User-Agent" to DESKTOP_USER_AGENT,
+                            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                            "Accept-Language" to "en-IN,en;q=0.9,hi;q=0.8",
+                            "Upgrade-Insecure-Requests" to "1",
+                            "Cache-Control" to "no-cache",
+                            "Sec-Fetch-Dest" to "document",
+                            "Sec-Fetch-Mode" to "navigate",
+                            "Sec-Fetch-Site" to if (!currentReferer.isNullOrBlank() && PortalUrlPolicy.isSameOrigin(hopUrl, currentReferer)) "same-origin" else "none"
+                        )
+                        if (forceFreshSocket) {
+                            headers["Connection"] = "close"
+                        }
+                        if (!currentReferer.isNullOrBlank()) {
+                            headers["Referer"] = currentReferer
+                        }
+                        val transport = transportOverrideForTesting
+                        val (code, location, bodyText, respUrl) = if (transport != null) {
+                            val raw = transport.execute("GET", hopUrl, headers, null)
+                            if (raw.setCookies.isNotEmpty()) {
+                                cookieJar.saveRawSetCookies(raw.finalUrl, raw.setCookies)
                             }
-                            Quad(status, loc, body, resolvedRespUrl)
-                        }
-                    }
-                    if (code in 300..399 && !location.isNullOrBlank()) {
-                        if (redirects >= 5) {
-                            throw IllegalStateException("Too many redirects ($redirects)")
-                        }
-                        val nextRaw = PortalUrlPolicy.resolveRelativeUrl(respUrl, location)
-                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
-                            ?: run {
-                                recordDiagnostic(
-                                    stage = "get_redirect",
-                                    rawUrl = nextRaw,
-                                    hostPolicyAllowed = false,
-                                    httpStatus = code,
-                                    errorCategory = PortalErrorCode.REDIRECT_REJECTED.name
-                                )
-                                throw IllegalStateException("Redirect rejected: unapproved host or HTTP downgrade.")
+                            Quad(raw.code, raw.location, raw.body, raw.finalUrl)
+                        } else {
+                            val reqBuilder = Request.Builder().url(hopUrl)
+                            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                            httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
+                                val status = response.code
+                                val loc = response.header("Location")
+                                val resolvedRespUrl = response.request.url.toString()
+                                val body = if (status in 200..299) {
+                                    response.body?.string() ?: error("Empty response from portal")
+                                } else {
+                                    ""
+                                }
+                                Quad(status, loc, body, resolvedRespUrl)
                             }
-                        // Strip Referer header when crossing origins
-                        if (!PortalUrlPolicy.isSameOrigin(hopUrl, nextSafe)) {
-                            currentReferer = null
                         }
-                        redirects++
-                        hopUrl = nextSafe
+                        if (code in 300..399 && !location.isNullOrBlank()) {
+                            if (redirects >= 5) {
+                                throw IllegalStateException("Too many redirects ($redirects)")
+                            }
+                            val nextRaw = PortalUrlPolicy.resolveRelativeUrl(respUrl, location)
+                            val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
+                                ?: run {
+                                    recordDiagnostic(
+                                        stage = "get_redirect",
+                                        rawUrl = nextRaw,
+                                        hostPolicyAllowed = false,
+                                        httpStatus = code,
+                                        errorCategory = PortalErrorCode.REDIRECT_REJECTED.name
+                                    )
+                                    throw IllegalStateException("Redirect rejected: unapproved host or HTTP downgrade.")
+                                }
+                            // Strip Referer header when crossing origins
+                            if (!PortalUrlPolicy.isSameOrigin(hopUrl, nextSafe)) {
+                                currentReferer = null
+                            }
+                            redirects++
+                            hopUrl = nextSafe
+                            continue
+                        }
+                        if (code !in 200..299) {
+                            if (code in 400..499 && code != 408 && code != 429) {
+                                throw NonRetryableHttpException(code)
+                            }
+                            error("HTTP $code")
+                        }
+                        recordDiagnostic(
+                            stage = "get_complete",
+                            rawUrl = respUrl,
+                            hostPolicyAllowed = true,
+                            httpStatus = code
+                        )
+                        runCatching {
+                            val finalHost = PortalUrlPolicy.normalizeHost(respUrl.toHttpUrlOrNull()?.host)
+                            if (finalHost in PortalUrlPolicy.APEX_PORTAL_PAIR) {
+                                preferredHost = finalHost
+                            }
+                        }
+                        return bodyText to respUrl
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: NonRetryableHttpException) {
+                    throw e
+                } catch (e: UnsafePortalDestinationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e.message?.contains("Redirect", ignoreCase = true) == true) {
+                        throw e
+                    }
+                    lastError = e
+                    httpClient.connectionPool.evictAll()
+                    if (socketRetry < maxSocketRetries && isTransientGetResetError(e)) {
+                        delay(250)
                         continue
                     }
-                    if (code !in 200..299) {
-                        if (code in 400..499 && code != 408 && code != 429) {
-                            throw NonRetryableHttpException(code)
-                        }
-                        error("HTTP $code")
+                    if (attempt < candidateUrls.lastIndex) {
+                        delay(250)
                     }
-                    recordDiagnostic(
-                        stage = "get_complete",
-                        rawUrl = respUrl,
-                        hostPolicyAllowed = true,
-                        httpStatus = code
-                    )
-                    runCatching {
-                        val finalHost = PortalUrlPolicy.normalizeHost(respUrl.toHttpUrlOrNull()?.host)
-                        if (finalHost in PortalUrlPolicy.APEX_PORTAL_PAIR) {
-                            preferredHost = finalHost
-                        }
-                    }
-                    return bodyText to respUrl
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: NonRetryableHttpException) {
-                throw e
-            } catch (e: UnsafePortalDestinationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e.message?.contains("Redirect", ignoreCase = true) == true) {
-                    throw e
-                }
-                lastError = e
-                if (attempt < candidateUrls.lastIndex) {
-                    httpClient.connectionPool.evictAll()
-                    delay(250)
+                    break
                 }
             }
         }
@@ -1059,7 +1086,7 @@ object AspNetPortalClient {
                     "User-Agent" to DESKTOP_USER_AGENT,
                     "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                     "Accept-Language" to "en-IN,en;q=0.9,hi;q=0.8",
-                    "Connection" to "keep-alive"
+                    "Cache-Control" to "no-cache"
                 )
                 if (includeOriginHeaders) {
                     headers["Referer"] = pinnedReferer

@@ -713,10 +713,22 @@ fun NativeLookupScreen(
                                         val s = rem % 60
                                         String.format(java.util.Locale.US, "%02d:%02d", m, s)
                                     }
+                                    val isOfflineBootstrap = page.hiddenFields.isEmpty()
                                     Text(
                                         text = buildString {
                                             if (uiState.section.isHighestPriority) append("${strings.priorityFastestBadge} • ")
-                                            append(if (captchaTokenState.hasActiveSessionCookie) "Session cookie active" else "No active session cookie")
+                                            when {
+                                                isOfflineBootstrap && !uiState.errorMessage.isNullOrBlank() ->
+                                                    append("Cached list • Connection failed")
+                                                isOfflineBootstrap ->
+                                                    append("Cached list • Connecting...")
+                                                !uiState.errorMessage.isNullOrBlank() ->
+                                                    append("Connection interrupted")
+                                                captchaTokenState.hasActiveSessionCookie ->
+                                                    append("Session cookie active")
+                                                else ->
+                                                    append("No active session cookie")
+                                            }
                                             if (countdownText != null) append(" • ${strings.syncTokenTimerNextPrefix}: $countdownText")
                                             if (latencyLabel != null) append(" • $latencyLabel")
                                             if (page.cachedDropdownCount > 0) append(" • ${strings.lookupCachedBadge}")
@@ -874,15 +886,73 @@ fun NativeLookupScreen(
                                     }
                                 }
 
-                                // Progressive step hint while cascading dropdowns have not yet unlocked Search By options
-                                val regularFieldsCount = page.textFields.count { !it.isCaptchaField }
-                                if (page.radioGroups.isEmpty() && regularFieldsCount == 0 && page.selectFields.isNotEmpty()) {
-                                    val steps = if (uiState.section == PortalSection.NAKAL) {
-                                        listOf("District", "Tehsil", "Village", "Year", "Owner / Khewat / Khasra")
-                                    } else {
-                                        listOf("Select filters above", "Search options unlock next")
+                                // Derive step completion & required field states for Jamabandi lookup flow
+                                val isOfflineBootstrap = page.hiddenFields.isEmpty()
+                                val regularFields = page.textFields.filterNot { it.isCaptchaField }
+                                val captchaFields = page.textFields.filter { it.isCaptchaField }
+
+                                fun isMeaningfulSelection(field: FormSelectField?): Boolean {
+                                    if (field == null) return false
+                                    val chosen = (uiState.selectValues[field.name] ?: field.selectedValue).trim()
+                                    if (chosen.isBlank() || chosen == "-1" || chosen == "0") return false
+                                    val optLabel = field.options.firstOrNull { it.value == chosen }?.label?.trim()?.lowercase().orEmpty()
+                                    return !optLabel.startsWith("select ") && !optLabel.startsWith("--select") && optLabel != "select"
+                                }
+
+                                fun findSelectByKeywords(keywords: List<String>): FormSelectField? =
+                                    page.selectFields.firstOrNull { f ->
+                                        val hay = "${f.label} ${f.id} ${f.name}".lowercase()
+                                        keywords.any { kw -> hay.contains(kw) }
                                     }
-                                    val activeStepIdx = (page.selectFields.size - 1).coerceIn(0, steps.lastIndex)
+
+                                val districtField = findSelectByKeywords(listOf("district", "dist")) ?: page.selectFields.getOrNull(0)
+                                val tehsilField = findSelectByKeywords(listOf("tehsil", "teh"))
+                                val villageField = findSelectByKeywords(listOf("village", "vill", "mauza"))
+                                val yearField = findSelectByKeywords(listOf("year", "jamabandi", "period", "yr"))
+
+                                val districtDone = isMeaningfulSelection(districtField)
+                                val tehsilDone = isMeaningfulSelection(tehsilField)
+                                val villageDone = isMeaningfulSelection(villageField)
+                                val yearDone = isMeaningfulSelection(yearField)
+                                val searchByDone = page.radioGroups.isNotEmpty() && page.radioGroups.any { grp ->
+                                    (uiState.radioValues[grp.name] ?: grp.selectedValue).isNotBlank()
+                                }
+                                val searchValueDone = regularFields.isNotEmpty() && regularFields.any { tf ->
+                                    (uiState.textValues[tf.name] ?: tf.value).trim().isNotBlank()
+                                }
+                                val captchaChallengeLoaded = page.captchaImageBytes != null || !page.captchaTextPrompt.isNullOrBlank()
+                                val captchaEntered = captchaFields.isNotEmpty() && captchaFields.all { cf ->
+                                    (uiState.textValues[cf.name] ?: cf.value).trim().isNotBlank()
+                                }
+
+                                fun selectedOptionLabel(field: FormSelectField?): String? {
+                                    if (!isMeaningfulSelection(field) || field == null) return null
+                                    val chosen = (uiState.selectValues[field.name] ?: field.selectedValue).trim()
+                                    return field.options.firstOrNull { it.value == chosen }?.label?.trim()?.takeIf { it.isNotBlank() }
+                                }
+
+                                // Progressive step tracker & Required Fields Checklist after Jamabandi Year
+                                if (uiState.section == PortalSection.NAKAL || (page.radioGroups.isEmpty() && regularFields.isEmpty() && page.selectFields.isNotEmpty())) {
+                                    val steps = if (uiState.section == PortalSection.NAKAL) {
+                                        listOf(
+                                            "District" to districtDone,
+                                            "Tehsil" to tehsilDone,
+                                            "Village" to villageDone,
+                                            "Year" to yearDone,
+                                            "Search By" to searchByDone,
+                                            "Details" to searchValueDone,
+                                            "CAPTCHA" to captchaEntered,
+                                            "Fetch" to page.tables.isNotEmpty()
+                                        )
+                                    } else {
+                                        listOf(
+                                            "Filters" to page.selectFields.any { isMeaningfulSelection(it) },
+                                            "Details" to searchValueDone,
+                                            "CAPTCHA" to captchaEntered,
+                                            "Fetch" to page.tables.isNotEmpty()
+                                        )
+                                    }
+                                    val activeStepIdx = steps.indexOfFirst { !it.second }.let { if (it < 0) steps.lastIndex else it }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
@@ -893,26 +963,58 @@ fun NativeLookupScreen(
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "Search options unlock step by step",
+                                                text = "Required steps (unlocks after Jamabandi Year)",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                                             )
                                             Text(
-                                                text = steps.mapIndexed { idx, label ->
-                                                    if (idx == activeStepIdx) "[$label]" else label
+                                                text = steps.mapIndexed { idx, (label, done) ->
+                                                    when {
+                                                        done -> "✓ $label"
+                                                        idx == activeStepIdx -> "[$label]"
+                                                        else -> label
+                                                    }
                                                 }.joinToString(" → "),
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.92f)
                                             )
-                                            Text(
-                                                text = "Select a value above to load the next options (By Owner Name, Khewat, Khasra, Mutation Date) directly from jamabandi.nic.in.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
-                                            )
+                                            if (uiState.section == PortalSection.NAKAL) {
+                                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                                val reqRows = listOf(
+                                                    Triple("District *", districtDone, selectedOptionLabel(districtField) ?: "Required"),
+                                                    Triple("Tehsil *", tehsilDone, selectedOptionLabel(tehsilField) ?: if (districtDone) "Waiting from portal" else "Select District first"),
+                                                    Triple("Village *", villageDone, selectedOptionLabel(villageField) ?: if (tehsilDone) "Waiting from portal" else "Select Tehsil first"),
+                                                    Triple("Jamabandi Year *", yearDone, selectedOptionLabel(yearField) ?: if (villageDone) "Waiting from portal" else "Select Village first"),
+                                                    Triple("Search By *", searchByDone, if (searchByDone) "Selected" else "Owner / Khewat / Khasra / Date"),
+                                                    Triple("Search Value *", searchValueDone, if (searchValueDone) "Entered" else "Enter matching name or number"),
+                                                    Triple("CAPTCHA Code *", captchaEntered, if (captchaEntered) "Entered" else if (captchaChallengeLoaded) "Type code below" else "Loads after Year / Search By")
+                                                )
+                                                reqRows.forEach { (label, ok, status) ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = label,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                        Text(
+                                                            text = if (ok) "✓ $status" else status,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -944,9 +1046,6 @@ fun NativeLookupScreen(
                                 }
 
                                 // Non-CAPTCHA Text / Search Inputs
-                                val regularFields = page.textFields.filterNot { it.isCaptchaField }
-                                val captchaFields = page.textFields.filter { it.isCaptchaField }
-
                                 regularFields.forEach { textField ->
                                     val currentVal = uiState.textValues[textField.name] ?: textField.value
                                     OutlinedTextField(
@@ -963,127 +1062,192 @@ fun NativeLookupScreen(
                                     )
                                 }
 
-                                // Live Captcha Image / Fallback Section
-                                val hasCaptchaSection = page.captchaImageBytes != null ||
+                                // Dedicated Manual CAPTCHA Verification Screen / Section (always visible after Jamabandi Year for Nakal)
+                                val hasServerCaptcha = page.captchaImageBytes != null ||
                                     page.captchaImageUrl != null ||
                                     !page.captchaTextPrompt.isNullOrBlank() ||
                                     captchaFields.isNotEmpty()
+                                val showCaptchaCard = hasServerCaptcha || uiState.section == PortalSection.NAKAL
 
-                                if (hasCaptchaSection) {
+                                if (showCaptchaCard) {
                                     val bitmap = remember(page.captchaImageBytes, page.captchaRefreshToken) {
                                         page.captchaImageBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
                                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                         }
                                     }
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("lookup_captcha_section")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = strings.lookupCaptchaTitle,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "CAPTCHA Required",
+                                                    text = "${strings.lookupCaptchaTitle} *",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = when {
+                                                        bitmap != null || !page.captchaTextPrompt.isNullOrBlank() -> "Live from portal"
+                                                        !uiState.errorMessage.isNullOrBlank() -> "Connection error"
+                                                        isOfflineBootstrap -> "Not connected"
+                                                        !yearDone -> "After Jamabandi Year"
+                                                        else -> "Pending from portal"
+                                                    },
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (bitmap != null || !page.captchaTextPrompt.isNullOrBlank()) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    }
                                                 )
                                             }
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            if (bitmap != null) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = Color.White,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                                ) {
-                                                    Image(
-                                                        bitmap = bitmap.asImageBitmap(),
-                                                        contentDescription = strings.lookupCaptchaTitle,
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier
-                                                            .height(54.dp)
-                                                            .widthIn(min = 130.dp, max = 220.dp)
-                                                            .padding(4.dp)
-                                                    )
-                                                }
-                                            } else if (!page.captchaTextPrompt.isNullOrBlank()) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                                ) {
-                                                    Text(
-                                                        text = page.captchaTextPrompt,
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                                    )
-                                                }
-                                            } else {
-                                                Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    Text(
-                                                        text = "Captcha not received — tap Refresh or Reset Token",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                                                    )
-                                                }
-                                            }
-                                            TextButton(
-                                                onClick = onRefreshCaptcha,
-                                                modifier = Modifier.testTag("lookup_refresh_captcha_button")
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Refresh,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
+                                                if (bitmap != null) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color.White,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                                    ) {
+                                                        Image(
+                                                            bitmap = bitmap.asImageBitmap(),
+                                                            contentDescription = strings.lookupCaptchaTitle,
+                                                            contentScale = ContentScale.Fit,
+                                                            modifier = Modifier
+                                                                .height(54.dp)
+                                                                .widthIn(min = 130.dp, max = 220.dp)
+                                                                .padding(4.dp)
+                                                        )
+                                                    }
+                                                } else if (!page.captchaTextPrompt.isNullOrBlank()) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                                    ) {
+                                                        Text(
+                                                            text = page.captchaTextPrompt,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Text(
+                                                            text = when {
+                                                                !uiState.errorMessage.isNullOrBlank() ->
+                                                                    "Live CAPTCHA could not load because jamabandi.nic.in reset or closed the connection. Tap Retry or complete CAPTCHA in the Web Portal."
+                                                                isOfflineBootstrap ->
+                                                                    "Showing cached District only. Connect to jamabandi.nic.in to load Tehsil, Village, Jamabandi Year, Search By options, and the official CAPTCHA."
+                                                                !yearDone ->
+                                                                    "Select District, Tehsil, Village, and Jamabandi Year above to unlock the required Search By options and official CAPTCHA challenge."
+                                                                else ->
+                                                                    "Waiting for the official CAPTCHA challenge from jamabandi.nic.in. Choose a Search By option or tap Load / Refresh Captcha."
+                                                            },
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                                        )
+                                                    }
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        if (hasServerCaptcha && !isOfflineBootstrap) {
+                                                            onRefreshCaptcha()
+                                                        } else {
+                                                            onReloadPage()
+                                                        }
+                                                    },
+                                                    enabled = !uiState.isLoading && !uiState.isPostingBack,
+                                                    modifier = Modifier.testTag("lookup_refresh_captcha_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Refresh,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(if (hasServerCaptcha) strings.lookupCaptchaRefresh else "Load Captcha")
+                                                }
+                                            }
+
+                                            // CAPTCHA Input Fields directly under Captcha Challenge
+                                            captchaFields.forEach { textField ->
+                                                val currentVal = uiState.textValues[textField.name] ?: textField.value
+                                                OutlinedTextField(
+                                                    value = currentVal,
+                                                    onValueChange = { onTextValueChanged(textField.name, it) },
+                                                    label = { Text("${strings.lookupCaptchaInputHint} *") },
+                                                    placeholder = if (textField.placeholder.isNotBlank()) {
+                                                        { Text(textField.placeholder) }
+                                                    } else {
+                                                        null
+                                                    },
+                                                    singleLine = true,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("lookup_captcha_input")
                                                 )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(strings.lookupCaptchaRefresh)
+                                            }
+
+                                            if (!hasServerCaptcha) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = onResyncApi,
+                                                        enabled = !uiState.isLoading && !uiState.isPostingBack
+                                                    ) {
+                                                        Text(strings.resyncApiAction)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) }
+                                                    ) {
+                                                        Text(strings.lookupOpenWebViewCta)
+                                                    }
+                                                }
+                                            } else if (captchaFields.isNotEmpty() && !captchaEntered) {
+                                                Text(
+                                                    text = "Enter the exact security code shown above before fetching the record.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.secondary
+                                                )
                                             }
                                         }
                                     }
                                 }
 
-                                // CAPTCHA Input Fields directly under Captcha Image
-                                captchaFields.forEach { textField ->
-                                    val currentVal = uiState.textValues[textField.name] ?: textField.value
-                                    OutlinedTextField(
-                                        value = currentVal,
-                                        onValueChange = { onTextValueChanged(textField.name, it) },
-                                        label = { Text(strings.lookupCaptchaInputHint) },
-                                        placeholder = if (textField.placeholder.isNotBlank()) {
-                                            { Text(textField.placeholder) }
-                                        } else {
-                                            null
-                                        },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("lookup_captcha_input")
-                                    )
-                                }
-
                                 // Submit / Search Buttons
                                 if (page.submitButtons.isNotEmpty()) {
+                                    val requireCaptchaBeforeSubmit = captchaFields.isNotEmpty() && !captchaEntered
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1091,17 +1255,21 @@ fun NativeLookupScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         page.submitButtons.forEachIndexed { idx, btn ->
+                                            val isResetAction = btn.label.lowercase().let { lbl ->
+                                                lbl.contains("reset") || lbl.contains("clear") || lbl.contains("back") || lbl.contains("cancel")
+                                            }
+                                            val enabled = !uiState.isPostingBack && (isResetAction || idx != 0 || !requireCaptchaBeforeSubmit)
                                             if (idx == 0) {
                                                 Button(
                                                     onClick = { onSubmitForm(btn) },
-                                                    enabled = !uiState.isPostingBack
+                                                    enabled = enabled
                                                 ) {
                                                     Text(btn.label)
                                                 }
                                             } else {
                                                 OutlinedButton(
                                                     onClick = { onSubmitForm(btn) },
-                                                    enabled = !uiState.isPostingBack
+                                                    enabled = enabled
                                                 ) {
                                                     Text(btn.label)
                                                 }

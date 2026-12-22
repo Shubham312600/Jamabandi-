@@ -676,184 +676,362 @@ export function LiveLookupScreen({
             </div>
           )}
 
-          {/* Cascading step indicator while Search By options await server postback */}
-          {page.radioGroups.length === 0 && nonCaptchaTextFields.length === 0 && page.selectFields.length > 0 && (
-            <div
-              data-testid="lookup-cascading-steps-hint"
-              className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-secondary-container)]/50 px-3.5 py-2.5 text-xs text-[var(--color-on-secondary-container)]"
-            >
-              <p className="font-semibold">Search options unlock step by step</p>
-              <p className="mt-0.5 opacity-90">
-                {sectionId === 'nakal'
-                  ? ['District', 'Tehsil', 'Village', 'Year', 'Owner / Khewat / Khasra']
-                      .map((step, idx) =>
-                        idx === Math.min(Math.max(0, page.selectFields.length - 1), 4)
-                          ? `[${step}]`
-                          : step,
-                      )
-                      .join(' → ')
-                  : 'Select a filter above to load the next options from jamabandi.nic.in.'}
-              </p>
-            </div>
-          )}
+          {/* Required steps & checklist (unlocks after Jamabandi Year) */}
+          {(() => {
+            const isMeaningful = (f?: FormSelectField): boolean => {
+              if (!f) return false;
+              const chosen = (selectValues[f.name] ?? f.selectedValue ?? '').trim();
+              if (!chosen || chosen === '-1' || chosen === '0') return false;
+              const lbl = f.options.find((o) => o.value === chosen)?.label?.trim().toLowerCase() ?? '';
+              return !lbl.startsWith('select ') && !lbl.startsWith('--select') && lbl !== 'select';
+            };
+            const findSelect = (keywords: string[]): FormSelectField | undefined =>
+              page.selectFields.find((f) => {
+                const hay = `${f.label} ${f.id} ${f.name}`.toLowerCase();
+                return keywords.some((kw) => hay.includes(kw));
+              });
+            const districtField = findSelect(['district', 'dist']) ?? page.selectFields[0];
+            const tehsilField = findSelect(['tehsil', 'teh']);
+            const villageField = findSelect(['village', 'vill', 'mauza']);
+            const yearField = findSelect(['year', 'jamabandi', 'period', 'yr']);
 
-          {/* Radio Groups */}
-          {page.radioGroups.map((grp) => {
-            const currentVal = radioValues[grp.name] ?? grp.selectedValue;
-            return (
-              <div key={grp.name} className="space-y-2">
-                <p className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
-                  {grp.label}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {grp.options.map((opt) => {
-                    const checked = currentVal === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => onSelectRadioChange(grp, opt)}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                          checked
-                            ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]'
-                            : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+            const districtDone = isMeaningful(districtField);
+            const tehsilDone = isMeaningful(tehsilField);
+            const villageDone = isMeaningful(villageField);
+            const yearDone = isMeaningful(yearField);
+            const searchByDone =
+              page.radioGroups.length > 0 &&
+              page.radioGroups.some((g) => Boolean((radioValues[g.name] ?? g.selectedValue ?? '').trim()));
+            const searchValueDone =
+              nonCaptchaTextFields.length > 0 &&
+              nonCaptchaTextFields.some((tf) => Boolean((textValues[tf.name] ?? tf.value ?? '').trim()));
+            const hasServerCaptcha = Boolean(
+              page.captchaImageDataUrl || page.captchaTextPrompt || captchaFields.length > 0,
             );
-          })}
+            const captchaChallengeLoaded = Boolean(page.captchaImageDataUrl || page.captchaTextPrompt);
+            const captchaEntered =
+              captchaFields.length > 0 &&
+              captchaFields.every((cf) => Boolean((textValues[cf.name] ?? '').trim()));
+            const labelOf = (f?: FormSelectField): string | null => {
+              if (!isMeaningful(f) || !f) return null;
+              const chosen = (selectValues[f.name] ?? f.selectedValue ?? '').trim();
+              return f.options.find((o) => o.value === chosen)?.label?.trim() || null;
+            };
 
-          {sectionId === 'nakal' && page.radioGroups.length === 0 && page.tables.length === 0 && (
-            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-variant)]/50 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
-              Search options (By Owner Name, Khewat, Khasra, Date of Mutation) appear after jamabandi.nic.in loads District, Tehsil, Village, and Jamabandi Year above.
-            </div>
-          )}
+            const steps =
+              sectionId === 'nakal'
+                ? [
+                    { label: 'District', done: districtDone },
+                    { label: 'Tehsil', done: tehsilDone },
+                    { label: 'Village', done: villageDone },
+                    { label: 'Year', done: yearDone },
+                    { label: 'Search By', done: searchByDone },
+                    { label: 'Details', done: searchValueDone },
+                    { label: 'CAPTCHA', done: captchaEntered },
+                    { label: 'Fetch', done: page.tables.length > 0 },
+                  ]
+                : [
+                    { label: 'Filters', done: page.selectFields.some((f) => isMeaningful(f)) },
+                    { label: 'Details', done: searchValueDone },
+                    { label: 'CAPTCHA', done: captchaEntered },
+                    { label: 'Fetch', done: page.tables.length > 0 },
+                  ];
+            const rawActiveIdx = steps.findIndex((s) => !s.done);
+            const activeStepIdx = rawActiveIdx < 0 ? steps.length - 1 : rawActiveIdx;
+            const requireCaptchaBeforeSubmit = captchaFields.length > 0 && !captchaEntered;
 
-          {/* Non-Captcha Text Inputs */}
-          {nonCaptchaTextFields.length > 0 && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {nonCaptchaTextFields.map((tf) => {
-                const domId = `txt_${tf.id || tf.name.replace(/[^a-zA-Z0-9]/g, '_')}`;
-                return (
-                  <div key={tf.name}>
-                    <label
-                      htmlFor={domId}
-                      className="mb-1.5 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
-                    >
-                      {tf.label}
-                    </label>
-                    <input
-                      id={domId}
-                      type="text"
-                      value={textValues[tf.name] ?? tf.value ?? ''}
-                      onChange={(e) => onTextChange(tf.name, e.target.value)}
-                      placeholder={tf.placeholder}
-                      className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
-                    />
+            return (
+              <>
+                {(sectionId === 'nakal' ||
+                  (page.radioGroups.length === 0 &&
+                    nonCaptchaTextFields.length === 0 &&
+                    page.selectFields.length > 0)) && (
+                  <div
+                    data-testid="lookup-cascading-steps-hint"
+                    className="space-y-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-secondary-container)]/50 px-3.5 py-3 text-xs text-[var(--color-on-secondary-container)]"
+                  >
+                    <p className="font-semibold">Required steps (unlocks after Jamabandi Year)</p>
+                    <p className="opacity-95">
+                      {steps
+                        .map((step, idx) =>
+                          step.done ? `✓ ${step.label}` : idx === activeStepIdx ? `[${step.label}]` : step.label,
+                        )
+                        .join(' → ')}
+                    </p>
+                    {sectionId === 'nakal' && (
+                      <div className="space-y-1 border-t border-[var(--color-outline-variant)] pt-2">
+                        {[
+                          { label: 'District *', ok: districtDone, status: labelOf(districtField) ?? 'Required' },
+                          {
+                            label: 'Tehsil *',
+                            ok: tehsilDone,
+                            status: labelOf(tehsilField) ?? (districtDone ? 'Waiting from portal' : 'Select District first'),
+                          },
+                          {
+                            label: 'Village *',
+                            ok: villageDone,
+                            status: labelOf(villageField) ?? (tehsilDone ? 'Waiting from portal' : 'Select Tehsil first'),
+                          },
+                          {
+                            label: 'Jamabandi Year *',
+                            ok: yearDone,
+                            status: labelOf(yearField) ?? (villageDone ? 'Waiting from portal' : 'Select Village first'),
+                          },
+                          {
+                            label: 'Search By *',
+                            ok: searchByDone,
+                            status: searchByDone ? 'Selected' : 'Owner / Khewat / Khasra / Date',
+                          },
+                          {
+                            label: 'Search Value *',
+                            ok: searchValueDone,
+                            status: searchValueDone ? 'Entered' : 'Enter matching name or number',
+                          },
+                          {
+                            label: 'CAPTCHA Code *',
+                            ok: captchaEntered,
+                            status: captchaEntered
+                              ? 'Entered'
+                              : captchaChallengeLoaded
+                                ? 'Type code below'
+                                : 'Loads after Year / Search By',
+                          },
+                        ].map((item) => (
+                          <div key={item.label} className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-medium">{item.label}</span>
+                            <span
+                              className={
+                                item.ok
+                                  ? 'font-semibold text-[var(--color-primary)]'
+                                  : 'opacity-80'
+                              }
+                            >
+                              {item.ok ? `✓ ${item.status}` : item.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Captcha Box & Captcha Input */}
-          {(page.captchaImageDataUrl || page.captchaTextPrompt || captchaFields.length > 0) && (
-            <div className="space-y-3 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
-                  {strings.lookupCaptchaTitle}
-                </span>
-                <span className="text-xs font-semibold text-[var(--color-secondary)]">
-                  {strings.sessionStatusCaptcha}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                {page.captchaImageDataUrl ? (
-                  <img
-                    src={page.captchaImageDataUrl}
-                    alt={strings.lookupCaptchaTitle}
-                    data-testid="lookup-captcha-img"
-                    className="h-12 rounded-lg border border-[var(--color-outline)] bg-white p-1"
-                  />
-                ) : page.captchaTextPrompt ? (
-                  <div className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3.5 py-2 font-mono text-sm font-bold tracking-wider text-[var(--color-primary)]">
-                    {page.captchaTextPrompt}
-                  </div>
-                ) : (
-                  <span className="text-xs text-[var(--color-on-surface-variant)]">
-                    {strings.lookupCaptchaUnavailable}
-                  </span>
                 )}
 
-                <button
-                  type="button"
-                  data-testid="lookup-refresh-captcha-btn"
-                  onClick={onRefreshCaptcha}
-                  disabled={isPostingBack}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>{strings.lookupCaptchaRefresh}</span>
-                </button>
-              </div>
+                {/* Radio Groups */}
+                {page.radioGroups.map((grp) => {
+                  const currentVal = radioValues[grp.name] ?? grp.selectedValue;
+                  return (
+                    <div key={grp.name} className="space-y-2">
+                      <p className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
+                        {grp.label}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {grp.options.map((opt) => {
+                          const checked = currentVal === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => onSelectRadioChange(grp, opt)}
+                              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                                checked
+                                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]'
+                                  : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
 
-              {captchaFields.map((cf, idx) => {
-                const capDomId = `lookup-captcha-input-${idx}`;
-                return (
-                  <div key={cf.name} className="max-w-sm">
-                    <label
-                      htmlFor={capDomId}
-                      className="mb-1 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
-                    >
-                      {strings.lookupCaptchaInputHint}
-                    </label>
-                    <input
-                      id={capDomId}
-                      data-testid={idx === 0 ? 'lookup-captcha-input' : `lookup-captcha-input-${idx}`}
-                      type="text"
-                      value={textValues[cf.name] ?? ''}
-                      onChange={(e) => onTextChange(cf.name, e.target.value)}
-                      placeholder={cf.placeholder}
-                      className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-sm font-semibold tracking-widest text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
-                    />
+                {sectionId === 'nakal' && page.radioGroups.length === 0 && page.tables.length === 0 && (
+                  <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-variant)]/50 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+                    Search options (By Owner Name, Khewat, Khasra, Date of Mutation) appear after jamabandi.nic.in loads District, Tehsil, Village, and Jamabandi Year above.
                   </div>
-                );
-              })}
-            </div>
-          )}
+                )}
 
-          {/* Submit Buttons */}
-          {page.submitButtons.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              {page.submitButtons.map((btn, idx) => (
-                <button
-                  key={`${btn.name}-${btn.label}-${idx}`}
-                  type="button"
-                  data-testid={`lookup-submit-${idx}`}
-                  disabled={isPostingBack || isSnapshotMode}
-                  onClick={() => onSubmitForm(btn)}
-                  className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition-opacity disabled:opacity-50 ${
-                    idx === 0
-                      ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:opacity-95'
-                      : 'border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
-                  }`}
-                >
-                  {btn.label}
-                </button>
-              ))}
-              {isSnapshotMode && (
-                <span className="text-xs font-medium text-[var(--color-secondary)]">
-                  {strings.resilienceSnapshotBadge}
-                </span>
-              )}
-            </div>
-          )}
+                {/* Non-Captcha Text Inputs */}
+                {nonCaptchaTextFields.length > 0 && (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {nonCaptchaTextFields.map((tf) => {
+                      const domId = `txt_${tf.id || tf.name.replace(/[^a-zA-Z0-9]/g, '_')}`;
+                      return (
+                        <div key={tf.name}>
+                          <label
+                            htmlFor={domId}
+                            className="mb-1.5 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
+                          >
+                            {tf.label}
+                          </label>
+                          <input
+                            id={domId}
+                            type="text"
+                            value={textValues[tf.name] ?? tf.value ?? ''}
+                            onChange={(e) => onTextChange(tf.name, e.target.value)}
+                            placeholder={tf.placeholder}
+                            className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Dedicated Manual CAPTCHA Verification Card (always visible after Jamabandi Year for Nakal) */}
+                {(hasServerCaptcha || sectionId === 'nakal') && (
+                  <div
+                    data-testid="lookup-captcha-section"
+                    className="space-y-3 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--color-on-surface)]">
+                        {strings.lookupCaptchaTitle} *
+                      </span>
+                      <span
+                        className={`text-xs font-semibold ${
+                          captchaChallengeLoaded
+                            ? 'text-[var(--color-primary)]'
+                            : 'text-[var(--color-secondary)]'
+                        }`}
+                      >
+                        {captchaChallengeLoaded
+                          ? 'Live from portal'
+                          : errorMessage
+                            ? 'Connection error'
+                            : !yearDone
+                              ? 'After Jamabandi Year'
+                              : 'Pending from portal'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      {page.captchaImageDataUrl ? (
+                        <img
+                          src={page.captchaImageDataUrl}
+                          alt={strings.lookupCaptchaTitle}
+                          data-testid="lookup-captcha-img"
+                          className="h-12 rounded-lg border border-[var(--color-outline)] bg-white p-1"
+                        />
+                      ) : page.captchaTextPrompt ? (
+                        <div className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3.5 py-2 font-mono text-sm font-bold tracking-wider text-[var(--color-primary)]">
+                          {page.captchaTextPrompt}
+                        </div>
+                      ) : (
+                        <p className="flex-1 rounded-lg border border-[var(--color-outline-variant)] bg-[var(--color-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+                          {errorMessage
+                            ? 'Live CAPTCHA could not load from jamabandi.nic.in. Tap Retry or complete CAPTCHA in the Web Portal.'
+                            : !yearDone
+                              ? 'Select District, Tehsil, Village, and Jamabandi Year above to unlock the required Search By options and official CAPTCHA challenge.'
+                              : 'Waiting for the official CAPTCHA challenge from jamabandi.nic.in. Choose a Search By option or tap Load / Refresh Captcha.'}
+                        </p>
+                      )}
+
+                      <button
+                        type="button"
+                        data-testid="lookup-refresh-captcha-btn"
+                        onClick={() => (hasServerCaptcha ? onRefreshCaptcha() : onReloadPage())}
+                        disabled={isLoading || isPostingBack}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>{hasServerCaptcha ? strings.lookupCaptchaRefresh : 'Load Captcha'}</span>
+                      </button>
+                    </div>
+
+                    {captchaFields.map((cf, idx) => {
+                      const capDomId = `lookup-captcha-input-${idx}`;
+                      return (
+                        <div key={cf.name} className="max-w-sm">
+                          <label
+                            htmlFor={capDomId}
+                            className="mb-1 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
+                          >
+                            {strings.lookupCaptchaInputHint} *
+                          </label>
+                          <input
+                            id={capDomId}
+                            data-testid={idx === 0 ? 'lookup-captcha-input' : `lookup-captcha-input-${idx}`}
+                            type="text"
+                            value={textValues[cf.name] ?? ''}
+                            onChange={(e) => onTextChange(cf.name, e.target.value)}
+                            placeholder={cf.placeholder}
+                            className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-sm font-semibold tracking-widest text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
+                          />
+                        </div>
+                      );
+                    })}
+
+                    {!hasServerCaptcha ? (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={onResyncApi}
+                          disabled={isLoading || isPostingBack}
+                          className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+                        >
+                          {strings.resyncApiAction}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenInWebPortal(targetUrl, sectionId)}
+                          className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+                        >
+                          {strings.lookupOpenWebViewCta}
+                        </button>
+                      </div>
+                    ) : (
+                      requireCaptchaBeforeSubmit && (
+                        <p className="text-[11px] font-medium text-[var(--color-secondary)]">
+                          Enter the exact security code shown above before fetching the record.
+                        </p>
+                      )
+                    )}
+                  </div>
+                )}
+
+                {/* Submit Buttons */}
+                {page.submitButtons.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {page.submitButtons.map((btn, idx) => {
+                      const lowerLbl = btn.label.toLowerCase();
+                      const isResetAction =
+                        lowerLbl.includes('reset') ||
+                        lowerLbl.includes('clear') ||
+                        lowerLbl.includes('back') ||
+                        lowerLbl.includes('cancel');
+                      const isDisabled =
+                        isPostingBack ||
+                        isSnapshotMode ||
+                        (!isResetAction && idx === 0 && requireCaptchaBeforeSubmit);
+                      return (
+                        <button
+                          key={`${btn.name}-${btn.label}-${idx}`}
+                          type="button"
+                          data-testid={`lookup-submit-${idx}`}
+                          disabled={isDisabled}
+                          onClick={() => onSubmitForm(btn)}
+                          className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition-opacity disabled:opacity-50 ${
+                            idx === 0
+                              ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:opacity-95'
+                              : 'border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+                          }`}
+                        >
+                          {btn.label}
+                        </button>
+                      );
+                    })}
+                    {isSnapshotMode && (
+                      <span className="text-xs font-medium text-[var(--color-secondary)]">
+                        {strings.resilienceSnapshotBadge}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
