@@ -365,7 +365,8 @@ fun FetcherConnectionCard(
     onResync: () -> Unit,
     onClearCache: () -> Unit,
     onResetSession: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    errorActions: (@Composable () -> Unit)? = null
 ) {
     var detailsExpanded by remember { mutableStateOf(false) }
     val accent = toneAccent(tone)
@@ -471,11 +472,13 @@ fun FetcherConnectionCard(
                         text = explanation,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = if (tone == FetcherHealthTone.ERROR) 5 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+
+            errorActions?.invoke()
 
             // Compact expandable safe Session Info Row (no raw cookies/tokens)
             Surface(

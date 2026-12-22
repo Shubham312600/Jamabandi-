@@ -442,4 +442,14 @@ class ExampleUnitTest {
 
         assertTrue(page.submitButtons.any { it.isPostBackLink && it.label == "Search by Owner" })
     }
+
+    @Test
+    fun portalSelectPickerJs_handlesBypassMutationAndTrustChecks() {
+        val js = com.example.ui.screens.PORTAL_SELECT_PICKER_JS
+        assertTrue(js.contains("bypassSelect"))
+        assertTrue(js.contains("ev.isTrusted===false"))
+        assertTrue(js.contains("getMissingParents"))
+        assertTrue(js.contains("liveNow.form"))
+        assertTrue(js.contains("setAttribute('selected','selected')"))
+    }
 }

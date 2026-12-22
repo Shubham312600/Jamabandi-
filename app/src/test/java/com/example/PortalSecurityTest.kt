@@ -454,4 +454,54 @@ class PortalSecurityTest {
         assertFalse(report.overallOk)
         assertEquals(PortalErrorCode.UNSAFE_DESTINATION, report.primaryErrorCode)
     }
+
+    @Test
+    fun submitPostBack_retriesOnceOnResetOnlyWhenReadOnlyLookupIsTrue() = runTest {
+        val baseUrl = "https://jamabandi.nic.in/land%20records/NakalRecord.aspx"
+        val validPage = AspNetPortalClient.parseDocumentToPage(
+            Jsoup.parse(
+                """<html><body><form method="post" action="NakalRecord.aspx"><input type="hidden" name="__VIEWSTATE" value="VS1"/></form></body></html>""",
+                baseUrl
+            ),
+            baseUrl,
+            fetchCaptchaImage = false
+        )
+
+        val attempts = AtomicInteger(0)
+        val connectionHeaders = mutableListOf<String?>()
+        AspNetPortalClient.transportOverrideForTesting = object : PortalHttpTransport {
+            override suspend fun execute(
+                method: String,
+                url: String,
+                headers: Map<String, String>,
+                formPairs: List<Pair<String, String>>?
+            ): RawPortalHttpResponse {
+                connectionHeaders.add(headers["Connection"])
+                return if (attempts.incrementAndGet() == 1) {
+                    throw IOException("Connection reset by peer")
+                } else {
+                    RawPortalHttpResponse(
+                        200,
+                        null,
+                        """<html><head><title>Updated</title></head><body><form><input type="hidden" name="__VIEWSTATE" value="VS2"/><select name="ddlVillage"><option value="1">Palwal</option><option value="2">Hodal</option></select></form></body></html>""",
+                        baseUrl
+                    )
+                }
+            }
+        }
+
+        val result = AspNetPortalClient.submitPostBack(
+            page = validPage,
+            eventTarget = "ddlTehsil",
+            eventArgument = "",
+            selectValues = emptyMap(),
+            radioValues = emptyMap(),
+            textValues = emptyMap(),
+            allowSafeLookupRetry = true
+        )
+        assertTrue(result.isSuccess)
+        assertEquals(2, attempts.get())
+        assertEquals(listOf("close", "close"), connectionHeaders)
+        assertEquals(2, result.getOrNull()?.selectFields?.firstOrNull()?.options?.size)
+    }
 }

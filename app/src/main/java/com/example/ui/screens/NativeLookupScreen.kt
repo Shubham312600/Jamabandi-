@@ -150,7 +150,7 @@ fun NativeLookupScreen(
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var pickerField by remember { mutableStateOf<FormSelectField?>(null) }
+    var pickerFieldName by remember { mutableStateOf<String?>(null) }
 
     val importDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -196,25 +196,28 @@ fun NativeLookupScreen(
         }
     }
 
-    pickerField?.let { activeField ->
+    val activePickerField = pickerFieldName?.let { name ->
+        uiState.page?.selectFields?.firstOrNull { it.name == name }
+    }
+    activePickerField?.let { activeField ->
         SearchableOptionPickerDialog(
             title = activeField.label,
             options = activeField.options,
             selectedValue = uiState.selectValues[activeField.name] ?: activeField.selectedValue,
             searchHint = strings.searchRecordsPlaceholder,
             cancelLabel = strings.cancelLabel,
-            onDismiss = { pickerField = null },
+            onDismiss = { pickerFieldName = null },
             onRefresh = {
-                pickerField = null
+                pickerFieldName = null
                 onReloadPage()
             },
             onOpenInWebView = {
-                pickerField = null
+                pickerFieldName = null
                 val targetUrl = uiState.page?.currentUrl?.takeIf { it.isNotBlank() } ?: uiState.targetUrl
                 onOpenInWebView(targetUrl, uiState.section)
             },
             onSelect = { opt ->
-                pickerField = null
+                pickerFieldName = null
                 onSelectDropdownOption(activeField, opt.value)
             }
         )
@@ -712,48 +715,46 @@ fun NativeLookupScreen(
                         strings = strings,
                         onResync = onResyncApi,
                         onClearCache = onClearDropdownCache,
-                        onResetSession = onResetSessionToken
+                        onResetSession = onResetSessionToken,
+                        errorActions = if (!uiState.errorMessage.isNullOrBlank()) {
+                            {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TextButton(onClick = onResyncApi) {
+                                        Text(strings.resyncApiAction)
+                                    }
+                                    TextButton(onClick = onReloadPage) {
+                                        Text(strings.retryConnection)
+                                    }
+                                    TextButton(
+                                        onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) }
+                                    ) {
+                                        Text(strings.lookupOpenWebViewCta)
+                                    }
+                                }
+                            }
+                        } else null
                     )
                 }
 
-                // Server Alert / Validation Notice
-                if (!page.serverNotice.isNullOrBlank() || !uiState.errorMessage.isNullOrBlank()) {
+                // Server Alert / Validation Notice (distinct from connection error card above)
+                if (!page.serverNotice.isNullOrBlank() && page.serverNotice != uiState.errorMessage) {
                     item {
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
+                            Text(
+                                text = page.serverNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = uiState.errorMessage ?: page.serverNotice.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                if (!uiState.errorMessage.isNullOrBlank()) {
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        TextButton(onClick = onResyncApi) {
-                                            Text(strings.resyncApiAction)
-                                        }
-                                        TextButton(onClick = onReloadPage) {
-                                            Text(strings.retryConnection)
-                                        }
-                                        TextButton(
-                                            onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) }
-                                        ) {
-                                            Text(strings.lookupOpenWebViewCta)
-                                        }
-                                    }
-                                }
-                            }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
                         }
                     }
                 }
@@ -792,6 +793,7 @@ fun NativeLookupScreen(
                                     val selectedLabel = selectField.options
                                         .firstOrNull { it.value == selectedVal }
                                         ?.label
+                                        ?.takeIf { it.isNotBlank() }
                                         ?: strings.lookupSelectPlaceholder
                                     val fieldHay = "${selectField.label} ${selectField.id} ${selectField.name}".lowercase()
                                     val fieldIcon = when {
@@ -807,7 +809,7 @@ fun NativeLookupScreen(
                                         selectedLabel = selectedLabel,
                                         enabled = !uiState.isLoading && !uiState.isPostingBack,
                                         leadingIcon = fieldIcon,
-                                        onClick = { pickerField = selectField }
+                                        onClick = { pickerFieldName = selectField.name }
                                     )
                                 }
 

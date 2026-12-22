@@ -1048,7 +1048,8 @@ object AspNetPortalClient {
         postUrl: String,
         refererUrl: String,
         formPairs: List<Pair<String, String>>,
-        httpClient: OkHttpClient = client
+        httpClient: OkHttpClient = client,
+        allowSafeLookupRetry: Boolean = false
     ): Pair<String, String> {
         val validatedPost = PortalUrlPolicy.validatePortalUrl(postUrl)
             ?: run {
@@ -1070,132 +1071,136 @@ object AspNetPortalClient {
         formPairs.forEach { (k, v) -> formBuilder.add(k, v) }
         val body = formBuilder.build()
 
-        var hopUrl = pinnedPost
-        var method = "POST"
-        var includeOriginHeaders = true
-        val visited = hashSetOf<String>()
-        var redirects = 0
-        var postTransmitted = false
+        val maxAttempts = if (allowSafeLookupRetry) 2 else 1
+        var lastError: Exception? = null
 
-        try {
-            while (true) {
-                if (!visited.add("$method|$hopUrl")) {
-                    throw IllegalStateException("Redirect loop detected.")
-                }
-                val headers = linkedMapOf(
-                    "User-Agent" to DESKTOP_USER_AGENT,
-                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language" to "en-IN,en;q=0.9,hi;q=0.8",
-                    "Cache-Control" to "no-cache"
-                )
-                if (includeOriginHeaders) {
-                    headers["Referer"] = pinnedReferer
-                    if (method == "POST") {
-                        headers["Origin"] = originHeader
-                    }
-                }
-                if (method == "GET") {
-                    headers["Upgrade-Insecure-Requests"] = "1"
-                }
+        for (attempt in 0 until maxAttempts) {
+            if (attempt > 0) {
+                runCatching { httpClient.connectionPool.evictAll() }
+                delay(250)
+            }
+            var hopUrl = pinnedPost
+            var method = "POST"
+            var includeOriginHeaders = true
+            val visited = hashSetOf<String>()
+            var redirects = 0
+            var postTransmitted = false
 
-                if (method == "POST") {
-                    postTransmitted = true
-                }
-                val transport = transportOverrideForTesting
-                val (code, location, bodyText, respUrl) = if (transport != null) {
-                    val outgoingPairs = if (method == "POST") formPairs else null
-                    val raw = transport.execute(method, hopUrl, headers, outgoingPairs)
-                    if (raw.setCookies.isNotEmpty()) {
-                        cookieJar.saveRawSetCookies(raw.finalUrl, raw.setCookies)
+            try {
+                while (true) {
+                    if (!visited.add("$method|$hopUrl")) {
+                        throw IllegalStateException("Redirect loop detected.")
                     }
-                    Quad(raw.code, raw.location, raw.body, raw.finalUrl)
-                } else {
-                    val reqBuilder = Request.Builder().url(hopUrl)
-                    headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                    val headers = linkedMapOf(
+                        "User-Agent" to DESKTOP_USER_AGENT,
+                        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language" to "en-IN,en;q=0.9,hi;q=0.8",
+                        "Cache-Control" to "no-cache",
+                        // Prevent IIS from returning a half-closed pooled keep-alive socket between cascading taps
+                        "Connection" to "close"
+                    )
+                    if (includeOriginHeaders) {
+                        headers["Referer"] = pinnedReferer
+                        if (method == "POST") {
+                            headers["Origin"] = originHeader
+                        }
+                    }
+                    if (method == "GET") {
+                        headers["Upgrade-Insecure-Requests"] = "1"
+                    }
+
                     if (method == "POST") {
-                        reqBuilder.post(body)
+                        postTransmitted = true
+                    }
+                    val transport = transportOverrideForTesting
+                    val (code, location, bodyText, respUrl) = if (transport != null) {
+                        val outgoingPairs = if (method == "POST") formPairs else null
+                        val raw = transport.execute(method, hopUrl, headers, outgoingPairs)
+                        if (raw.setCookies.isNotEmpty()) {
+                            cookieJar.saveRawSetCookies(raw.finalUrl, raw.setCookies)
+                        }
+                        Quad(raw.code, raw.location, raw.body, raw.finalUrl)
                     } else {
-                        reqBuilder.get()
-                    }
-                    httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
-                        val status = response.code
-                        val loc = response.header("Location")
-                        val resolvedRespUrl = response.request.url.toString()
-                        val text = if (status in 200..299) {
-                            response.body?.string() ?: error("Empty response from server")
+                        val reqBuilder = Request.Builder().url(hopUrl)
+                        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                        if (method == "POST") {
+                            reqBuilder.post(body)
                         } else {
-                            ""
+                            reqBuilder.get()
                         }
-                        Quad(status, loc, text, resolvedRespUrl)
+                        httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
+                            val status = response.code
+                            val loc = response.header("Location")
+                            val resolvedRespUrl = response.request.url.toString()
+                            val text = if (status in 200..299) {
+                                response.body?.string() ?: error("Empty response from server")
+                            } else {
+                                ""
+                            }
+                            Quad(status, loc, text, resolvedRespUrl)
+                        }
                     }
-                }
 
-                if (code in 300..399 && !location.isNullOrBlank()) {
-                    if (redirects >= 5) {
-                        throw IllegalStateException("Too many redirects ($redirects)")
+                    if (code in 300..399 && !location.isNullOrBlank()) {
+                        if (redirects >= 5) {
+                            throw IllegalStateException("Too many redirects ($redirects)")
+                        }
+                        val nextRaw = PortalUrlPolicy.resolveRelativeUrl(respUrl, location)
+                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
+                            ?: run {
+                                recordDiagnostic(
+                                    stage = "post_redirect",
+                                    rawUrl = nextRaw,
+                                    hostPolicyAllowed = false,
+                                    httpStatus = code,
+                                    errorCategory = PortalErrorCode.REDIRECT_REJECTED.name,
+                                    postOutcomeCertainty = if (postTransmitted) "UNCERTAIN" else "NOT_SENT"
+                                )
+                                throw IllegalStateException("Redirect rejected: unapproved host or HTTP downgrade.")
+                            }
+                        val sameOrigin = PortalUrlPolicy.isSameOrigin(hopUrl, nextSafe)
+                        if (code == 307 || code == 308) {
+                            // Never replay a POST body across origin changes
+                            if (!sameOrigin && method == "POST") {
+                                throw IllegalStateException("Redirect rejected: cross-origin POST replay blocked.")
+                            }
+                        } else if (code == 301 || code == 302 || code == 303) {
+                            method = "GET"
+                            if (!sameOrigin) {
+                                includeOriginHeaders = false
+                            }
+                        }
+                        redirects++
+                        hopUrl = nextSafe
+                        continue
                     }
-                    val nextRaw = PortalUrlPolicy.resolveRelativeUrl(respUrl, location)
-                    val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
-                        ?: run {
-                            recordDiagnostic(
-                                stage = "post_redirect",
-                                rawUrl = nextRaw,
-                                hostPolicyAllowed = false,
-                                httpStatus = code,
-                                errorCategory = PortalErrorCode.REDIRECT_REJECTED.name,
-                                postOutcomeCertainty = if (postTransmitted) "UNCERTAIN" else "NOT_SENT"
-                            )
-                            throw IllegalStateException("Redirect rejected: unapproved host or HTTP downgrade.")
+                    if (code !in 200..299) {
+                        if (code in 400..499) throw NonRetryableHttpException(code)
+                        if (allowSafeLookupRetry && attempt + 1 < maxAttempts && redirects == 0 && (code == 502 || code == 503 || code == 504)) {
+                            lastError = IllegalStateException("HTTP $code")
+                            break
                         }
-                    val sameOrigin = PortalUrlPolicy.isSameOrigin(hopUrl, nextSafe)
-                    if (code == 307 || code == 308) {
-                        // Never replay a POST body across origin changes
-                        if (!sameOrigin && method == "POST") {
-                            throw IllegalStateException("Redirect rejected: cross-origin POST replay blocked.")
+                        if (allowSafeLookupRetry) {
+                            throw NonRetryableHttpException(code)
                         }
-                    } else if (code == 301 || code == 302 || code == 303) {
-                        method = "GET"
-                        if (!sameOrigin) {
-                            includeOriginHeaders = false
-                        }
+                        throw UncertainPostOutcomeException(UNCERTAIN_POST_MESSAGE, IllegalStateException("HTTP $code"))
                     }
-                    redirects++
-                    hopUrl = nextSafe
-                    continue
+                    recordDiagnostic(
+                        stage = "post_complete",
+                        rawUrl = respUrl,
+                        hostPolicyAllowed = true,
+                        httpStatus = code,
+                        postOutcomeCertainty = "CONFIRMED_OK"
+                    )
+                    return bodyText to respUrl
                 }
-                if (code !in 200..299) {
-                    if (code in 400..499) throw NonRetryableHttpException(code)
-                    throw UncertainPostOutcomeException(UNCERTAIN_POST_MESSAGE, IllegalStateException("HTTP $code"))
-                }
-                recordDiagnostic(
-                    stage = "post_complete",
-                    rawUrl = respUrl,
-                    hostPolicyAllowed = true,
-                    httpStatus = code,
-                    postOutcomeCertainty = "CONFIRMED_OK"
-                )
-                return bodyText to respUrl
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: UnsafePortalDestinationException) {
-            throw e
-        } catch (e: NonRetryableHttpException) {
-            throw e
-        } catch (e: UncertainPostOutcomeException) {
-            recordDiagnostic(
-                stage = "post_uncertain",
-                rawUrl = hopUrl,
-                hostPolicyAllowed = true,
-                errorCategory = PortalErrorCode.SUBMISSION_UNCERTAIN.name,
-                postOutcomeCertainty = "UNCERTAIN"
-            )
-            throw e
-        } catch (e: Exception) {
-            if (e.message?.contains("Redirect", ignoreCase = true) == true) {
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: UnsafePortalDestinationException) {
                 throw e
-            }
-            if (postTransmitted) {
+            } catch (e: NonRetryableHttpException) {
+                throw e
+            } catch (e: UncertainPostOutcomeException) {
                 recordDiagnostic(
                     stage = "post_uncertain",
                     rawUrl = hopUrl,
@@ -1203,10 +1208,33 @@ object AspNetPortalClient {
                     errorCategory = PortalErrorCode.SUBMISSION_UNCERTAIN.name,
                     postOutcomeCertainty = "UNCERTAIN"
                 )
-                throw UncertainPostOutcomeException(UNCERTAIN_POST_MESSAGE, e)
+                throw e
+            } catch (e: Exception) {
+                if (e.message?.contains("Redirect", ignoreCase = true) == true) {
+                    throw e
+                }
+                val canRetryLookup = allowSafeLookupRetry &&
+                    attempt + 1 < maxAttempts &&
+                    redirects == 0 &&
+                    (isTransientGetResetError(e) || e is SocketTimeoutException || e is IOException)
+                if (canRetryLookup) {
+                    lastError = e
+                    continue
+                }
+                if (postTransmitted && !allowSafeLookupRetry) {
+                    recordDiagnostic(
+                        stage = "post_uncertain",
+                        rawUrl = hopUrl,
+                        hostPolicyAllowed = true,
+                        errorCategory = PortalErrorCode.SUBMISSION_UNCERTAIN.name,
+                        postOutcomeCertainty = "UNCERTAIN"
+                    )
+                    throw UncertainPostOutcomeException(UNCERTAIN_POST_MESSAGE, e)
+                }
+                throw e
             }
-            throw e
         }
+        throw (lastError ?: IllegalStateException("Network error"))
     }
 
     private inline fun <T> runPortalCatching(block: () -> T): Result<T> {
@@ -1458,7 +1486,8 @@ object AspNetPortalClient {
         textValues: Map<String, String>,
         submitButton: FormSubmitButton? = null,
         fetchCaptchaImage: Boolean = false,
-        sourceModuleUrl: String = page.currentUrl
+        sourceModuleUrl: String = page.currentUrl,
+        allowSafeLookupRetry: Boolean = false
     ): Result<NativePortalPage> = withContext(Dispatchers.IO) {
         val canonicalUrl = if (PortalSection.isErrorPageUrl(sourceModuleUrl)) {
             PortalSection.NAKAL.defaultUrl
@@ -1519,12 +1548,13 @@ object AspNetPortalClient {
                     }
                 val refererUrl = if (PortalSection.isErrorPageUrl(page.currentUrl)) canonicalUrl else page.currentUrl
 
-                // Execute POST strictly once; never automatically replay a POST after an error page or uncertain outcome.
+                // Default path executes POST strictly once; read-only cascading dropdown/radio lookups may opt into 1 fresh-socket retry.
                 val (html, finalUrl) = executePostWithFallback(
                     postUrl = postUrl,
                     refererUrl = refererUrl,
                     formPairs = formPairs,
-                    httpClient = httpClient
+                    httpClient = httpClient,
+                    allowSafeLookupRetry = allowSafeLookupRetry
                 )
                 val doc = Jsoup.parse(html, finalUrl)
 

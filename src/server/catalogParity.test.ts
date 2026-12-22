@@ -169,16 +169,16 @@ test('every Kotlin strings.<prop> reference is defined in AppStrings, EnglishStr
   const appStringsPath = path.resolve(process.cwd(), 'app/src/main/java/com/example/i18n/AppStrings.kt');
   const src = fs.readFileSync(appStringsPath, 'utf8');
 
-  const clsMatch = src.match(/data class AppStrings\(([\s\S]*?)\n\)/);
-  assert.ok(clsMatch, 'Could not locate data class AppStrings');
+  const clsMatch = src.match(/(?:data )?class AppStrings\([\s\S]*?\{([\s\S]*?)\n\}/);
+  assert.ok(clsMatch, 'Could not locate class AppStrings');
   const declared = [...clsMatch[1].matchAll(/\bval\s+(\w+)\s*:/g)].map((m) => m[1]);
   const declaredSet = new Set(declared);
 
-  const enMatch = src.match(/private val EnglishStrings = AppStrings\(([\s\S]*?)\n\)/);
-  const hiMatch = src.match(/private val HindiStrings = AppStrings\(([\s\S]*?)\n\)/);
+  const enMatch = src.match(/private val EnglishStrings = AppStrings\([\s\S]*?buildMap<String,\s*Any>\s*\{([\s\S]*?)\n\s*\}\n\)/);
+  const hiMatch = src.match(/private val HindiStrings = AppStrings\([\s\S]*?buildMap<String,\s*Any>\s*\{([\s\S]*?)\n\s*\}\n\)/);
   assert.ok(enMatch && hiMatch, 'EnglishStrings and HindiStrings must both exist');
-  const enKeys = new Set([...enMatch[1].matchAll(/^\s*(\w+)\s*=/gm)].map((m) => m[1]));
-  const hiKeys = new Set([...hiMatch[1].matchAll(/^\s*(\w+)\s*=/gm)].map((m) => m[1]));
+  const enKeys = new Set([...enMatch[1].matchAll(/\bput\(\s*"(\w+)"/g)].map((m) => m[1]));
+  const hiKeys = new Set([...hiMatch[1].matchAll(/\bput\(\s*"(\w+)"/g)].map((m) => m[1]));
 
   for (const prop of declared) {
     assert.ok(enKeys.has(prop), `EnglishStrings missing property ${prop}`);

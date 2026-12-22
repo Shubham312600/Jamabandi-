@@ -147,7 +147,16 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
   var CHUNK=150;
   var touchStartX=0,touchStartY=0,touchMoved=false;
   var cleanupActive=null;
+  var bypassSelect=null;
+  function isPlaceholderOpt(opt){
+    if(!opt)return true;
+    var v=(opt.value||'').trim().toLowerCase();
+    var t=(opt.text||'').replace(/\s+/g,' ').trim().toLowerCase();
+    if(!v||v==='-1'||v==='0'||v==='00'||v==='--'||v==='select')return true;
+    return t.indexOf('--select')===0||t.indexOf('-- select')===0||t.indexOf('select ')===0||t.indexOf('please select')===0||t.indexOf('choose ')===0||t==='select'||t==='--';
+  }
   function getLabel(sel){
+    if(!sel)return 'Select Option';
     if(sel.id){
       var esc=sel.id.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
       var lb=document.querySelector('label[for="'+esc+'"]');
@@ -162,6 +171,25 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     }
     var raw=(sel.getAttribute('aria-label')||sel.name||'Select Option').split('$').pop().split('_').pop().replace(/^ddl/,'');
     return raw.replace(/([a-z])([A-Z])/g,'$1 $2').trim()||'Select Option';
+  }
+  function getMissingParents(sel){
+    var missing=[];
+    try{
+      var scope=(sel&&sel.form)||document;
+      var all=scope.querySelectorAll('select');
+      for(var i=0;i<all.length;i++){
+        var s=all[i];
+        if(s===sel)break;
+        if(s.disabled)continue;
+        var st=window.getComputedStyle?window.getComputedStyle(s):null;
+        if(st&&(st.display==='none'||st.visibility==='hidden'))continue;
+        var lbl=getLabel(s);
+        if(/lang|भाषा/i.test(lbl+' '+(s.name||'')+' '+(s.id||'')))continue;
+        var cur=s.options&&s.selectedIndex>=0?s.options[s.selectedIndex]:null;
+        if(isPlaceholderOpt(cur)){missing.push(lbl);}
+      }
+    }catch(e){}
+    return missing;
   }
   function isAsyncBusy(){
     try{
@@ -293,12 +321,24 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
             var target=getLiveSelect();
             var prev=target.selectedIndex;
             closeOverlay();
+            try{if(typeof target.focus==='function')target.focus({preventScroll:true});}catch(e){}
             target.selectedIndex=idx;
             target.value=val;
+            try{
+              if(prev>=0&&prev<target.options.length&&prev!==idx){
+                target.options[prev].removeAttribute('selected');
+                target.options[prev].selected=false;
+              }
+              if(idx>=0&&idx<target.options.length){
+                target.options[idx].setAttribute('selected','selected');
+                target.options[idx].selected=true;
+              }
+            }catch(e){}
             if(prev!==idx){
-              target.dispatchEvent(new Event('input',{bubbles:true}));
-              target.dispatchEvent(new Event('change',{bubbles:true}));
+              try{target.dispatchEvent(new Event('input',{bubbles:true,cancelable:true}));}catch(e){}
+              try{target.dispatchEvent(new Event('change',{bubbles:true,cancelable:true}));}catch(e){}
             }
+            try{if(typeof target.blur==='function')target.blur();}catch(e){}
           };
         })(it.i,it.v);
         frag.appendChild(row);
@@ -322,10 +362,15 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
         var info=document.createElement('div');
         info.style.cssText='margin:8px 2px 4px;padding:12px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-size:13px;line-height:1.45;';
         var busy=isAsyncBusy();
+        var missing=getMissingParents(live);
         var msg=document.createElement('div');
-        msg.textContent=busy
-          ?'Loading options from jamabandi.nic.in\u2026 Please wait.'
-          :'Only the placeholder option is currently loaded. Wait for the portal to finish updating, tap Refresh, or check that District, Tehsil, Village, Year, and Search By are selected.';
+        if(busy){
+          msg.textContent='Loading options from jamabandi.nic.in\u2026 Please wait.';
+        }else if(missing.length){
+          msg.textContent='Only the placeholder option is loaded because '+missing.join(', ')+' is not selected yet. Select that field first, then tap Refresh.';
+        }else{
+          msg.textContent='Only the placeholder option is currently loaded in the page DOM. Check that the preceding field (such as Murabba / Search By) has finished updating, wait a moment, or tap Refresh.';
+        }
         info.appendChild(msg);
         var natBtn=document.createElement('button');
         natBtn.type='button';
@@ -333,6 +378,8 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
         natBtn.style.cssText='margin-top:8px;padding:7px 12px;border-radius:8px;border:1px solid #145a32;background:#ffffff;color:#145a32;font-size:12px;font-weight:700;cursor:pointer;';
         natBtn.onclick=function(){
           var t=getLiveSelect();
+          bypassSelect=t;
+          setTimeout(function(){if(bypassSelect===t)bypassSelect=null;},800);
           closeOverlay();
           try{if(t&&typeof t.focus==='function')t.focus();}catch(e){}
           try{if(t&&typeof t.showPicker==='function')t.showPicker();}catch(e){}
@@ -366,12 +413,23 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
       clearTimeout(dt);
       dt=setTimeout(function(){render(true);},80);
     });
-    var observer=null;
+    var observer=null,mutDt=null;
     try{
       var liveNow=getLiveSelect();
-      if(window.MutationObserver&&liveNow){
-        observer=new MutationObserver(function(){refreshOptions(false);});
-        observer.observe(liveNow,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','selected']});
+      var observeRoot=(liveNow&&liveNow.form)||document.body||liveNow;
+      if(window.MutationObserver&&observeRoot){
+        observer=new MutationObserver(function(muts){
+          var relevant=false;
+          for(var mi=0;mi<muts.length;mi++){
+            var mt=muts[mi].target;
+            if(mt&&overlay.contains&&overlay.contains(mt))continue;
+            relevant=true;break;
+          }
+          if(!relevant)return;
+          clearTimeout(mutDt);
+          mutDt=setTimeout(function(){refreshOptions(false);},120);
+        });
+        observer.observe(observeRoot,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','selected']});
       }
     }catch(e){}
     var prmHandler=null,prmRef=null;
@@ -379,7 +437,7 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
       if(window.Sys&&Sys.WebForms&&Sys.WebForms.PageRequestManager){
         prmRef=Sys.WebForms.PageRequestManager.getInstance();
         if(prmRef&&prmRef.add_endRequest){
-          prmHandler=function(){setTimeout(function(){refreshOptions(true);},50);};
+          prmHandler=function(){setTimeout(function(){refreshOptions(true);},60);};
           prmRef.add_endRequest(prmHandler);
         }
       }
@@ -392,6 +450,7 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     },300);
     cleanupActive=function(){
       clearTimeout(dt);
+      clearTimeout(mutDt);
       clearInterval(pollTimer);
       if(observer){try{observer.disconnect();}catch(e){}}
       if(prmRef&&prmHandler&&prmRef.remove_endRequest){try{prmRef.remove_endRequest(prmHandler);}catch(e){}}
@@ -401,7 +460,8 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     if(items.length>8){setTimeout(function(){try{search.focus();}catch(e){}},60);}
   }
   function shouldIntercept(sel){
-    return sel&&sel.tagName==='SELECT'&&!sel.multiple&&!sel.disabled&&sel.options&&sel.options.length>0&&(sel.size||0)<=1;
+    if(!sel||sel===bypassSelect)return false;
+    return sel.tagName==='SELECT'&&!sel.multiple&&!sel.disabled&&sel.options&&sel.options.length>0&&(sel.size||0)<=1;
   }
   document.addEventListener('touchstart',function(ev){
     if(ev.touches&&ev.touches.length===1){
@@ -416,10 +476,12 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     }
   },{passive:true,capture:true});
   document.addEventListener('mousedown',function(ev){
+    if(ev.isTrusted===false)return;
     var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;
     if(shouldIntercept(sel)){ev.preventDefault();}
   },true);
   document.addEventListener('click',function(ev){
+    if(ev.isTrusted===false)return;
     if(touchMoved){touchMoved=false;return;}
     var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;
     if(shouldIntercept(sel)){
@@ -429,6 +491,7 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     }
   },true);
   document.addEventListener('keydown',function(ev){
+    if(ev.isTrusted===false)return;
     if(ev.key==='Escape'){closeOverlay();return;}
     var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;
     if(shouldIntercept(sel)&&(ev.key==='Enter'||ev.key===' ')){

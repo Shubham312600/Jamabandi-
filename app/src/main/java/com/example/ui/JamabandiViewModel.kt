@@ -627,9 +627,10 @@ class JamabandiViewModel(
                         radioValues = latestState.radioValues,
                         textValues = latestState.textValues,
                         fetchCaptchaImage = true,
-                        sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                        sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl),
+                        allowSafeLookupRetry = true
                     )
-                    applyPostBackResult(result, previousPage = latestPage)
+                    applyPostBackResult(result, previousPage = latestPage, lookupLabel = field.label)
                 } catch (ce: CancellationException) {
                     _nativeLookupState.update { it.copy(isPostingBack = false) }
                     throw ce
@@ -674,9 +675,10 @@ class JamabandiViewModel(
                         radioValues = updatedRadios,
                         textValues = current.textValues,
                         fetchCaptchaImage = true,
-                        sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                        sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl),
+                        allowSafeLookupRetry = true
                     )
-                    applyPostBackResult(result, previousPage = page)
+                    applyPostBackResult(result, previousPage = page, lookupLabel = group.label)
                 } catch (ce: CancellationException) {
                     _nativeLookupState.update { it.copy(isPostingBack = false) }
                     throw ce
@@ -1051,7 +1053,8 @@ class JamabandiViewModel(
     private suspend fun applyPostBackResult(
         result: Result<NativePortalPage>,
         previousPage: NativePortalPage? = null,
-        captchaRefreshedToast: String? = null
+        captchaRefreshedToast: String? = null,
+        lookupLabel: String? = null
     ) {
         result.fold(
             onSuccess = { rawUpdated ->
@@ -1159,12 +1162,21 @@ class JamabandiViewModel(
                     challengePresent = false,
                     incrementCount = false
                 )
+                val errorText = if (!lookupLabel.isNullOrBlank() &&
+                    code != PortalErrorCode.UNSAFE_DESTINATION &&
+                    code != PortalErrorCode.REDIRECT_REJECTED &&
+                    code != PortalErrorCode.SESSION_EXPIRED
+                ) {
+                    "Could not load options after selecting $lookupLabel. Tap Resync API or Retry, or continue in the Web Portal."
+                } else {
+                    formatPortalError(err, code, "Server postback failed")
+                }
                 _nativeLookupState.update { prev ->
                     prev.copy(
                         isLoading = false,
                         isPostingBack = false,
                         sessionStatus = if (code == PortalErrorCode.SESSION_EXPIRED) SessionStatus.EXPIRED else SessionStatus.UNREACHABLE,
-                        errorMessage = formatPortalError(err, code, "Server postback failed"),
+                        errorMessage = errorText,
                         errorCode = code,
                         errorStage = stage,
                         lastLiveSuccessAtMillis = AspNetPortalClient.lastLiveSuccessAtMillis
