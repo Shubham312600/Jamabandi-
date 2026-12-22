@@ -47,10 +47,12 @@ object PortalPdfEngine {
                 }
             )
             .protocols(listOf(Protocol.HTTP_1_1))
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -141,46 +143,63 @@ object PortalPdfEngine {
         mimeType: String?
     ): Result<Triple<File, String, Long>> = withContext(Dispatchers.IO) {
         runCatching {
-            val parsedUrl = url.toHttpUrlOrNull() ?: error("Unsupported download URL scheme")
-            val host = parsedUrl.host.lowercase()
-            val allowedHost = host == "jamabandi.nic.in" ||
-                host.endsWith(".jamabandi.nic.in") ||
-                host == "nic.in" ||
-                host.endsWith(".nic.in") ||
-                host == "haryana.gov.in" ||
-                host.endsWith(".haryana.gov.in")
-            if (!allowedHost) error("Blocked untrusted download host: $host")
+            val validatedStart = PortalUrlPolicy.validatePortalUrl(url)
+                ?: error("Blocked unapproved or non-HTTPS download URL")
 
-            val cookies = CookieManager.getInstance().getCookie(parsedUrl.toString()).orEmpty()
-            val requestBuilder = Request.Builder()
-                .url(parsedUrl)
-                .header("User-Agent", userAgent)
-            if (cookies.isNotBlank()) {
-                requestBuilder.header("Cookie", cookies)
-            }
+            var hopUrl = validatedStart
+            val visited = hashSetOf<String>()
+            var redirects = 0
+            while (true) {
+                if (!visited.add(hopUrl)) {
+                    error("Blocked download redirect loop")
+                }
+                val parsedHop = hopUrl.toHttpUrlOrNull()
+                    ?: error("Unsupported download URL")
+                val cookies = CookieManager.getInstance().getCookie(hopUrl).orEmpty()
+                val requestBuilder = Request.Builder()
+                    .url(parsedHop)
+                    .header("User-Agent", userAgent)
+                if (cookies.isNotBlank()) {
+                    requestBuilder.header("Cookie", cookies)
+                }
 
-            httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("HTTP ${response.code}")
-                }
-                val body = response.body ?: error("Empty response body")
-                val guessedName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                val baseName = sanitizeFileName(guessedName.substringBeforeLast('.'))
-                val rawExt = guessedName.substringAfterLast('.', "").lowercase()
-                val ext = when {
-                    rawExt in setOf("pdf", "html", "htm", "png", "jpg", "jpeg") -> rawExt
-                    mimeType?.contains("png", ignoreCase = true) == true -> "png"
-                    mimeType?.contains("jpeg", ignoreCase = true) == true || mimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
-                    else -> "pdf"
-                }
-                val cleanDisplayName = if (rawExt == ext) guessedName else "$baseName.$ext"
-                val finalFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.$ext")
-                body.byteStream().use { input ->
-                    FileOutputStream(finalFile).use { output ->
-                        input.copyTo(output)
+                val response = httpClient.newCall(requestBuilder.build()).execute()
+                response.use { resp ->
+                    if (resp.code in 300..399) {
+                        val location = resp.header("Location")
+                            ?: error("Empty redirect location on download")
+                        if (redirects >= 5) {
+                            error("Too many download redirects")
+                        }
+                        val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, location)
+                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
+                            ?: error("Blocked download redirect to unapproved or insecure host")
+                        redirects++
+                        hopUrl = nextSafe
+                        return@use
                     }
+                    if (!resp.isSuccessful) {
+                        error("HTTP ${resp.code}")
+                    }
+                    val body = resp.body ?: error("Empty response body")
+                    val guessedName = URLUtil.guessFileName(hopUrl, contentDisposition, mimeType)
+                    val baseName = sanitizeFileName(guessedName.substringBeforeLast('.'))
+                    val rawExt = guessedName.substringAfterLast('.', "").lowercase()
+                    val ext = when {
+                        rawExt in setOf("pdf", "html", "htm", "png", "jpg", "jpeg") -> rawExt
+                        mimeType?.contains("png", ignoreCase = true) == true -> "png"
+                        mimeType?.contains("jpeg", ignoreCase = true) == true || mimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
+                        else -> "pdf"
+                    }
+                    val cleanDisplayName = if (rawExt == ext) guessedName else "$baseName.$ext"
+                    val finalFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.$ext")
+                    body.byteStream().use { input ->
+                        FileOutputStream(finalFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    return@runCatching Triple(finalFile, cleanDisplayName, finalFile.length())
                 }
-                Triple(finalFile, cleanDisplayName, finalFile.length())
             }
         }
     }

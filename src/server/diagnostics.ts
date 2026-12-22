@@ -205,6 +205,36 @@ export function classifyPortalError(
   }
 
   if (
+    lower.includes('cannot confirm whether the request was processed') ||
+    lower.includes('submission outcome is uncertain')
+  ) {
+    return {
+      code: 'SUBMISSION_UNCERTAIN',
+      stage: 'https',
+      explanation:
+        'The portal connection was interrupted. We cannot confirm whether the request was processed. Return to the portal page and check its current state before submitting again.',
+      retryable: false,
+    };
+  }
+
+  if (
+    lower.includes('unsafe or external asp.net form action') ||
+    lower.includes('only https portal urls are allowed') ||
+    lower.includes('custom ports are not allowed') ||
+    lower.includes('must not contain credentials') ||
+    lower.includes('direct ip portal hosts') ||
+    lower.includes('unsafe or invalid portal destination') ||
+    lower.includes('cross-origin post redirect')
+  ) {
+    return {
+      code: 'UNSAFE_DESTINATION',
+      stage: 'redirect',
+      explanation: 'Blocked an unsafe, non-HTTPS, or unapproved portal destination before transmitting session data.',
+      retryable: false,
+    };
+  }
+
+  if (
     lower.includes('redirect loop') ||
     lower.includes('too many redirects') ||
     lower.includes('invalid redirect') ||

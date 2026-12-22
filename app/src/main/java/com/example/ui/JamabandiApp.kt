@@ -59,6 +59,7 @@ import com.example.data.local.SavedRecordEntity
 import com.example.data.portal.AspNetPortalClient
 import com.example.data.portal.PortalPdfEngine
 import com.example.data.portal.PortalSection
+import com.example.data.portal.PortalUrlPolicy
 import com.example.i18n.stringsFor
 import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AppBottomDestination
@@ -144,9 +145,16 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 setSupportZoom(true)
                 allowFileAccess = false
                 allowContentAccess = false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
                 useWideViewPort = desktopViewport
                 loadWithOverviewMode = desktopViewport
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
+                }
                 userAgentString = WebSettings.getDefaultUserAgent(context)
             }
         }
@@ -185,10 +193,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
 
     val resetTokensEverywhere: () -> Unit = {
         val currentUrl = browserState.currentUrl
-        val targetUrl = if (currentUrl.isBlank() || PortalSection.isErrorPageUrl(currentUrl)) {
-            portalCommand.url
-        } else {
-            currentUrl
+        val targetUrl = when {
+            currentUrl.isBlank() || PortalSection.isErrorPageUrl(currentUrl) ->
+                PortalUrlPolicy.validatePortalUrl(portalCommand.url) ?: PortalSection.PORTAL_HOME_URL
+            else ->
+                PortalUrlPolicy.validatePortalUrl(currentUrl) ?: PortalSection.PORTAL_HOME_URL
         }
         reloadNonce = System.currentTimeMillis()
         portalWebView.stopLoading()
@@ -414,11 +423,16 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                             )
                         },
                         onOpenExternal = { url ->
-                            val parsed = runCatching { Uri.parse(url) }.getOrNull()
-                            val scheme = parsed?.scheme?.lowercase()
-                            if (parsed != null && (scheme == "https" || scheme == "http")) {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                            if (PortalUrlPolicy.isSafeExternalUrl(url)) {
+                                val parsed = runCatching { Uri.parse(url) }.getOrNull()
+                                if (parsed != null) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                                    }
+                                }
+                            } else {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Blocked unsafe external destination.")
                                 }
                             }
                         }
@@ -468,15 +482,29 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     )
                                 },
                                 onOpenInWebView = { url, section ->
-                                    AspNetPortalClient.syncCookiesToWebView(url)
-                                    navigateToRoute(ROUTE_PORTAL)
-                                    viewModel.launchPortalSection(section, explicitUrl = url)
+                                    val safeUrl = PortalUrlPolicy.validatePortalUrl(url)
+                                    if (safeUrl != null) {
+                                        AspNetPortalClient.syncCookiesToWebView(safeUrl)
+                                        navigateToRoute(ROUTE_PORTAL)
+                                        viewModel.launchPortalSection(section, explicitUrl = safeUrl)
+                                    } else {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Blocked unsafe portal link.")
+                                        }
+                                    }
                                 },
                                 onOpenActionLink = { link ->
                                     viewModel.submitNativeActionLink(link) { url, section ->
-                                        AspNetPortalClient.syncCookiesToWebView(url)
-                                        navigateToRoute(ROUTE_PORTAL)
-                                        viewModel.launchPortalSection(section, explicitUrl = url)
+                                        val safeUrl = PortalUrlPolicy.validatePortalUrl(url)
+                                        if (safeUrl != null) {
+                                            AspNetPortalClient.syncCookiesToWebView(safeUrl)
+                                            navigateToRoute(ROUTE_PORTAL)
+                                            viewModel.launchPortalSection(section, explicitUrl = safeUrl)
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Blocked unsafe portal link.")
+                                            }
+                                        }
                                     }
                                 },
                                 onSelectFetchMode = viewModel::selectFetchMode,

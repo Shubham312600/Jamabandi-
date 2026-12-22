@@ -212,7 +212,7 @@ enum class PortalSection(
         val scored = discoveredMenu.mapNotNull { link ->
             val titleLower = link.title.lowercase()
             val urlLower = link.url.lowercase()
-            if (isErrorPageUrl(link.url)) {
+            if (isErrorPageUrl(link.url) || !PortalUrlPolicy.isAllowedPortalUrl(link.url)) {
                 return@mapNotNull null
             }
             if (this == NAKAL && (titleLower.contains("verif") || urlLower.contains("verif"))) {

@@ -82,10 +82,22 @@ export interface SessionRecord {
   activeControllers: Set<AbortController>;
 }
 
+export const UNCERTAIN_POST_MESSAGE =
+  'The portal connection was interrupted. We cannot confirm whether the request was processed. Return to the portal page and check its current state before submitting again.';
+
+export const INVALID_ACTION_SENTINEL = 'invalid:unsafe-form-action';
+
 export class PortalErrorPageError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = 'PortalErrorPageError';
+  }
+}
+
+export class UncertainPostOutcomeError extends Error {
+  constructor(message = UNCERTAIN_POST_MESSAGE, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'UncertainPostOutcomeError';
   }
 }
 
@@ -372,46 +384,46 @@ export function resetSessionTokens(session: SessionRecord): CaptchaTokenState {
   return buildTokenState(session);
 }
 
+function normalizeHostname(rawHost: string): string {
+  const lower = rawHost.trim().toLowerCase();
+  if (!lower || lower.startsWith('.') || lower.includes('..')) return '';
+  return lower.endsWith('.') ? lower.slice(0, -1) : lower;
+}
+
 /**
  * Strictly validates that any outbound URL targets the official Haryana Jamabandi NIC domain
- * over HTTP/HTTPS without embedded credentials, non-standard ports, or IP literals.
+ * over HTTPS without embedded credentials, non-standard ports, or IP literals.
  */
 export function validatePortalUrl(rawUrl: string): string {
+  if (!rawUrl || rawUrl.startsWith(INVALID_ACTION_SENTINEL)) {
+    throw new Error('Unsafe or invalid portal destination');
+  }
   const parsed = new URL(rawUrl);
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Only HTTP/HTTPS portal URLs are allowed');
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS portal URLs are allowed');
   }
   if (parsed.username || parsed.password) {
     throw new Error('Portal URLs must not contain credentials');
   }
-  if (parsed.port) {
+  if (parsed.port && parsed.port !== '443') {
     throw new Error('Custom ports are not allowed for portal URLs');
   }
-  const host = parsed.hostname.toLowerCase();
-  if (net.isIP(host) !== 0) {
+  const host = normalizeHostname(parsed.hostname);
+  if (!host || net.isIP(host) !== 0) {
     throw new Error('Direct IP portal hosts are not allowed');
   }
   if (!ALLOWED_PORTAL_HOSTS.has(host)) {
     throw new Error(`Host not in Haryana Jamabandi allowlist: ${host}`);
   }
+  parsed.hostname = host;
+  if (parsed.port === '443') parsed.port = '';
   return parsed.toString();
 }
 
 export function isOfficialMenuUrl(rawUrl: string): boolean {
   try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    if (parsed.username || parsed.password || parsed.port) return false;
-    const host = parsed.hostname.toLowerCase();
-    if (net.isIP(host) !== 0) return false;
-    return (
-      host === 'jamabandi.nic.in' ||
-      host.endsWith('.jamabandi.nic.in') ||
-      host === 'nic.in' ||
-      host.endsWith('.nic.in') ||
-      host === 'haryana.gov.in' ||
-      host.endsWith('.haryana.gov.in')
-    );
+    validatePortalUrl(rawUrl);
+    return true;
   } catch {
     return false;
   }
@@ -524,13 +536,18 @@ async function fetchWithTimeout(
       const nextRaw = resolveAbsUrl(currentUrl, loc);
       if (!nextRaw) throw new Error('Invalid redirect target from portal');
       const prevHost = new URL(currentUrl).hostname.toLowerCase();
+      const prevOrigin = new URL(currentUrl).origin;
       const nextUrl = validatePortalUrl(nextRaw);
+      const nextOrigin = new URL(nextUrl).origin;
       const nextHost = new URL(nextUrl).hostname.toLowerCase();
       if (visited.has(nextUrl)) {
         throw new Error('Redirect loop detected from jamabandi.nic.in');
       }
       visited.add(nextUrl);
-      if (!hostsSharePortalSession(prevHost, nextHost)) {
+      if ((res.status === 307 || res.status === 308) && method === 'POST' && prevOrigin !== nextOrigin) {
+        throw new Error('Blocked cross-origin POST redirect from portal');
+      }
+      if (prevOrigin !== nextOrigin || !hostsSharePortalSession(prevHost, nextHost)) {
         headers = stripSensitiveHeadersForCrossHost(headers);
       }
       currentUrl = nextUrl;
@@ -1093,11 +1110,16 @@ export async function submitLivePostBack(
     const timeoutMs = priorityNakal ? 6500 : 8000;
 
     const executeSinglePost = async (basePage: NativePortalPage) => {
+      if (basePage.formActionUrl === INVALID_ACTION_SENTINEL) {
+        throw new Error('Blocked unsafe or external ASP.NET form action destination.');
+      }
       const postTarget = isPortalErrorUrlPath(basePage.formActionUrl)
         ? canonicalUrl
         : basePage.formActionUrl || canonicalUrl;
       const postUrl = validatePortalUrl(postTarget);
-      const referer = isPortalErrorUrlPath(basePage.currentUrl) ? canonicalUrl : basePage.currentUrl;
+      const referer = validatePortalUrl(
+        isPortalErrorUrlPath(basePage.currentUrl) ? canonicalUrl : basePage.currentUrl,
+      );
       const body = buildPostBackBody(basePage, params);
       const origin = new URL(referer).origin;
       const { response: res, finalUrl } = await fetchPortalWithSafeRedirects(
@@ -1116,6 +1138,9 @@ export async function submitLivePostBack(
         timeoutMs,
       );
       if (!res.ok) {
+        if (res.status >= 500 || res.status === 408) {
+          throw new UncertainPostOutcomeError();
+        }
         throw new Error(`HTTP ${res.status}`);
       }
       const html = await res.text();
@@ -1128,65 +1153,42 @@ export async function submitLivePostBack(
     const hasSubmittedCaptcha = page.textFields
       .filter((f) => f.isCaptchaField)
       .some((f) => Boolean((params.textValues[f.name] ?? f.value ?? '').trim()));
-    const isFinalSubmit = Boolean(params.submitButton && params.submitButton.name);
 
-    let postResult: { html: string; finalUrl: string } | null = null;
-    let needsReplay = false;
+    let postResult: { html: string; finalUrl: string };
     try {
       postResult = await executeSinglePost(page);
-      const $check = cheerio.load(postResult.html);
-      const droppedViewState =
-        Boolean(page.hiddenFields.__VIEWSTATE) && $check('input[name="__VIEWSTATE"]').length === 0;
-      if (isPortalErrorPage($check, postResult.finalUrl) || $check('form').length === 0 || droppedViewState) {
-        needsReplay = true;
-      }
     } catch (err) {
-      // Never blindly retry state-changing submit buttons or CAPTCHA submissions
-      if (
-        !hasSubmittedCaptcha &&
-        !isFinalSubmit &&
-        err instanceof Error &&
-        /timed out|http (429|5\d\d)|econnreset|fetch failed/i.test(err.message)
-      ) {
-        needsReplay = true;
-      } else {
+      if (err instanceof UncertainPostOutcomeError) {
+        session.lastErrorCode = 'SUBMISSION_UNCERTAIN';
         throw err;
       }
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      // Never blindly replay a POST after transmission/timeout/reset/5xx — outcome is uncertain.
+      if (/timed out|timeout|econnreset|socket hang up|fetch failed|abort|http 5\d\d|http 408/i.test(msg)) {
+        session.lastErrorCode = 'SUBMISSION_UNCERTAIN';
+        throw new UncertainPostOutcomeError(UNCERTAIN_POST_MESSAGE, { cause: err });
+      }
+      throw err;
     }
 
-    if (needsReplay) {
+    const $check = cheerio.load(postResult.html);
+    const droppedViewState =
+      Boolean(page.hiddenFields.__VIEWSTATE) && $check('input[name="__VIEWSTATE"]').length === 0;
+    if (isPortalErrorPage($check, postResult.finalUrl) || $check('form').length === 0 || droppedViewState) {
       if (hasSubmittedCaptcha) {
         session.captchaState = 'expired';
-        session.lastErrorCode = 'SESSION_EXPIRED';
-        throw new PortalErrorPageError(
-          'jamabandi.nic.in session expired before submitting CAPTCHA. Refresh CAPTCHA and try again.',
-        );
       }
-      if (isFinalSubmit) {
-        session.lastErrorCode = 'SESSION_EXPIRED';
-        throw new PortalErrorPageError(
-          'jamabandi.nic.in session expired during submission. Reload the form before submitting again.',
-        );
-      }
-      session.cookies = [];
-      session.preferredHost = null;
-      const { page: freshBase } = await performFormPageGet(session, canonicalUrl, timeoutMs, {
-        maxAttempts: 2,
-      });
-      postResult = await executeSinglePost(freshBase);
-      const $replayed = cheerio.load(postResult.html);
-      if (isPortalErrorPage($replayed, postResult.finalUrl)) {
-        throw new PortalErrorPageError(
-          'jamabandi.nic.in returned an Error Page — tap Resync API to establish a fresh session.',
-        );
-      }
+      session.lastErrorCode = 'SESSION_EXPIRED';
+      throw new PortalErrorPageError(
+        'jamabandi.nic.in session expired or returned an error page. Reload the form and check portal state before submitting again.',
+      );
     }
 
     const elapsed = Math.max(1, Date.now() - start);
     const parsed = await parseHtmlToPage(
       session,
-      postResult!.html,
-      postResult!.finalUrl,
+      postResult.html,
+      postResult.finalUrl,
       elapsed,
       Boolean(params.fetchCaptchaImage),
       { hadSubmittedCaptcha: hasSubmittedCaptcha },
@@ -1308,10 +1310,18 @@ export async function parseHtmlToPage(
   const pageTitle = $('title').text().trim() || 'Jamabandi Haryana';
 
   const form = $('form#aspnetForm, form#form1, form[method="post"], form[method="POST"], form').first();
-  const formActionAttr = form.attr('action');
-  const resolvedAction = resolveAbsUrl(currentUrl, formActionAttr);
-  const formActionUrl =
-    resolvedAction && !isPortalErrorUrlPath(resolvedAction) ? resolvedAction : currentUrl;
+  const formActionAttr = (form.attr('action') || '').trim();
+  let formActionUrl: string;
+  if (!formActionAttr) {
+    formActionUrl = tryValidatePortalUrl(currentUrl) ?? INVALID_ACTION_SENTINEL;
+  } else {
+    const resolvedAction = resolveAbsUrl(currentUrl, formActionAttr);
+    const safeAction = resolvedAction ? tryValidatePortalUrl(resolvedAction) : null;
+    formActionUrl =
+      safeAction && !isPortalErrorUrlPath(safeAction)
+        ? safeAction
+        : INVALID_ACTION_SENTINEL;
+  }
   const scope = form.length ? form : $('body');
 
   const hiddenFields: Record<string, string> = {};
@@ -1530,8 +1540,9 @@ export async function parseHtmlToPage(
           const abs = winOpenMatch
             ? resolveAbsUrl(currentUrl, winOpenMatch[1])
             : resolveAbsUrl(currentUrl, rawHref);
-          if (abs) {
-            rowLinks.push({ label: el.text().trim() || 'Open', url: abs });
+          const safeAbs = abs ? tryValidatePortalUrl(abs) : null;
+          if (safeAbs) {
+            rowLinks.push({ label: el.text().trim() || 'Open', url: safeAbs });
           }
         });
     });
@@ -1565,10 +1576,11 @@ export async function parseHtmlToPage(
     const abs = winOpenMatch
       ? resolveAbsUrl(currentUrl, winOpenMatch[1])
       : resolveAbsUrl(currentUrl, rawHref);
+    const safeAbs = abs ? tryValidatePortalUrl(abs) : null;
     const label = a.text().replace(/\s+/g, ' ').trim();
-    if (abs && abs.startsWith('http') && label.length >= 2 && label.length <= 60 && !seenActionUrls.has(abs)) {
-      seenActionUrls.add(abs);
-      actionLinks.push({ label, url: abs });
+    if (safeAbs && label.length >= 2 && label.length <= 60 && !seenActionUrls.has(safeAbs)) {
+      seenActionUrls.add(safeAbs);
+      actionLinks.push({ label, url: safeAbs });
     }
   });
 
@@ -1777,13 +1789,18 @@ async function fetchPortalWithSafeRedirects(
       const nextRaw = resolveAbsUrl(currentUrl, loc);
       if (!nextRaw) throw new Error('Invalid redirect target from portal');
       const prevHost = new URL(currentUrl).hostname.toLowerCase();
+      const prevOrigin = new URL(currentUrl).origin;
       const nextUrl = validatePortalUrl(nextRaw);
+      const nextOrigin = new URL(nextUrl).origin;
       const nextHost = new URL(nextUrl).hostname.toLowerCase();
       if (visited.has(nextUrl)) {
         throw new Error('Redirect loop detected from jamabandi.nic.in');
       }
       visited.add(nextUrl);
-      if (!hostsSharePortalSession(prevHost, nextHost)) {
+      if ((res.status === 307 || res.status === 308) && method === 'POST' && prevOrigin !== nextOrigin) {
+        throw new Error('Blocked cross-origin POST redirect from portal');
+      }
+      if (prevOrigin !== nextOrigin || !hostsSharePortalSession(prevHost, nextHost)) {
         customHeaders = stripSensitiveHeadersForCrossHost(customHeaders);
       }
       currentUrl = nextUrl;
@@ -1936,7 +1953,9 @@ function toProxy(raw,forceFrame){
   if(!t||t.indexOf('/api/portal/')===0||t.indexOf(location.origin+'/api/portal/')===0||t.indexOf('data:')===0||t.indexOf('blob:')===0||t.indexOf('javascript:')===0)return raw;
   try{
     var u=new URL(t,BASE_URL);
-    if(HOSTS.indexOf(u.hostname.toLowerCase())===-1)return raw;
+    if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443'))return raw;
+    var nh=u.hostname.toLowerCase().replace(/\\.$/,'');
+    if(HOSTS.indexOf(nh)===-1)return raw;
     var p=u.pathname.toLowerCase();
     var isFrame=!!forceFrame||/\\.aspx?$/i.test(p)||p.indexOf('/land')!==-1&&p.indexOf('.ashx')===-1&&p.indexOf('.axd')===-1&&!/\\.(png|jpe?g|gif|webp|svg|css|js|woff2?|ttf|eot)$/i.test(p);
     var ep=isFrame?'/api/portal/frame':'/api/portal/asset';
@@ -2033,6 +2052,42 @@ window.addEventListener('message',function(ev){
     }
   }
 });
+(function(){
+  if(window.parent===window)return;
+  var active=false,armed=false,cancelled=false,sx=0,sy=0,oy=0;
+  function send(phase,dy){try{window.parent.postMessage({type:'jamabandi:pull-refresh',phase:phase,dy:dy||0},location.origin);}catch(e){}}
+  window.addEventListener('touchstart',function(ev){
+    if(ev.touches.length!==1){cancelled=true;if(active){active=false;armed=false;send('cancel',0);}return;}
+    active=false;armed=false;
+    var scrollTop=window.pageYOffset||document.documentElement.scrollTop||document.body.scrollTop||0;
+    cancelled=scrollTop>0;
+    sx=ev.touches[0].clientX;sy=ev.touches[0].clientY;
+  },{passive:true});
+  window.addEventListener('touchmove',function(ev){
+    if(ev.touches.length!==1){cancelled=true;if(active){active=false;armed=false;send('cancel',0);}return;}
+    if(cancelled)return;
+    var cx=ev.touches[0].clientX,cy=ev.touches[0].clientY;
+    var dx=cx-sx,dy=cy-sy;
+    if(!active){
+      var st=window.pageYOffset||document.documentElement.scrollTop||document.body.scrollTop||0;
+      if(st>0||dy<-10||(Math.abs(dx)>10&&Math.abs(dx)>Math.abs(dy))){cancelled=true;return;}
+      if(dy>20&&dy>Math.abs(dx)*1.6){active=true;oy=cy;}
+    }
+    if(active){
+      var pullDy=Math.max(0,cy-oy);
+      armed=pullDy>0;
+      send('pull',pullDy);
+    }
+  },{passive:true});
+  window.addEventListener('touchend',function(){
+    if(active&&armed){send('release',0);}else if(active){send('cancel',0);}
+    active=false;armed=false;
+  },{passive:true});
+  window.addEventListener('touchcancel',function(){
+    if(active){send('cancel',0);}
+    active=false;armed=false;
+  },{passive:true});
+})();
 })();</script>`;
 
   if ($('head').length) {

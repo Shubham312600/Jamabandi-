@@ -54,94 +54,32 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.random.Random
 
-private class SessionCookieJar : CookieJar {
-    private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
+internal data class RawPortalHttpResponse(
+    val code: Int,
+    val location: String?,
+    val body: String,
+    val finalUrl: String,
+    val setCookies: List<String> = emptyList()
+)
 
-    private fun hostsSharePortalSession(hostA: String, hostB: String): Boolean {
-        val a = hostA.lowercase()
-        val b = hostB.lowercase()
-        if (a == b || a.endsWith(".$b")) return true
-        val apexPair = setOf("jamabandi.nic.in", "www.jamabandi.nic.in")
-        return a in apexPair && b in apexPair
-    }
-
-    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        val host = url.host.lowercase()
-        val now = System.currentTimeMillis()
-        val existing = store.getOrPut(host) { mutableListOf() }
-        synchronized(existing) {
-            cookies.forEach { incoming ->
-                existing.removeAll { it.name == incoming.name && it.path == incoming.path }
-                if (incoming.expiresAt > now) {
-                    existing.add(incoming)
-                }
-            }
-        }
-    }
-
-    override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val now = System.currentTimeMillis()
-        val host = url.host.lowercase()
-        val resultByKey = linkedMapOf<String, Cookie>()
-        store.forEach { (storedHost, list) ->
-            if (hostsSharePortalSession(host, storedHost)) {
-                synchronized(list) {
-                    list.removeAll { it.expiresAt <= now }
-                    list.forEach { cookie ->
-                        if (url.encodedPath.startsWith(cookie.path, ignoreCase = true)) {
-                            resultByKey["${cookie.name}|${cookie.path.lowercase()}"] = cookie
-                        }
-                    }
-                }
-            }
-        }
-        return resultByKey.values.toList()
-    }
-
-    fun hasCookiesForHost(host: String): Boolean {
-        val now = System.currentTimeMillis()
-        val normalized = host.lowercase()
-        return store.entries.any { (storedHost, list) ->
-            hostsSharePortalSession(normalized, storedHost) &&
-                synchronized(list) {
-                    list.removeAll { it.expiresAt <= now }
-                    list.isNotEmpty()
-                }
-        }
-    }
-
-    fun cookieHeaderFor(url: String): String {
-        val httpUrl = runCatching { url.toHttpUrlOrNull() }.getOrNull() ?: return ""
-        return loadForRequest(httpUrl).joinToString("; ") { "${it.name}=${it.value}" }
-    }
-
-    fun saveRawSetCookies(url: String, setCookieHeaders: List<String>) {
-        val httpUrl = runCatching { url.toHttpUrlOrNull() }.getOrNull() ?: return
-        val parsed = setCookieHeaders.mapNotNull { Cookie.parse(httpUrl, it) }
-        if (parsed.isNotEmpty()) {
-            saveFromResponse(httpUrl, parsed)
-        }
-    }
-
-    fun getAllCookiesForHost(host: String): List<Cookie> {
-        val now = System.currentTimeMillis()
-        val normalized = host.lowercase()
-        val out = mutableListOf<Cookie>()
-        store.forEach { (storedHost, list) ->
-            if (hostsSharePortalSession(normalized, storedHost)) {
-                synchronized(list) {
-                    list.removeAll { it.expiresAt <= now }
-                    out.addAll(list)
-                }
-            }
-        }
-        return out
-    }
-
-    fun clearAll() {
-        store.clear()
-    }
+internal interface PortalHttpTransport {
+    suspend fun execute(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        formPairs: List<Pair<String, String>>?
+    ): RawPortalHttpResponse
 }
+
+internal data class PrivacySafeDiagnosticEvent(
+    val stage: String,
+    val redactedUrl: String,
+    val hostPolicyAllowed: Boolean,
+    val httpStatus: Int? = null,
+    val errorCategory: String? = null,
+    val postOutcomeCertainty: String? = null,
+    val parserResult: String? = null
+)
 
 object AspNetPortalClient {
 
@@ -149,8 +87,14 @@ object AspNetPortalClient {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     private const val WARM_NAKAL_TTL_MS = 45_000L
+    const val UNCERTAIN_POST_MESSAGE =
+        "The portal connection was interrupted. We cannot confirm whether the request was processed. Return to the portal page and check its current state before submitting again."
 
-    private val cookieJar = SessionCookieJar()
+    internal var cookieJar = PortalCookieJar()
+    internal var transportOverrideForTesting: PortalHttpTransport? = null
+    internal var lastDiagnosticEvent: PrivacySafeDiagnosticEvent? = null
+        private set
+
     private val sessionMutex = Mutex()
     private val menuMutex = Mutex()
     private val captchaRefreshCount = AtomicInteger(0)
@@ -185,17 +129,35 @@ object AspNetPortalClient {
 
     class PortalErrorPageException(message: String) : IllegalStateException(message)
 
+    class UnsafePortalDestinationException(message: String) : IllegalStateException(message)
+
+    class UncertainPostOutcomeException(message: String, cause: Throwable? = null) :
+        IllegalStateException(message, cause)
+
     class NonRetryableHttpException(val code: Int) : IllegalStateException("HTTP $code")
 
-    fun isAllowedGovernmentHost(host: String): Boolean {
-        val h = host.trim().lowercase()
-        return h == "jamabandi.nic.in" ||
-            h.endsWith(".jamabandi.nic.in") ||
-            h == "nic.in" ||
-            h.endsWith(".nic.in") ||
-            h == "haryana.gov.in" ||
-            h.endsWith(".haryana.gov.in")
+    private fun recordDiagnostic(
+        stage: String,
+        rawUrl: String?,
+        hostPolicyAllowed: Boolean,
+        httpStatus: Int? = null,
+        errorCategory: String? = null,
+        postOutcomeCertainty: String? = null,
+        parserResult: String? = null
+    ) {
+        lastDiagnosticEvent = PrivacySafeDiagnosticEvent(
+            stage = stage,
+            redactedUrl = PortalUrlPolicy.redactUrlForLog(rawUrl),
+            hostPolicyAllowed = hostPolicyAllowed,
+            httpStatus = httpStatus,
+            errorCategory = errorCategory,
+            postOutcomeCertainty = postOutcomeCertainty,
+            parserResult = parserResult
+        )
     }
+
+    fun isAllowedGovernmentHost(host: String): Boolean =
+        PortalUrlPolicy.isAllowedGovernmentHost(host)
 
     fun isPrivateOrReservedIp(ip: String): Boolean {
         val clean = ip.trim().lowercase()
@@ -226,6 +188,10 @@ object AspNetPortalClient {
             ?: (err as? NonRetryableHttpException)?.code
 
         return when {
+            err is UncertainPostOutcomeException ->
+                PortalErrorCode.SUBMISSION_UNCERTAIN to (stage ?: DiagnosticStageName.HTTPS)
+            err is UnsafePortalDestinationException ->
+                PortalErrorCode.UNSAFE_DESTINATION to DiagnosticStageName.REDIRECT
             err is UnknownHostException || raw.contains("unable to resolve host") || raw.contains("enotfound") ->
                 PortalErrorCode.DNS_FAILURE to DiagnosticStageName.DNS
             err is SSLHandshakeException || err is SSLException || raw.contains("tls") || raw.contains("ssl") || raw.contains("certificate") ->
@@ -251,7 +217,7 @@ object AspNetPortalClient {
                 PortalErrorCode.CAPTCHA_REQUIRED to DiagnosticStageName.CONTENT
             raw.contains("maintenance") ->
                 PortalErrorCode.PORTAL_MAINTENANCE to DiagnosticStageName.CONTENT
-            raw.contains("redirect") || raw.contains("blocked host") || raw.contains("allowlist") ->
+            raw.contains("redirect") || raw.contains("blocked host") || raw.contains("allowlist") || raw.contains("downgrade") ->
                 PortalErrorCode.REDIRECT_REJECTED to DiagnosticStageName.REDIRECT
             raw.contains("unsupported") || raw.contains("not allowed") ->
                 PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE to (stage ?: DiagnosticStageName.CONTENT)
@@ -277,27 +243,34 @@ object AspNetPortalClient {
     suspend fun runPortalDiagnostics(targetUrl: String): PortalDiagnosticsReport = withContext(Dispatchers.IO) {
         val startedAll = System.currentTimeMillis()
         val stages = mutableListOf<DiagnosticStageResult>()
-        val parsed = runCatching { targetUrl.toHttpUrlOrNull() }.getOrNull()
-        val host = parsed?.host?.lowercase().orEmpty()
+        val safeTarget = PortalUrlPolicy.validatePortalUrl(targetUrl)
+        val parsed = safeTarget?.toHttpUrlOrNull()
+        val host = PortalUrlPolicy.normalizeHost(parsed?.host)
         val port = parsed?.port?.takeIf { it > 0 } ?: 443
 
-        if (parsed == null || (parsed.scheme != "https" && parsed.scheme != "http") || !isAllowedGovernmentHost(host)) {
+        if (safeTarget == null || parsed == null) {
+            recordDiagnostic(
+                stage = "diagnostics_init",
+                rawUrl = targetUrl,
+                hostPolicyAllowed = false,
+                errorCategory = PortalErrorCode.UNSAFE_DESTINATION.name
+            )
             return@withContext PortalDiagnosticsReport(
-                targetUrl = targetUrl,
+                targetUrl = PortalUrlPolicy.redactUrlForLog(targetUrl),
                 host = host,
                 checkedAtMillis = System.currentTimeMillis(),
                 overallOk = false,
                 totalDurationMs = (System.currentTimeMillis() - startedAll).coerceAtLeast(1L),
-                primaryErrorCode = PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE,
+                primaryErrorCode = PortalErrorCode.UNSAFE_DESTINATION,
                 failingStage = DiagnosticStageName.REDIRECT,
-                summary = "Only official Haryana government domains (*.jamabandi.nic.in, *.nic.in, *.haryana.gov.in) are allowed.",
+                summary = "Only approved official HTTPS Haryana Jamabandi hosts are allowed.",
                 stages = listOf(
                     DiagnosticStageResult(
                         stage = DiagnosticStageName.REDIRECT,
                         ok = false,
                         durationMs = 1L,
-                        detail = "Target host is outside the government domain allowlist.",
-                        errorCode = PortalErrorCode.UNSUPPORTED_PORTAL_RESPONSE
+                        detail = "Target URL failed the strict HTTPS and exact host allowlist policy.",
+                        errorCode = PortalErrorCode.UNSAFE_DESTINATION
                     )
                 )
             )
@@ -476,7 +449,8 @@ object AspNetPortalClient {
             .followSslRedirects(false)
             .build()
 
-        var hopUrl = targetUrl
+        var hopUrl = safeTarget
+        val visitedDiagHops = hashSetOf<String>()
         var redirects = 0
         var finalStatus: Int? = null
         var contentType: String? = null
@@ -485,6 +459,9 @@ object AspNetPortalClient {
 
         try {
             while (true) {
+                if (!visitedDiagHops.add(hopUrl)) {
+                    throw IllegalStateException("Redirect loop detected")
+                }
                 val req = Request.Builder()
                     .url(hopUrl)
                     .header("User-Agent", DESKTOP_USER_AGENT)
@@ -508,14 +485,11 @@ object AspNetPortalClient {
                     if (redirects >= 5) {
                         throw IllegalStateException("Too many redirects ($redirects)")
                     }
-                    val nextUrl = resolveRelativeUrl(hopUrl, location)
-                    val nextParsed = nextUrl.toHttpUrlOrNull()
-                        ?: throw IllegalStateException("Unsupported redirect URL")
-                    if (!isAllowedGovernmentHost(nextParsed.host)) {
-                        throw IllegalStateException("Redirect blocked host: ${nextParsed.host}")
-                    }
+                    val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, location)
+                    val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
+                        ?: throw IllegalStateException("Redirect rejected: unapproved host or HTTP downgrade")
                     redirects++
-                    hopUrl = nextUrl
+                    hopUrl = nextSafe
                     continue
                 }
                 htmlPreview = bodyText
@@ -769,7 +743,8 @@ object AspNetPortalClient {
         }
     }
 
-    // Dedicated HTTP/1.1 client exclusively for highest-priority Jamabandi Nakal & cascading calls
+    // Dedicated HTTP/1.1 client exclusively for highest-priority Jamabandi Nakal & cascading calls.
+    // retryOnConnectionFailure is disabled so OkHttp can never silently replay state-changing POSTs.
     private val nakalPriorityClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(cookieJar)
@@ -778,7 +753,7 @@ object AspNetPortalClient {
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
@@ -796,7 +771,7 @@ object AspNetPortalClient {
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
@@ -814,12 +789,12 @@ object AspNetPortalClient {
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectionPool(ConnectionPool(2, 15, TimeUnit.SECONDS))
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(18, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -831,57 +806,40 @@ object AspNetPortalClient {
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectionPool(ConnectionPool(2, 15, TimeUnit.SECONDS))
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .callTimeout(12, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
     /**
-     * Copies current OkHttp session cookies into Android WebView CookieManager so
-     * escalating from Native Lookup into Live Portal WebView retains session state.
+     * Copies matching RFC 6265 cookies (with full attributes) from the native jar to WebView
+     * ONLY for validated HTTPS official portal URLs. Never logs cookie values.
      */
     fun syncCookiesToWebView(url: String) {
+        val safeUrl = PortalUrlPolicy.validatePortalUrl(url) ?: return
         runCatching {
-            val host = URL(url).host
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
-            val existingCookies = cm.getCookie(url).orEmpty()
-            val existingNames = existingCookies.split(";")
-                .mapNotNull { part -> part.substringBefore('=', "").trim().takeIf { it.isNotBlank() }?.lowercase() }
-                .toSet()
             var wrote = false
-            cookieJar.getAllCookiesForHost(host).forEach { cookie ->
-                if (cookie.name.lowercase() !in existingNames || cookie.name.equals("ASP.NET_SessionId", ignoreCase = true)) {
-                    val cookieHeader = "${cookie.name}=${cookie.value}; path=${cookie.path}"
-                    cm.setCookie(url, cookieHeader)
-                    wrote = true
-                }
+            cookieJar.getMatchingCookiesForWebView(safeUrl).forEach { cookie ->
+                cm.setCookie(safeUrl, cookieJar.formatSetCookieHeader(cookie))
+                wrote = true
             }
             if (wrote) cm.flush()
         }
     }
 
     /**
-     * Imports any active portal session cookies already established in Android WebView
-     * into OkHttp's SessionCookieJar so Smart Fetch can reuse the working session.
+     * WebView's CookieManager.getCookie() omits Domain, Path, Secure, HttpOnly, and SameSite
+     * attributes. To avoid inventing permissive cookie defaults, WebView and native sessions
+     * are intentionally kept isolated in the reverse direction.
      */
-    fun syncCookiesFromWebView(url: String = PortalSection.PORTAL_HOME_URL): Boolean {
-        return runCatching {
-            val cm = CookieManager.getInstance()
-            val raw = cm.getCookie(url).orEmpty()
-            if (raw.isBlank()) return@runCatching false
-            val setCookies = raw.split(";")
-                .map { it.trim() }
-                .filter { it.contains('=') }
-                .map { "$it; path=/" }
-            if (setCookies.isEmpty()) return@runCatching false
-            cookieJar.saveRawSetCookies(url, setCookies)
-            hasActiveSessionForPortal()
-        }.getOrDefault(false)
+    fun syncCookiesFromWebView(@Suppress("UNUSED_PARAMETER") url: String = PortalSection.PORTAL_HOME_URL): Boolean {
+        return false
     }
 
     private fun pinUrlToPreferredHost(rawUrl: String): String {
@@ -896,7 +854,7 @@ object AspNetPortalClient {
         }
     }
 
-    private fun encodeUrlSpaces(raw: String): String = raw.trim().replace(" ", "%20")
+    private fun encodeUrlSpaces(raw: String): String = PortalUrlPolicy.encodeUrlSpaces(raw)
 
     private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation { cancel() }
@@ -932,10 +890,15 @@ object AspNetPortalClient {
         httpClient: OkHttpClient = client,
         refererUrl: String? = null
     ): Pair<String, String> {
-        val pinned = pinUrlToPreferredHost(encodeUrlSpaces(url))
+        val validatedStart = PortalUrlPolicy.validatePortalUrl(url)
+            ?: throw UnsafePortalDestinationException("Blocked unapproved or non-HTTPS portal URL.")
+        val pinned = pinUrlToPreferredHost(validatedStart)
+        val safePinned = PortalUrlPolicy.validatePortalUrl(pinned) ?: validatedStart
         val candidateUrls = buildList {
-            add(pinned)
-            alternatePortalUrl(pinned)?.let { add(it) }
+            add(safePinned)
+            alternatePortalUrl(safePinned)?.let { alt ->
+                PortalUrlPolicy.validatePortalUrl(alt)?.let { add(it) }
+            }
         }
 
         var lastError: Exception? = null
@@ -943,41 +906,67 @@ object AspNetPortalClient {
             val startUrl = candidateUrls[attempt]
             try {
                 var hopUrl = startUrl
+                var currentReferer = refererUrl?.let { PortalUrlPolicy.validatePortalUrl(it) }
+                val visited = hashSetOf<String>()
                 var redirects = 0
                 while (true) {
-                    val reqBuilder = Request.Builder()
-                        .url(hopUrl)
-                        .header("User-Agent", DESKTOP_USER_AGENT)
-                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                        .header("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8")
-                        .header("Upgrade-Insecure-Requests", "1")
-                        .header("Connection", "keep-alive")
-                    if (!refererUrl.isNullOrBlank()) {
-                        reqBuilder.header("Referer", refererUrl)
+                    if (!visited.add(hopUrl)) {
+                        throw IllegalStateException("Redirect loop detected.")
                     }
-                    val (code, location, bodyText, respUrl) = httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
-                        val status = response.code
-                        val loc = response.header("Location")
-                        val resolvedRespUrl = response.request.url.toString()
-                        val body = if (status in 200..299) {
-                            response.body?.string() ?: error("Empty response from portal")
-                        } else {
-                            ""
+                    val headers = linkedMapOf(
+                        "User-Agent" to DESKTOP_USER_AGENT,
+                        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language" to "en-IN,en;q=0.9,hi;q=0.8",
+                        "Upgrade-Insecure-Requests" to "1",
+                        "Connection" to "keep-alive"
+                    )
+                    if (!currentReferer.isNullOrBlank()) {
+                        headers["Referer"] = currentReferer
+                    }
+                    val transport = transportOverrideForTesting
+                    val (code, location, bodyText, respUrl) = if (transport != null) {
+                        val raw = transport.execute("GET", hopUrl, headers, null)
+                        if (raw.setCookies.isNotEmpty()) {
+                            cookieJar.saveRawSetCookies(raw.finalUrl, raw.setCookies)
                         }
-                        Quad(status, loc, body, resolvedRespUrl)
+                        Quad(raw.code, raw.location, raw.body, raw.finalUrl)
+                    } else {
+                        val reqBuilder = Request.Builder().url(hopUrl)
+                        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                        httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
+                            val status = response.code
+                            val loc = response.header("Location")
+                            val resolvedRespUrl = response.request.url.toString()
+                            val body = if (status in 200..299) {
+                                response.body?.string() ?: error("Empty response from portal")
+                            } else {
+                                ""
+                            }
+                            Quad(status, loc, body, resolvedRespUrl)
+                        }
                     }
                     if (code in 300..399 && !location.isNullOrBlank()) {
                         if (redirects >= 5) {
                             throw IllegalStateException("Too many redirects ($redirects)")
                         }
-                        val nextUrl = encodeUrlSpaces(resolveRelativeUrl(respUrl, location))
-                        val nextParsed = nextUrl.toHttpUrlOrNull()
-                            ?: throw IllegalStateException("Unsupported redirect URL")
-                        if (!isAllowedGovernmentHost(nextParsed.host)) {
-                            throw IllegalStateException("Redirect blocked host: ${nextParsed.host}")
+                        val nextRaw = PortalUrlPolicy.resolveRelativeUrl(respUrl, location)
+                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
+                            ?: run {
+                                recordDiagnostic(
+                                    stage = "get_redirect",
+                                    rawUrl = nextRaw,
+                                    hostPolicyAllowed = false,
+                                    httpStatus = code,
+                                    errorCategory = PortalErrorCode.REDIRECT_REJECTED.name
+                                )
+                                throw IllegalStateException("Redirect rejected: unapproved host or HTTP downgrade.")
+                            }
+                        // Strip Referer header when crossing origins
+                        if (!PortalUrlPolicy.isSameOrigin(hopUrl, nextSafe)) {
+                            currentReferer = null
                         }
                         redirects++
-                        hopUrl = nextUrl
+                        hopUrl = nextSafe
                         continue
                     }
                     if (code !in 200..299) {
@@ -986,9 +975,15 @@ object AspNetPortalClient {
                         }
                         error("HTTP $code")
                     }
+                    recordDiagnostic(
+                        stage = "get_complete",
+                        rawUrl = respUrl,
+                        hostPolicyAllowed = true,
+                        httpStatus = code
+                    )
                     runCatching {
-                        val finalHost = respUrl.toHttpUrlOrNull()?.host?.lowercase()
-                        if (finalHost == "jamabandi.nic.in" || finalHost == "www.jamabandi.nic.in") {
+                        val finalHost = PortalUrlPolicy.normalizeHost(respUrl.toHttpUrlOrNull()?.host)
+                        if (finalHost in PortalUrlPolicy.APEX_PORTAL_PAIR) {
                             preferredHost = finalHost
                         }
                     }
@@ -998,7 +993,12 @@ object AspNetPortalClient {
                 throw ce
             } catch (e: NonRetryableHttpException) {
                 throw e
+            } catch (e: UnsafePortalDestinationException) {
+                throw e
             } catch (e: Exception) {
+                if (e.message?.contains("Redirect", ignoreCase = true) == true) {
+                    throw e
+                }
                 lastError = e
                 if (attempt < candidateUrls.lastIndex) {
                     httpClient.connectionPool.evictAll()
@@ -1009,38 +1009,84 @@ object AspNetPortalClient {
         throw (lastError ?: IllegalStateException("Network error"))
     }
 
+    /**
+     * Executes a state-changing ASP.NET POST strictly once — NEVER automatically replays
+     * the POST after a timeout, connection reset, read error, or uncertain server failure.
+     */
     private suspend fun executePostWithFallback(
         postUrl: String,
         refererUrl: String,
         formPairs: List<Pair<String, String>>,
         httpClient: OkHttpClient = client
     ): Pair<String, String> {
-        val safePostUrl = pinUrlToPreferredHost(encodeUrlSpaces(postUrl))
-        val safeReferer = pinUrlToPreferredHost(encodeUrlSpaces(refererUrl))
+        val validatedPost = PortalUrlPolicy.validatePortalUrl(postUrl)
+            ?: run {
+                recordDiagnostic(
+                    stage = "post_validate",
+                    rawUrl = postUrl,
+                    hostPolicyAllowed = false,
+                    errorCategory = PortalErrorCode.UNSAFE_DESTINATION.name,
+                    postOutcomeCertainty = "NOT_SENT"
+                )
+                throw UnsafePortalDestinationException("Blocked unsafe or non-HTTPS form action destination.")
+            }
+        val validatedReferer = PortalUrlPolicy.validatePortalUrl(refererUrl) ?: validatedPost
+        val pinnedPost = PortalUrlPolicy.validatePortalUrl(pinUrlToPreferredHost(validatedPost)) ?: validatedPost
+        val pinnedReferer = PortalUrlPolicy.validatePortalUrl(pinUrlToPreferredHost(validatedReferer)) ?: validatedReferer
+        val originHeader = PortalUrlPolicy.extractOrigin(pinnedReferer)
+
         val formBuilder = FormBody.Builder()
         formPairs.forEach { (k, v) -> formBuilder.add(k, v) }
         val body = formBuilder.build()
 
-        var lastError: Exception? = null
-        for (attempt in 0..1) {
-            try {
-                var hopUrl = safePostUrl
-                var method = "POST"
-                var redirects = 0
-                while (true) {
-                    val reqBuilder = Request.Builder()
-                        .url(hopUrl)
-                        .header("User-Agent", DESKTOP_USER_AGENT)
-                        .header("Referer", safeReferer)
-                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                        .header("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8")
-                        .header("Connection", "keep-alive")
+        var hopUrl = pinnedPost
+        var method = "POST"
+        var includeOriginHeaders = true
+        val visited = hashSetOf<String>()
+        var redirects = 0
+        var postTransmitted = false
+
+        try {
+            while (true) {
+                if (!visited.add("$method|$hopUrl")) {
+                    throw IllegalStateException("Redirect loop detected.")
+                }
+                val headers = linkedMapOf(
+                    "User-Agent" to DESKTOP_USER_AGENT,
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "en-IN,en;q=0.9,hi;q=0.8",
+                    "Connection" to "keep-alive"
+                )
+                if (includeOriginHeaders) {
+                    headers["Referer"] = pinnedReferer
                     if (method == "POST") {
-                        reqBuilder.header("Origin", extractOrigin(safeReferer)).post(body)
-                    } else {
-                        reqBuilder.header("Upgrade-Insecure-Requests", "1").get()
+                        headers["Origin"] = originHeader
                     }
-                    val (code, location, bodyText, respUrl) = httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
+                }
+                if (method == "GET") {
+                    headers["Upgrade-Insecure-Requests"] = "1"
+                }
+
+                if (method == "POST") {
+                    postTransmitted = true
+                }
+                val transport = transportOverrideForTesting
+                val (code, location, bodyText, respUrl) = if (transport != null) {
+                    val outgoingPairs = if (method == "POST") formPairs else null
+                    val raw = transport.execute(method, hopUrl, headers, outgoingPairs)
+                    if (raw.setCookies.isNotEmpty()) {
+                        cookieJar.saveRawSetCookies(raw.finalUrl, raw.setCookies)
+                    }
+                    Quad(raw.code, raw.location, raw.body, raw.finalUrl)
+                } else {
+                    val reqBuilder = Request.Builder().url(hopUrl)
+                    headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                    if (method == "POST") {
+                        reqBuilder.post(body)
+                    } else {
+                        reqBuilder.get()
+                    }
+                    httpClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
                         val status = response.code
                         val loc = response.header("Location")
                         val resolvedRespUrl = response.request.url.toString()
@@ -1051,42 +1097,85 @@ object AspNetPortalClient {
                         }
                         Quad(status, loc, text, resolvedRespUrl)
                     }
-                    if (code in 300..399 && !location.isNullOrBlank()) {
-                        if (redirects >= 5) {
-                            throw IllegalStateException("Too many redirects ($redirects)")
-                        }
-                        val nextUrl = encodeUrlSpaces(resolveRelativeUrl(respUrl, location))
-                        val nextParsed = nextUrl.toHttpUrlOrNull()
-                            ?: throw IllegalStateException("Unsupported redirect URL")
-                        if (!isAllowedGovernmentHost(nextParsed.host)) {
-                            throw IllegalStateException("Redirect blocked host: ${nextParsed.host}")
-                        }
-                        if (code == 301 || code == 302 || code == 303) {
-                            method = "GET"
-                        }
-                        redirects++
-                        hopUrl = nextUrl
-                        continue
-                    }
-                    if (code !in 200..299) {
-                        if (code in 400..499) throw NonRetryableHttpException(code)
-                        error("HTTP $code")
-                    }
-                    return bodyText to respUrl
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: NonRetryableHttpException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-                if (attempt == 0) {
-                    httpClient.connectionPool.evictAll()
-                    delay(120)
+
+                if (code in 300..399 && !location.isNullOrBlank()) {
+                    if (redirects >= 5) {
+                        throw IllegalStateException("Too many redirects ($redirects)")
+                    }
+                    val nextRaw = PortalUrlPolicy.resolveRelativeUrl(respUrl, location)
+                    val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw)
+                        ?: run {
+                            recordDiagnostic(
+                                stage = "post_redirect",
+                                rawUrl = nextRaw,
+                                hostPolicyAllowed = false,
+                                httpStatus = code,
+                                errorCategory = PortalErrorCode.REDIRECT_REJECTED.name,
+                                postOutcomeCertainty = if (postTransmitted) "UNCERTAIN" else "NOT_SENT"
+                            )
+                            throw IllegalStateException("Redirect rejected: unapproved host or HTTP downgrade.")
+                        }
+                    val sameOrigin = PortalUrlPolicy.isSameOrigin(hopUrl, nextSafe)
+                    if (code == 307 || code == 308) {
+                        // Never replay a POST body across origin changes
+                        if (!sameOrigin && method == "POST") {
+                            throw IllegalStateException("Redirect rejected: cross-origin POST replay blocked.")
+                        }
+                    } else if (code == 301 || code == 302 || code == 303) {
+                        method = "GET"
+                        if (!sameOrigin) {
+                            includeOriginHeaders = false
+                        }
+                    }
+                    redirects++
+                    hopUrl = nextSafe
+                    continue
                 }
+                if (code !in 200..299) {
+                    if (code in 400..499) throw NonRetryableHttpException(code)
+                    throw UncertainPostOutcomeException(UNCERTAIN_POST_MESSAGE, IllegalStateException("HTTP $code"))
+                }
+                recordDiagnostic(
+                    stage = "post_complete",
+                    rawUrl = respUrl,
+                    hostPolicyAllowed = true,
+                    httpStatus = code,
+                    postOutcomeCertainty = "CONFIRMED_OK"
+                )
+                return bodyText to respUrl
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: UnsafePortalDestinationException) {
+            throw e
+        } catch (e: NonRetryableHttpException) {
+            throw e
+        } catch (e: UncertainPostOutcomeException) {
+            recordDiagnostic(
+                stage = "post_uncertain",
+                rawUrl = hopUrl,
+                hostPolicyAllowed = true,
+                errorCategory = PortalErrorCode.SUBMISSION_UNCERTAIN.name,
+                postOutcomeCertainty = "UNCERTAIN"
+            )
+            throw e
+        } catch (e: Exception) {
+            if (e.message?.contains("Redirect", ignoreCase = true) == true) {
+                throw e
+            }
+            if (postTransmitted) {
+                recordDiagnostic(
+                    stage = "post_uncertain",
+                    rawUrl = hopUrl,
+                    hostPolicyAllowed = true,
+                    errorCategory = PortalErrorCode.SUBMISSION_UNCERTAIN.name,
+                    postOutcomeCertainty = "UNCERTAIN"
+                )
+                throw UncertainPostOutcomeException(UNCERTAIN_POST_MESSAGE, e)
+            }
+            throw e
         }
-        throw (lastError ?: IllegalStateException("Server postback failed"))
     }
 
     private inline fun <T> runPortalCatching(block: () -> T): Result<T> {
@@ -1128,18 +1217,8 @@ object AspNetPortalClient {
                     ) {
                         return@forEach
                     }
-                    val parsedMenuUrl = absUrl.toHttpUrlOrNull() ?: return@forEach
-                    val menuHost = parsedMenuUrl.host.lowercase()
-                    val isOfficialHost = menuHost == "jamabandi.nic.in" ||
-                        menuHost.endsWith(".jamabandi.nic.in") ||
-                        menuHost == "nic.in" ||
-                        menuHost.endsWith(".nic.in") ||
-                        menuHost == "haryana.gov.in" ||
-                        menuHost.endsWith(".haryana.gov.in")
-                    if (!isOfficialHost) {
-                        return@forEach
-                    }
-                    if (seenUrls.add(absUrl)) {
+                    val safeMenuUrl = PortalUrlPolicy.validatePortalUrl(absUrl) ?: return@forEach
+                    if (seenUrls.add(safeMenuUrl)) {
                         val parentGroup = anchor.closest("li.dropdown, li.nav-item, div.dropdown")
                             ?.children()
                             ?.firstOrNull { it.tagName() == "a" || it.tagName() == "button" }
@@ -1164,9 +1243,6 @@ object AspNetPortalClient {
         targetUrl: String,
         httpClient: OkHttpClient
     ): Pair<Document, String> {
-        if (!hasActiveSessionForPortal()) {
-            syncCookiesFromWebView(PortalSection.PORTAL_HOME_URL)
-        }
         val (html, finalUrl) = try {
             executeGetWithFallback(targetUrl, httpClient = httpClient)
         } catch (err: Exception) {
@@ -1377,75 +1453,69 @@ object AspNetPortalClient {
                     submitButton = submitButton
                 )
 
-                val postUrl = if (PortalSection.isErrorPageUrl(page.formActionUrl)) {
+                val rawAction = page.formActionUrl.trim()
+                if (rawAction == PortalUrlPolicy.INVALID_ACTION_SENTINEL) {
+                    recordDiagnostic(
+                        stage = "post_action_blocked",
+                        rawUrl = rawAction,
+                        hostPolicyAllowed = false,
+                        errorCategory = PortalErrorCode.UNSAFE_DESTINATION.name,
+                        postOutcomeCertainty = "NOT_SENT"
+                    )
+                    throw UnsafePortalDestinationException(
+                        "Blocked form submission: the portal form action targeted an unapproved or insecure host."
+                    )
+                }
+                val candidatePostUrl = if (rawAction.isBlank()) {
+                    canonicalUrl
+                } else if (PortalSection.isErrorPageUrl(rawAction)) {
                     canonicalUrl
                 } else {
-                    page.formActionUrl.ifBlank { canonicalUrl }
+                    rawAction
                 }
+                val postUrl = PortalUrlPolicy.validatePortalUrl(candidatePostUrl)
+                    ?: run {
+                        recordDiagnostic(
+                            stage = "post_action_blocked",
+                            rawUrl = candidatePostUrl,
+                            hostPolicyAllowed = false,
+                            errorCategory = PortalErrorCode.UNSAFE_DESTINATION.name,
+                            postOutcomeCertainty = "NOT_SENT"
+                        )
+                        throw UnsafePortalDestinationException(
+                            "Blocked form submission: destination must be an approved HTTPS Haryana Jamabandi host."
+                        )
+                    }
                 val refererUrl = if (PortalSection.isErrorPageUrl(page.currentUrl)) canonicalUrl else page.currentUrl
 
-                var (html, finalUrl) = executePostWithFallback(
+                // Execute POST strictly once; never automatically replay a POST after an error page or uncertain outcome.
+                val (html, finalUrl) = executePostWithFallback(
                     postUrl = postUrl,
                     refererUrl = refererUrl,
                     formPairs = formPairs,
                     httpClient = httpClient
                 )
-                var doc = Jsoup.parse(html, finalUrl)
+                val doc = Jsoup.parse(html, finalUrl)
 
-                // If ASP.NET returned Error Page or dropped session/form state during cascading postback,
-                // only replay non-CAPTCHA postbacks. Never replay a user's old CAPTCHA text into a brand-new session.
                 val droppedForm = doc.select("form").isEmpty() ||
                     (page.hiddenFields.containsKey("__VIEWSTATE") &&
                         doc.select("input[name=__VIEWSTATE]").isEmpty())
-                val hasSubmittedCaptcha = page.textFields
-                    .filter { it.isCaptchaField }
-                    .any { !(textValues[it.name] ?: it.value).isBlank() }
                 if (isPortalErrorPage(doc, finalUrl) || droppedForm) {
                     val failureDetail = when {
-                        isPortalErrorPage(doc, finalUrl) -> "Error page: ${doc.title().trim().ifBlank { finalUrl }}"
+                        isPortalErrorPage(doc, finalUrl) -> "Error page: ${doc.title().trim().ifBlank { PortalUrlPolicy.redactUrlForLog(finalUrl) }}"
                         droppedForm -> "Portal dropped ASP.NET form state (__VIEWSTATE)"
                         else -> "Session expired"
                     }
-                    if (hasSubmittedCaptcha) {
-                        throw PortalErrorPageException(
-                            "jamabandi.nic.in session expired before submitting CAPTCHA ($failureDetail). Tap Resync API to load a fresh CAPTCHA."
-                        )
-                    }
-                    cookieJar.clearAll()
-                    preferredHost = null
-                    httpClient.connectionPool.evictAll()
-                    delay(120)
-                    val (freshDoc, freshUrl) = fetchCleanDocument(canonicalUrl, httpClient)
-                    val freshPage = parseDocumentToPage(
-                        doc = freshDoc,
-                        currentUrl = freshUrl,
-                        fetchCaptchaImage = false,
-                        fetchDurationMs = 1L
+                    recordDiagnostic(
+                        stage = "post_error_page",
+                        rawUrl = finalUrl,
+                        hostPolicyAllowed = true,
+                        errorCategory = PortalErrorCode.SESSION_EXPIRED.name,
+                        postOutcomeCertainty = "CONFIRMED_ERROR_PAGE"
                     )
-                    val replayPairs = buildPostBackFormPairs(
-                        page = freshPage,
-                        eventTarget = eventTarget,
-                        eventArgument = eventArgument,
-                        selectValues = selectValues,
-                        radioValues = radioValues,
-                        textValues = textValues,
-                        submitButton = submitButton
+                    throw PortalErrorPageException(
+                        "jamabandi.nic.in returned an error or expired session ($failureDetail). Return to the portal page and verify state before submitting again."
                     )
-                    val replayAction = freshPage.formActionUrl.ifBlank { canonicalUrl }
-                    val replayed = executePostWithFallback(
-                        postUrl = replayAction,
-                        refererUrl = freshPage.currentUrl,
-                        formPairs = replayPairs,
-                        httpClient = httpClient
-                    )
-                    html = replayed.first
-                    finalUrl = replayed.second
-                    doc = Jsoup.parse(html, finalUrl)
-                    if (isPortalErrorPage(doc, finalUrl)) {
-                        throw PortalErrorPageException(
-                            "jamabandi.nic.in returned an Error Page on postback ($failureDetail). Tap Reset Session or Open Official Portal."
-                        )
-                    }
                 }
 
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
@@ -1495,51 +1565,96 @@ object AspNetPortalClient {
     }
 
     private fun fetchImageBytesRaw(imageUrl: String, refererUrl: String): ByteArray? {
-        val parsedImageUrl = imageUrl.toHttpUrlOrNull() ?: return null
+        val safeImageUrl = PortalUrlPolicy.validatePortalUrl(imageUrl) ?: return null
+        val safeReferer = PortalUrlPolicy.validatePortalUrl(refererUrl)
         val okBytes = runCatching {
-            val request = Request.Builder()
-                .url(parsedImageUrl)
-                .header("User-Agent", DESKTOP_USER_AGENT)
-                .header("Referer", refererUrl)
-                .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                .header("Pragma", "no-cache")
-                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                .header("Connection", "close")
-                .build()
-            imageClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@runCatching null
-                val bytes = response.body?.bytes() ?: return@runCatching null
-                if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
+            var hopUrl = safeImageUrl
+            val visited = hashSetOf<String>()
+            var redirects = 0
+            while (true) {
+                if (!visited.add(hopUrl)) return@runCatching null
+                val parsedHop = hopUrl.toHttpUrlOrNull() ?: return@runCatching null
+                val reqBuilder = Request.Builder()
+                    .url(parsedHop)
+                    .header("User-Agent", DESKTOP_USER_AGENT)
+                    .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                    .header("Pragma", "no-cache")
+                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    .header("Connection", "close")
+                if (!safeReferer.isNullOrBlank() && PortalUrlPolicy.isSameOrigin(hopUrl, safeReferer)) {
+                    reqBuilder.header("Referer", safeReferer)
+                }
+                val (code, loc, bytes) = imageClient.newCall(reqBuilder.build()).execute().use { response ->
+                    val status = response.code
+                    val location = response.header("Location")
+                    val payload = if (status in 200..299) response.body?.bytes() else null
+                    Triple(status, location, payload)
+                }
+                if (code in 300..399 && !loc.isNullOrBlank()) {
+                    if (redirects >= 3) return@runCatching null
+                    val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, loc)
+                    val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw) ?: return@runCatching null
+                    redirects++
+                    hopUrl = nextSafe
+                    continue
+                }
+                if (bytes != null && BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) {
+                    return@runCatching bytes
+                }
+                return@runCatching null
             }
+            @Suppress("UNREACHABLE_CODE")
+            null
         }.getOrNull()
         if (okBytes != null) return okBytes
 
-        // Fallback to platform HttpURLConnection with synced session cookies
-        var conn: HttpURLConnection? = null
+        // Fallback to platform HttpURLConnection with redirects disabled and per-hop validation
         return runCatching {
-            conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                useCaches = false
-                connectTimeout = 3_000
-                readTimeout = 4_000
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
-                setRequestProperty("Referer", refererUrl)
-                setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
-                setRequestProperty("Pragma", "no-cache")
-                setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                setRequestProperty("Connection", "close")
-                val cookies = cookieJar.cookieHeaderFor(imageUrl)
-                if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+            var hopUrl = safeImageUrl
+            val visited = hashSetOf<String>()
+            var redirects = 0
+            while (true) {
+                if (!visited.add(hopUrl)) return@runCatching null
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(hopUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        useCaches = false
+                        connectTimeout = 3_000
+                        readTimeout = 4_000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+                        if (!safeReferer.isNullOrBlank() && PortalUrlPolicy.isSameOrigin(hopUrl, safeReferer)) {
+                            setRequestProperty("Referer", safeReferer)
+                        }
+                        setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
+                        setRequestProperty("Pragma", "no-cache")
+                        setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                        setRequestProperty("Connection", "close")
+                        val cookies = cookieJar.cookieHeaderFor(hopUrl)
+                        if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+                    }
+                    val code = conn.responseCode
+                    val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
+                    cookieJar.saveRawSetCookies(hopUrl, setCookies)
+                    if (code in 300..399) {
+                        val loc = conn.getHeaderField("Location") ?: return@runCatching null
+                        if (redirects >= 3) return@runCatching null
+                        val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, loc)
+                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw) ?: return@runCatching null
+                        redirects++
+                        hopUrl = nextSafe
+                        continue
+                    }
+                    if (code !in 200..299) return@runCatching null
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    return@runCatching if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
+                } finally {
+                    conn?.disconnect()
+                }
             }
-            val code = conn!!.responseCode
-            val setCookies = conn!!.headerFields["Set-Cookie"].orEmpty()
-            cookieJar.saveRawSetCookies(conn!!.url.toString(), setCookies)
-            if (code !in 200..299) return@runCatching null
-            val bytes = conn!!.inputStream.use { it.readBytes() }
-            if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
-        }.also {
-            conn?.disconnect()
+            @Suppress("UNREACHABLE_CODE")
+            null
         }.getOrNull()
     }
 
@@ -1564,7 +1679,13 @@ object AspNetPortalClient {
         }
         val pageTitle = doc.title().trim().ifBlank { "Jamabandi Haryana" }
         val form = doc.selectFirst("form#aspnetForm, form#form1, form[method=post i], form")
-        val formActionUrl = form?.absUrl("action")?.takeIf { it.isNotBlank() && !PortalSection.isErrorPageUrl(it) } ?: currentUrl
+        val rawFormAction = form?.attr("action")?.trim().orEmpty()
+        val formActionUrl = if (rawFormAction.isBlank() || PortalSection.isErrorPageUrl(rawFormAction)) {
+            PortalUrlPolicy.validatePortalUrl(currentUrl) ?: PortalUrlPolicy.INVALID_ACTION_SENTINEL
+        } else {
+            PortalUrlPolicy.resolveAndValidateFormAction(currentUrl, rawFormAction)
+                ?: PortalUrlPolicy.INVALID_ACTION_SENTINEL
+        }
         val formScope: Element = form ?: doc
 
         // 1. Hidden ASP.NET fields
@@ -1942,10 +2063,11 @@ object AspNetPortalClient {
                 continue
             }
             val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
-            if (absUrl.startsWith("http", ignoreCase = true) && fetchImageOverNetwork) {
-                val bytes = fetchImageBytesRaw(absUrl, currentUrl)
+            val safeAbsUrl = PortalUrlPolicy.validatePortalUrl(absUrl)
+            if (safeAbsUrl != null && fetchImageOverNetwork) {
+                val bytes = fetchImageBytesRaw(safeAbsUrl, currentUrl)
                 if (bytes != null) {
-                    return CaptchaResolution(imageUrl = absUrl, imageBytes = bytes, textPrompt = null)
+                    return CaptchaResolution(imageUrl = safeAbsUrl, imageBytes = bytes, textPrompt = null)
                 }
             }
         }
@@ -1957,7 +2079,7 @@ object AspNetPortalClient {
                 rawSrc
             } else {
                 img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
-                    .takeIf { it.startsWith("http", ignoreCase = true) }
+                    .let { PortalUrlPolicy.validatePortalUrl(it) }
             }
         }
 
@@ -1997,32 +2119,30 @@ object AspNetPortalClient {
         val winOpenMatch = Regex("window\\.open\\(\\s*['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
             .find("$rawHref $onclick")
         if (winOpenMatch != null) {
-            val resolved = encodeUrlSpaces(resolveRelativeUrl(currentUrl, winOpenMatch.groupValues[1]))
-            if (resolved.startsWith("http", ignoreCase = true)) {
-                return ParsedActionLink(label = label, url = resolved)
+            val resolved = PortalUrlPolicy.resolveRelativeUrl(currentUrl, winOpenMatch.groupValues[1])
+            val safeResolved = PortalUrlPolicy.validatePortalUrl(resolved)
+            if (safeResolved != null) {
+                return ParsedActionLink(label = label, url = safeResolved)
             }
+            return null
         }
 
         val abs = a.absUrl("href").trim().ifBlank {
             if (rawHref.isNotBlank() && !rawHref.startsWith("javascript:", ignoreCase = true) && !rawHref.startsWith("#")) {
-                resolveRelativeUrl(currentUrl, rawHref)
+                PortalUrlPolicy.resolveRelativeUrl(currentUrl, rawHref)
             } else {
                 ""
             }
         }
-        val cleanAbs = encodeUrlSpaces(abs)
-        if (cleanAbs.startsWith("http", ignoreCase = true)) {
-            return ParsedActionLink(label = label, url = cleanAbs)
+        val safeAbs = PortalUrlPolicy.validatePortalUrl(abs)
+        if (safeAbs != null) {
+            return ParsedActionLink(label = label, url = safeAbs)
         }
         return null
     }
 
     private fun resolveRelativeUrl(baseUrl: String, relative: String): String {
-        val safeBase = encodeUrlSpaces(baseUrl)
-        val safeRel = encodeUrlSpaces(relative)
-        return runCatching {
-            URI(safeBase).resolve(safeRel).toString()
-        }.getOrDefault(safeRel)
+        return PortalUrlPolicy.resolveRelativeUrl(baseUrl, relative)
     }
 
     private fun findLabelForId(doc: Document, id: String): Element? {
@@ -2060,10 +2180,6 @@ object AspNetPortalClient {
     }
 
     private fun extractOrigin(url: String): String {
-        return runCatching {
-            val parsed = URL(url)
-            val port = if (parsed.port != -1 && parsed.port != parsed.defaultPort) ":${parsed.port}" else ""
-            "${parsed.protocol}://${parsed.host}$port"
-        }.getOrDefault(PortalSection.PORTAL_HOME_URL.trimEnd('/'))
+        return PortalUrlPolicy.extractOrigin(url)
     }
 }

@@ -14,6 +14,12 @@ import type { AppStrings } from '../i18n/strings.ts';
 import type { AppLanguage, CaptchaTokenState, PortalSectionId } from '../shared/types.ts';
 import type { AppTheme } from '../utils/storage.ts';
 import { formatCountdownMmSs } from '../utils/calculator.ts';
+import {
+  computeDampedPullOffset,
+  computePullProgress,
+  shouldBeginPull,
+  shouldTriggerPullReload,
+} from '../utils/pullToRefresh.ts';
 
 interface PortalScreenProps {
   strings: AppStrings;
@@ -56,7 +62,16 @@ export function PortalScreen({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [loadedKey, setLoadedKey] = useState<string>('');
   const [timedOutKey, setTimedOutKey] = useState<string>('');
+  const [pullProgress, setPullProgress] = useState<number>(0);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const pullOffsetRef = useRef<number>(0);
+  const touchStateRef = useRef({
+    active: false,
+    cancelled: false,
+    startX: 0,
+    startY: 0,
+    originY: 0,
+  });
 
   const quickSections: PortalSectionId[] = [
     'home',
@@ -93,6 +108,99 @@ export function PortalScreen({
   const handleReloadFrame = () => {
     setTimedOutKey('');
     setReloadNonce((n) => n + 1);
+  };
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.source !== iframeRef.current?.contentWindow) return;
+      const data = ev.data as { type?: string; phase?: string; dy?: number } | null;
+      if (!data || data.type !== 'jamabandi:pull-refresh') return;
+      if (data.phase === 'pull' && typeof data.dy === 'number') {
+        const damped = computeDampedPullOffset(data.dy);
+        pullOffsetRef.current = damped;
+        setPullProgress(computePullProgress(damped));
+      } else if (data.phase === 'release') {
+        const shouldReload = shouldTriggerPullReload(pullOffsetRef.current);
+        pullOffsetRef.current = 0;
+        setPullProgress(0);
+        if (shouldReload) {
+          setTimedOutKey('');
+          setReloadNonce((n) => n + 1);
+        }
+      } else if (data.phase === 'cancel') {
+        pullOffsetRef.current = 0;
+        setPullProgress(0);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  const handleContainerTouchStart = (ev: React.TouchEvent<HTMLElement>) => {
+    if (ev.touches.length !== 1) {
+      touchStateRef.current.cancelled = true;
+      pullOffsetRef.current = 0;
+      setPullProgress(0);
+      return;
+    }
+    const t = ev.touches[0];
+    touchStateRef.current = {
+      active: false,
+      cancelled: window.scrollY > 0,
+      startX: t.clientX,
+      startY: t.clientY,
+      originY: t.clientY,
+    };
+  };
+
+  const handleContainerTouchMove = (ev: React.TouchEvent<HTMLElement>) => {
+    if (ev.touches.length !== 1) {
+      touchStateRef.current.cancelled = true;
+      touchStateRef.current.active = false;
+      pullOffsetRef.current = 0;
+      setPullProgress(0);
+      return;
+    }
+    const st = touchStateRef.current;
+    if (st.cancelled) return;
+    const t = ev.touches[0];
+    const dx = t.clientX - st.startX;
+    const dy = t.clientY - st.startY;
+    if (!st.active) {
+      if (window.scrollY > 0 || dy < -10 || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) {
+        st.cancelled = true;
+        return;
+      }
+      if (
+        shouldBeginPull({
+          canScrollUp: window.scrollY > 0,
+          touchCount: ev.touches.length,
+          dx,
+          dy,
+        })
+      ) {
+        st.active = true;
+        st.originY = t.clientY;
+      }
+    }
+    if (st.active) {
+      const damped = computeDampedPullOffset(Math.max(0, t.clientY - st.originY));
+      pullOffsetRef.current = damped;
+      setPullProgress(computePullProgress(damped));
+    }
+  };
+
+  const handleContainerTouchEnd = () => {
+    const st = touchStateRef.current;
+    const shouldReload = st.active && shouldTriggerPullReload(pullOffsetRef.current);
+    st.active = false;
+    st.cancelled = false;
+    pullOffsetRef.current = 0;
+    setPullProgress(0);
+    if (shouldReload) {
+      handleReloadFrame();
+    }
   };
 
   const handlePrint = () => {
@@ -216,7 +324,13 @@ export function PortalScreen({
       </div>
 
       {/* Unified Civic Browser Window */}
-      <section className="overflow-hidden rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)]">
+      <section
+        onTouchStart={handleContainerTouchStart}
+        onTouchMove={handleContainerTouchMove}
+        onTouchEnd={handleContainerTouchEnd}
+        onTouchCancel={handleContainerTouchEnd}
+        className="overflow-hidden rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)]"
+      >
         {/* Bookmark / Quick Section Strip */}
         <div
           role="navigation"
@@ -357,6 +471,26 @@ export function PortalScreen({
 
         {/* Live Embedded Iframe */}
         <div className="relative w-full bg-[var(--color-surface)]">
+          {pullProgress > 0.02 && (
+            <div
+              data-testid="portal-pull-to-refresh-indicator"
+              aria-hidden="true"
+              className={`pointer-events-none absolute left-1/2 top-0 z-20 flex h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border shadow-md transition-colors ${
+                pullProgress >= 1
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)] text-[var(--color-primary)]'
+                  : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface-variant)]'
+              }`}
+              style={{
+                transform: `translate(-50%, ${Math.round(-44 + pullProgress * 92)}px) scale(${0.85 + pullProgress * 0.15})`,
+                opacity: Math.max(0.35, pullProgress),
+              }}
+            >
+              <RotateCw
+                className="h-5 w-5"
+                style={{ transform: `rotate(${Math.round(pullProgress * 300)}deg)` }}
+              />
+            </div>
+          )}
           <iframe
             ref={iframeRef}
             key={frameKey}

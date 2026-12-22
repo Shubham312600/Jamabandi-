@@ -1130,7 +1130,12 @@ class JamabandiViewModel(
             PortalErrorCode.HTTP_ACCESS_DENIED -> "The portal denied access to this request (HTTP 401/403)."
             PortalErrorCode.HTTP_RATE_LIMITED -> "The portal rate-limited requests (HTTP 429). Wait before retrying."
             PortalErrorCode.HTTP_SERVER_ERROR -> "The government portal returned a server error (HTTP 5xx)."
-            PortalErrorCode.REDIRECT_REJECTED -> "Portal redirect was rejected because it looped or targeted an unapproved host."
+            PortalErrorCode.REDIRECT_REJECTED -> "Portal redirect was rejected because it looped, downgraded to HTTP, or targeted an unapproved host."
+            PortalErrorCode.UNSAFE_DESTINATION -> raw.ifBlank {
+                "Blocked an unapproved or insecure portal destination. Only official HTTPS Haryana Jamabandi hosts are allowed."
+            }
+            PortalErrorCode.SUBMISSION_UNCERTAIN ->
+                "The portal connection was interrupted. We cannot confirm whether the request was processed. Return to the portal page and check its current state before submitting again."
             PortalErrorCode.SESSION_EXPIRED -> raw.ifBlank {
                 "Your portal session expired or returned an error page. Tap Reset Session or Open Official Portal."
             }

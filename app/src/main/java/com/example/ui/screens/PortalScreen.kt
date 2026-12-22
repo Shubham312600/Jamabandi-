@@ -12,7 +12,10 @@ import android.net.NetworkRequest
 import android.net.http.SslError
 import android.os.Build
 import android.os.Message
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
@@ -25,10 +28,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -64,6 +69,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,7 +99,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,9 +111,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.local.RecordType
 import com.example.data.portal.PortalSection
+import com.example.data.portal.PortalUrlPolicy
 import com.example.i18n.AppStrings
 import com.example.ui.PortalLoadCommand
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 data class PortalBrowserSnapshot(
     val currentUrl: String = PortalSection.HOME.defaultUrl,
@@ -165,7 +176,10 @@ fun PortalScreen(
     var popupTitle by remember { mutableStateOf("Nakal Report") }
     var popupProgress by remember { mutableIntStateOf(0) }
     var popupLoading by remember { mutableStateOf(false) }
+    var mainPullProgress by remember { mutableFloatStateOf(0f) }
+    var popupPullProgress by remember { mutableFloatStateOf(0f) }
     var activeJsDialog by remember { mutableStateOf<PortalJsDialog?>(null) }
+    var blockedDestination by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val closePopup: () -> Unit = {
         val closing = popupWebView
@@ -174,6 +188,7 @@ fun PortalScreen(
         popupTitle = "Nakal Report"
         popupProgress = 0
         popupLoading = false
+        popupPullProgress = 0f
         closing?.let { pv ->
             runCatching {
                 pv.stopLoading()
@@ -320,6 +335,14 @@ fun PortalScreen(
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                safeBrowsingEnabled = true
+            }
             userAgentString = WebSettings.getDefaultUserAgent(context)
         }
         if (changed && webView.url != null) {
@@ -341,7 +364,15 @@ fun PortalScreen(
             showBrandedLoading = true
             isDeviceOnline = isNetworkCurrentlyAvailable(context)
             webView.post {
-                webView.loadUrl(portalCommand.url)
+                val safeUrl = PortalUrlPolicy.validatePortalUrl(portalCommand.url)
+                if (safeUrl != null) {
+                    blockedDestination = null
+                    webView.loadUrl(safeUrl)
+                } else {
+                    isLoading = false
+                    showBrandedLoading = false
+                    blockedDestination = portalCommand.url to "Blocked unsafe or non-HTTPS portal destination."
+                }
             }
         }
     }
@@ -355,24 +386,60 @@ fun PortalScreen(
         }
         fun handlePortalUrl(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
-            val host = uri.host?.lowercase().orEmpty()
+            val rawUrl = uri.toString()
             val scheme = uri.scheme?.lowercase().orEmpty()
-            if (scheme == "about" || scheme == "data" || scheme == "blob") {
+            val host = PortalUrlPolicy.normalizeHost(uri.host)
+
+            if (rawUrl == "about:blank") {
                 return false
             }
-            if (scheme == "http" || scheme == "https") {
-                if (host.endsWith("jamabandi.nic.in") ||
-                    host.endsWith("nic.in") ||
-                    host.endsWith("haryana.gov.in")
-                ) {
-                    return false
-                }
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                }
+
+            // Reject non-HTTPS schemes for main/popup navigation (no http downgrade, javascript:, file:, content:, intent:)
+            if (scheme == "http") {
+                blockedDestination = PortalUrlPolicy.redactUrlForLog(rawUrl) to
+                    "Blocked insecure HTTP navigation. Only HTTPS access to the official portal is allowed."
                 return true
             }
+            if (scheme != "https") {
+                blockedDestination = (scheme.ifBlank { "unknown" } + "://") to
+                    "Blocked unsupported navigation scheme for your security."
+                return true
+            }
+
+            if (PortalUrlPolicy.isAllowedPortalUrl(rawUrl)) {
+                blockedDestination = null
+                return false
+            }
+
+            if (PortalUrlPolicy.isLookalikeGovernmentHost(host)) {
+                blockedDestination = PortalUrlPolicy.redactUrlForLog(rawUrl) to
+                    "Blocked lookalike or unapproved government-style host."
+                return true
+            }
+
+            if (PortalUrlPolicy.isSafeExternalUrl(rawUrl)) {
+                onOpenExternal(rawUrl)
+                return true
+            }
+
+            blockedDestination = PortalUrlPolicy.redactUrlForLog(rawUrl) to
+                "Blocked unsafe or malformed external destination."
             return true
+        }
+
+        fun handlePortalDownload(
+            url: String,
+            userAgent: String,
+            contentDisposition: String?,
+            mimeType: String?
+        ) {
+            val safeUrl = PortalUrlPolicy.validatePortalUrl(url)
+            if (safeUrl == null) {
+                blockedDestination = PortalUrlPolicy.redactUrlForLog(url) to
+                    "Blocked download from an unapproved or non-HTTPS source."
+                return
+            }
+            onPortalDownload(safeUrl, userAgent, contentDisposition, mimeType, portalCommand.section)
         }
 
         fun createPopupWebView(): WebView {
@@ -412,10 +479,17 @@ fun PortalScreen(
                     setSupportZoom(true)
                     allowFileAccess = false
                     allowContentAccess = false
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
                     // Wide desktop-fit viewport so wide Nakal (Form No. 10) tables fit & zoom smoothly
                     useWideViewPort = true
                     loadWithOverviewMode = true
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        safeBrowsingEnabled = true
+                    }
                     userAgentString = WebSettings.getDefaultUserAgent(context)
                 }
                 webViewClient = object : WebViewClient() {
@@ -447,6 +521,8 @@ fun PortalScreen(
                     ) {
                         handler?.cancel()
                         popupLoading = false
+                        blockedDestination = PortalUrlPolicy.redactUrlForLog(error?.url ?: popupUrl) to
+                            "TLS certificate verification failed (code ${error?.primaryError ?: -1}). Connection cancelled for your security."
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -503,7 +579,7 @@ fun PortalScreen(
                     }
                 }
                 setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-                    onPortalDownload(url, userAgent, contentDisposition, mimetype, portalCommand.section)
+                    handlePortalDownload(url, userAgent, contentDisposition, mimetype)
                 }
             }
         }
@@ -639,7 +715,7 @@ fun PortalScreen(
         }
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-            onPortalDownload(url, userAgent, contentDisposition, mimetype, portalCommand.section)
+            handlePortalDownload(url, userAgent, contentDisposition, mimetype)
         }
 
         onDispose {
@@ -683,19 +759,47 @@ fun PortalScreen(
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     AndroidView(
-                        factory = {
-                            (webView.parent as? ViewGroup)?.removeView(webView)
-                            webView.layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
+                        factory = { ctx ->
+                            PullToRefreshWebViewHost(ctx).apply {
+                                attachWebView(webView)
+                                viewAttached = true
+                            }
+                        },
+                        update = { host ->
+                            host.attachWebView(webView)
+                            host.pullEnabled = isPortalVisible && popupWebView == null
                             webView.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
-                            viewAttached = true
-                            webView
+                            host.onPullChanged = { progress ->
+                                mainPullProgress = progress
+                            }
+                            host.onRefreshTriggered = {
+                                isDeviceOnline = isNetworkCurrentlyAvailable(context)
+                                hasLoadError = false
+                                loadErrorDetail = null
+                                isLoading = true
+                                loadProgress = 10
+                                showBrandedLoading = true
+                                runCatching { CookieManager.getInstance().flush() }
+                                val target = PortalUrlPolicy.validatePortalUrl(currentUrl)
+                                    ?: PortalUrlPolicy.validatePortalUrl(portalCommand.url)
+                                    ?: PortalSection.PORTAL_HOME_URL
+                                if (webView.url.isNullOrBlank()) {
+                                    webView.loadUrl(target)
+                                } else {
+                                    webView.reload()
+                                }
+                            }
                         },
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("portal_webview")
+                    )
+
+                    PullToRefreshBadge(
+                        progress = mainPullProgress,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .testTag("portal_pull_to_refresh_indicator")
                     )
 
                     // Branded Loading / Reloading Card Overlay while navigating/reloading
@@ -769,7 +873,10 @@ fun PortalScreen(
                                             loadErrorDetail = null
                                             isLoading = true
                                             showBrandedLoading = true
-                                            val target = currentUrl.ifBlank { portalCommand.url }
+                                            val target = PortalUrlPolicy.validatePortalUrl(currentUrl)
+                                                ?: PortalUrlPolicy.validatePortalUrl(portalCommand.url)
+                                                ?: PortalSection.PORTAL_HOME_URL
+                                            blockedDestination = null
                                             webView.loadUrl(target)
                                         },
                                         modifier = Modifier.testTag("portal_retry_button")
@@ -841,7 +948,7 @@ fun PortalScreen(
                                                 )
                                             }
                                         }
-                                        if (popupUrl.startsWith("http")) {
+                                        if (PortalUrlPolicy.isAllowedPortalUrl(popupUrl)) {
                                             IconButton(
                                                 onClick = { onOpenExternal(popupUrl) },
                                                 modifier = Modifier.testTag("portal_popup_open_external")
@@ -865,20 +972,94 @@ fun PortalScreen(
                                         trackColor = MaterialTheme.colorScheme.outlineVariant
                                     )
                                 }
-                                AndroidView(
-                                    factory = {
-                                        (activePopup.parent as? ViewGroup)?.removeView(activePopup)
-                                        activePopup.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
-                                        activePopup
-                                    },
-                                    update = { view ->
-                                        view.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
-                                    },
+                                Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
-                                        .testTag("portal_popup_webview")
+                                ) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            PullToRefreshWebViewHost(ctx).apply {
+                                                attachWebView(activePopup)
+                                            }
+                                        },
+                                        update = { host ->
+                                            host.attachWebView(activePopup)
+                                            host.pullEnabled = isPortalVisible
+                                            activePopup.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
+                                            host.onPullChanged = { progress ->
+                                                popupPullProgress = progress
+                                            }
+                                            host.onRefreshTriggered = {
+                                                popupLoading = true
+                                                popupProgress = 10
+                                                runCatching { CookieManager.getInstance().flush() }
+                                                if (activePopup.url.isNullOrBlank() && PortalUrlPolicy.isAllowedPortalUrl(popupUrl)) {
+                                                    activePopup.loadUrl(popupUrl)
+                                                } else {
+                                                    activePopup.reload()
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("portal_popup_webview")
+                                    )
+
+                                    PullToRefreshBadge(
+                                        progress = popupPullProgress,
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .testTag("portal_popup_pull_to_refresh_indicator")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Explicit banner when an unsafe, non-HTTPS, or lookalike destination is blocked
+                    blockedDestination?.let { (blockedUrl, reason) ->
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(12.dp)
+                                .testTag("portal_blocked_destination_banner"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            shadowElevation = 6.dp
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Navigation Blocked",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                Text(
+                                    text = reason + if (blockedUrl.isNotBlank()) "\n$blockedUrl" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            blockedDestination = null
+                                            closePopup()
+                                            val safeHome = PortalUrlPolicy.validatePortalUrl(portalCommand.url)
+                                                ?: PortalSection.PORTAL_HOME_URL
+                                            webView.loadUrl(safeHome)
+                                        }
+                                    ) {
+                                        Text(strings.navPortal)
+                                    }
+                                    OutlinedButton(onClick = { blockedDestination = null }) {
+                                        Text(strings.cancelLabel)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1438,4 +1619,240 @@ fun SavePortalPdfDialog(
             }
         }
     )
+}
+
+object PortalPullToRefreshMath {
+    const val TRIGGER_DISTANCE_DP = 104f
+    const val MAX_VISUAL_DISTANCE_DP = 144f
+    private const val DRAG_RESISTANCE = 0.55f
+
+    fun shouldBeginPull(
+        canScrollUp: Boolean,
+        pointerCount: Int,
+        dx: Float,
+        dy: Float,
+        touchSlop: Float
+    ): Boolean {
+        if (canScrollUp || pointerCount != 1) return false
+        return dy > touchSlop * 2f && dy > abs(dx) * 1.6f
+    }
+
+    fun computeDampedOffset(rawDy: Float, triggerPx: Float, maxPx: Float): Float {
+        if (rawDy <= 0f || maxPx <= 0f) return 0f
+        val linear = rawDy * DRAG_RESISTANCE
+        return if (linear <= triggerPx) {
+            linear
+        } else {
+            val extra = linear - triggerPx
+            val headroom = (maxPx - triggerPx).coerceAtLeast(1f)
+            (triggerPx + headroom * (extra / (extra + headroom))).coerceAtMost(maxPx)
+        }
+    }
+
+    fun computeProgress(dampedOffset: Float, triggerPx: Float): Float {
+        if (triggerPx <= 0f || dampedOffset <= 0f) return 0f
+        return (dampedOffset / triggerPx).coerceIn(0f, 1f)
+    }
+
+    fun shouldTriggerReload(dampedOffset: Float, triggerPx: Float): Boolean {
+        return triggerPx > 0f && dampedOffset >= triggerPx
+    }
+}
+
+private class PullToRefreshWebViewHost(context: Context) : FrameLayout(context) {
+    private val density = context.resources.displayMetrics.density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val triggerPx = PortalPullToRefreshMath.TRIGGER_DISTANCE_DP * density
+    private val maxPx = PortalPullToRefreshMath.MAX_VISUAL_DISTANCE_DP * density
+
+    private var webViewRef: WebView? = null
+    private var startX = 0f
+    private var startY = 0f
+    private var pullOriginY = 0f
+    private var currentOffsetPx = 0f
+    private var isPulling = false
+    private var cancelledForGesture = false
+    private var crossedThreshold = false
+
+    var pullEnabled: Boolean = true
+    var onPullChanged: ((Float) -> Unit)? = null
+    var onRefreshTriggered: (() -> Unit)? = null
+
+    fun attachWebView(wv: WebView) {
+        if (webViewRef === wv && wv.parent === this) return
+        (wv.parent as? ViewGroup)?.removeView(wv)
+        removeAllViews()
+        webViewRef = wv
+        addView(
+            wv,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+    }
+
+    private fun childCanScrollUp(): Boolean {
+        val wv = webViewRef ?: return true
+        return wv.scrollY > 0 || wv.canScrollVertically(-1)
+    }
+
+    private fun resetPull() {
+        val hadOffset = currentOffsetPx > 0f || isPulling
+        isPulling = false
+        crossedThreshold = false
+        currentOffsetPx = 0f
+        parent?.requestDisallowInterceptTouchEvent(false)
+        if (hadOffset) {
+            onPullChanged?.invoke(0f)
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (!pullEnabled || webViewRef == null) {
+            resetPull()
+            return false
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                resetPull()
+                startX = ev.x
+                startY = ev.y
+                cancelledForGesture = childCanScrollUp()
+                return false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (ev.pointerCount > 1) {
+                    cancelledForGesture = true
+                    resetPull()
+                }
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (ev.pointerCount > 1) {
+                    cancelledForGesture = true
+                    resetPull()
+                    return false
+                }
+                if (isPulling) return true
+                if (cancelledForGesture) return false
+                val dx = ev.x - startX
+                val dy = ev.y - startY
+                if (childCanScrollUp() || dy < -touchSlop || (abs(dx) > touchSlop && abs(dx) > abs(dy))) {
+                    cancelledForGesture = true
+                    return false
+                }
+                if (PortalPullToRefreshMath.shouldBeginPull(childCanScrollUp(), ev.pointerCount, dx, dy, touchSlop)) {
+                    isPulling = true
+                    pullOriginY = ev.y
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                return false
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                resetPull()
+                return false
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (!isPulling) return super.onTouchEvent(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (ev.pointerCount > 1) {
+                    cancelledForGesture = true
+                    resetPull()
+                    return false
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val rawDy = (ev.y - pullOriginY).coerceAtLeast(0f)
+                currentOffsetPx = PortalPullToRefreshMath.computeDampedOffset(rawDy, triggerPx, maxPx)
+                val progress = PortalPullToRefreshMath.computeProgress(currentOffsetPx, triggerPx)
+                val armed = PortalPullToRefreshMath.shouldTriggerReload(currentOffsetPx, triggerPx)
+                if (armed && !crossedThreshold) {
+                    crossedThreshold = true
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                } else if (!armed && crossedThreshold) {
+                    crossedThreshold = false
+                }
+                onPullChanged?.invoke(progress)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val shouldReload = PortalPullToRefreshMath.shouldTriggerReload(currentOffsetPx, triggerPx)
+                resetPull()
+                if (shouldReload) {
+                    val haptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        HapticFeedbackConstants.CONTEXT_CLICK
+                    } else {
+                        HapticFeedbackConstants.CLOCK_TICK
+                    }
+                    performHapticFeedback(haptic)
+                    onRefreshTriggered?.invoke()
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                resetPull()
+                return true
+            }
+        }
+        return true
+    }
+}
+
+@Composable
+private fun PullToRefreshBadge(
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    if (progress <= 0.02f) return
+    val armed = progress >= 1f
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 60),
+        label = "ptr_progress"
+    )
+    val density = LocalDensity.current
+    val maxDropPx = with(density) { 64.dp.toPx() }
+    val startOffsetPx = with(density) { (-48).dp.toPx() }
+
+    Surface(
+        modifier = modifier
+            .graphicsLayer {
+                translationY = startOffsetPx + (maxDropPx - startOffsetPx) * animatedProgress
+                val scale = 0.85f + 0.15f * animatedProgress
+                scaleX = scale
+                scaleY = scale
+                alpha = animatedProgress.coerceIn(0.35f, 1f)
+            }
+            .size(44.dp),
+        shape = CircleShape,
+        color = if (armed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (armed) 1.5.dp else 1.dp,
+            color = if (armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        shadowElevation = 6.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier.size(34.dp),
+                strokeWidth = 2.5.dp,
+                color = if (armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = null,
+                tint = if (armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(animatedProgress * 300f)
+            )
+        }
+    }
 }

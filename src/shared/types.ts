@@ -205,6 +205,8 @@ export type PortalErrorCode =
   | 'INVALID_PORTAL_RESPONSE'
   | 'UNSUPPORTED_PORTAL_RESPONSE'
   | 'PORTAL_MAINTENANCE'
+  | 'UNSAFE_DESTINATION'
+  | 'SUBMISSION_UNCERTAIN'
   | 'UNKNOWN_NETWORK_ERROR';
 
 export type FetchMode = 'official_portal' | 'browser_assisted' | 'backend_integration';

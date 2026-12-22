@@ -179,11 +179,13 @@ describe('Portal Security & ASP.NET HTML Parser', () => {
     );
     assert.throws(() => validatePortalUrl('https://user:pass@jamabandi.nic.in/'), /credentials/i);
     assert.throws(() => validatePortalUrl('https://jamabandi.nic.in:8443/'), /ports/i);
-    assert.throws(() => validatePortalUrl('http://127.0.0.1/internal'), /Direct IP/i);
+    assert.throws(() => validatePortalUrl('https://127.0.0.1/internal'), /Direct IP/i);
+    assert.throws(() => validatePortalUrl('http://jamabandi.nic.in/'), /HTTPS/i);
     assert.throws(() => validatePortalUrl('https://evil.example.com/phish'), /allowlist/i);
 
     assert.equal(isOfficialMenuUrl('https://jamabandi.nic.in/DefaultPages/Default.aspx'), true);
-    assert.equal(isOfficialMenuUrl('https://halris.haryana.gov.in/'), true);
+    assert.equal(isOfficialMenuUrl('https://halris.jamabandi.nic.in/'), true);
+    assert.equal(isOfficialMenuUrl('https://halris.haryana.gov.in/'), false);
     assert.equal(isOfficialMenuUrl('https://jamabandi.nic.in.evil.com/'), false);
     assert.equal(isOfficialMenuUrl('https://evil.com/?q=nic.in'), false);
   });

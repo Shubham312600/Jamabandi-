@@ -368,4 +368,29 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun pullToRefreshMath_requiresHardVerticalSwipeFromTop() {
+        val math = com.example.ui.screens.PortalPullToRefreshMath
+        val slop = 24f
+
+        // Must be at top, single finger, strong downward swipe, not horizontal pan
+        assertTrue(math.shouldBeginPull(canScrollUp = false, pointerCount = 1, dx = 8f, dy = 60f, touchSlop = slop))
+        assertFalse(math.shouldBeginPull(canScrollUp = true, pointerCount = 1, dx = 0f, dy = 120f, touchSlop = slop))
+        assertFalse(math.shouldBeginPull(canScrollUp = false, pointerCount = 2, dx = 0f, dy = 120f, touchSlop = slop))
+        assertFalse(math.shouldBeginPull(canScrollUp = false, pointerCount = 1, dx = 45f, dy = 60f, touchSlop = slop))
+        assertFalse(math.shouldBeginPull(canScrollUp = false, pointerCount = 1, dx = 0f, dy = 30f, touchSlop = slop))
+
+        // Damped offset resists pull and only triggers once firm threshold is crossed
+        val triggerPx = 312f // 104dp @ 3x
+        val maxPx = 432f     // 144dp @ 3x
+        val gentleOffset = math.computeDampedOffset(rawDy = 180f, triggerPx = triggerPx, maxPx = maxPx)
+        assertFalse(math.shouldTriggerReload(gentleOffset, triggerPx))
+        assertTrue(math.computeProgress(gentleOffset, triggerPx) in 0.25f..0.40f)
+
+        val hardOffset = math.computeDampedOffset(rawDy = 640f, triggerPx = triggerPx, maxPx = maxPx)
+        assertTrue(math.shouldTriggerReload(hardOffset, triggerPx))
+        assertEquals(1f, math.computeProgress(hardOffset, triggerPx), 0.0001f)
+        assertTrue(hardOffset <= maxPx)
+    }
 }
