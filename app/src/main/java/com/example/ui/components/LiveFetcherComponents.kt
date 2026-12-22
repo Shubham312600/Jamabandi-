@@ -10,10 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -49,8 +47,6 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -315,9 +311,9 @@ fun FetcherModeSegmentedBar(
                 onClick = { onSelectMode(mode) },
                 shape = RoundedCornerShape(14.dp),
                 color = if (active) activeAccent else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = if (active) 0.dp else 1.dp,
-                    color = if (active) Color.Transparent else MaterialTheme.colorScheme.outline
+                border = if (active) null else BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outline
                 ),
                 shadowElevation = if (active) 3.dp else 0.dp,
                 modifier = Modifier

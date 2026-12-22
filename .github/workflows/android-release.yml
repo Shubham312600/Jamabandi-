@@ -124,9 +124,13 @@ jobs:
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "Resolved build: event=${GITHUB_EVENT_NAME}, appId=${APP_ID}, tag=${TAG}, versionName=${VER}, versionCode=${CODE}, variant=${VARIANT}, hasSecrets=${HAS_RELEASE_SECRETS}, sha=${SHORT_SHA}"
 
-      - name: Run unit tests and Android lint
+      - name: Run Android unit tests
         run: |
-          ./gradlew :app:clean :app:testDebugUnitTest :app:lintDebug --no-daemon --console=plain
+          ./gradlew :app:clean :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Run Android lint
+        run: |
+          ./gradlew :app:lintDebug --no-daemon --console=plain
 
       - name: Prepare release signing keystore (fail closed for stable release)
         if: steps.meta.outputs.variant == 'release'
@@ -239,11 +243,44 @@ jobs:
             echo "- **SHA-256:** \`${SHA256}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Print test summary on failure
+      - name: Print failing test summary
         if: failure()
         run: |
-          echo "=== JUnit XML Reports (if any) ==="
-          find app/build/test-results -name '*.xml' -exec cat {} + || true
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml"))
+          if not files:
+              print("No JUnit XML reports found under app/build/test-results/testDebugUnitTest/")
+          for path in files:
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception as exc:
+                  print(f"Could not parse {path}: {exc}")
+                  continue
+              suite = root.attrib.get("name", path)
+              failures = int(root.attrib.get("failures", "0"))
+              errors = int(root.attrib.get("errors", "0"))
+              if failures or errors:
+                  print(f"\n=== FAILING SUITE: {suite} (failures={failures}, errors={errors}) ===")
+                  for tc in root.findall("testcase"):
+                      for tag in ("failure", "error"):
+                          node = tc.find(tag)
+                          if node is not None:
+                              print(f"  - {tc.attrib.get('name')}: {node.attrib.get('type', tag)}: {node.attrib.get('message', '').strip()}")
+                              body = (node.text or "").strip().splitlines()
+                              for line in body[:12]:
+                                  print(f"      {line}")
+          PY
+
+      - name: Upload unit test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report-${{ steps.meta.outputs.tag }}-code${{ steps.meta.outputs.version_code }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
