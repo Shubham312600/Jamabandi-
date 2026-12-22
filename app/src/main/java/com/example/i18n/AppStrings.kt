@@ -495,9 +495,23 @@ private val EnglishStrings = AppStrings(
         put("settingsResetDefaultsSubtitle", "Restore English language, System theme, Desktop Fit, and Off token timer")
         put("settingsResetDefaultsToast", "Settings restored to defaults")
         put("howToLookupTitle", "How to Fetch Live Jamabandi Records")
-        put("howToSteps", listOf()
+        put("howToSteps", listOf(
+            "Choose any module (Nakal, Mutation, Collector Rates, Court Cases, Deeds, or Slots) from Services.",
+            "Use Live Fetch to load real Districts, Tehsils, Villages, and Years directly from jamabandi.nic.in.",
+            "Enter your Owner Name, Khewat, or Khasra number (tap any saved Plot Preset to copy) and solve the live Captcha.",
+            "Tap Save Result PDF to store fetched tables offline in your Vault, or open Web Portal for interactive Cadastral Maps."
+        ))
         put("glossaryTitle", "Revenue Terminology Glossary")
-        put("glossaryTerms", listOf()
+        put("glossaryTerms", listOf(
+            GlossaryTerm("Jamabandi (Fard)", "जमाबंदी (फ़र्द)", "Official Record of Rights (ROR) updated every 5 years showing landowners, shares, cultivation, and land classification."),
+            GlossaryTerm("Khewat Number", "खेवट नंबर", "Account number assigned to a group of co-owners (landholders) who hold land jointly in a village."),
+            GlossaryTerm("Khatauni Number", "खतौनी नंबर", "Sub-account identifying the cultivators or tenants holding specific parcels within a Khewat."),
+            GlossaryTerm("Khasra / Killa No.", "खसरा / किला नंबर", "Unique survey/parcel number assigned to a specific piece of agricultural or residential land in a village."),
+            GlossaryTerm("Mutation (Intkal)", "इंतकाल (दाखिल-खारिज)", "Official update in the Jamabandi register recording transfer of ownership due to sale, inheritance, gift, or court decree."),
+            GlossaryTerm("Khasra Girdawari", "खसरा गिरदावरी", "Seasonal harvest/cultivation register updated twice a year showing crop grown and cultivator possession."),
+            GlossaryTerm("Collector Rate", "कलेक्टर रेट", "Minimum government-notified land valuation rate per unit fixed by the District Collector for stamp duty."),
+            GlossaryTerm("Shajra / Naksha", "शजरा / नक्शा", "Village cadastral map showing exact parcel boundaries, paths, water channels, and neighbouring Khasra numbers.")
+        ))
         put("officialSourceLabel", "Official Portal: https://jamabandi.nic.in/")
         put("headerTitle", "Jamabandi")
         put("headerSubtitle", "Haryana Land Record Documents")
@@ -756,9 +770,23 @@ private val HindiStrings = AppStrings(
         put("settingsResetDefaultsSubtitle", "डिफ़ॉल्ट अंग्रेजी भाषा, सिस्टम थीम, डेस्कटॉप फ़िट और बंद टाइमर वापस लागू करें")
         put("settingsResetDefaultsToast", "सेटिंग्स डिफ़ॉल्ट पर रीसेट हो गई हैं")
         put("howToLookupTitle", "लाइव जमाबंदी रिकॉर्ड कैसे प्राप्त करें")
-        put("howToSteps", listOf()
+        put("howToSteps", listOf(
+            "सेवाएं टैब से कोई भी मॉड्यूल (नकल, इंतकाल, कलेक्टर रेट, कोर्ट केस, डीड या स्लॉट) चुनें।",
+            "लाइव फ़ेच में सीधे jamabandi.nic.in से ज़िला, तहसील, गाँव और वर्ष के लाइव विकल्प प्राप्त करें।",
+            "मालिक का नाम, खेवट या खसरा नंबर भरें (प्रीसेट टैप करके तुरंत कॉपी करें) और लाइव कैप्चा दर्ज करें।",
+            "प्राप्त तालिका को \"परिणाम PDF सेव करें\" से ऑफ़लाइन वॉल्ट में रखें या भू-नक्शा देखने के लिए वेब पोर्टल खोलें।"
+        ))
         put("glossaryTitle", "राजस्व शब्दावली (Glossary)")
-        put("glossaryTerms", listOf()
+        put("glossaryTerms", listOf(
+            GlossaryTerm("जमाबंदी (फ़र्द)", "Jamabandi / ROR", "हर 5 साल में अपडेट होने वाला अधिकार अभिलेख जिसमें भूमि मालिकों, हिस्सेदारी और भूमि प्रकार का विवरण होता है।"),
+            GlossaryTerm("खेवट नंबर", "Khewat Number", "गाँव में संयुक्त रूप से भूमि रखने वाले मालिकों के समूह को दिया गया खाता क्रमांक।"),
+            GlossaryTerm("खतौनी नंबर", "Khatauni Number", "खेवट के अंतर्गत विशेष भूमि जोतने वाले काश्तकारों या हिस्सेदारों की उप-सूची।"),
+            GlossaryTerm("खसरा / किला नंबर", "Khasra / Killa No.", "गाँव के किसी विशिष्ट खेत या भूमि भूखंड का अद्वितीय सर्वेक्षण क्रमांक।"),
+            GlossaryTerm("इंतकाल (दाखिल-खारिज)", "Mutation", "बिक्री, विरासत, दान या कोर्ट आदेश से मालिकाना हक बदलने पर जमाबंदी में किया जाने वाला आधिकारिक संशोधन।"),
+            GlossaryTerm("खसरा गिरदावरी", "Khasra Girdawari", "साल में दो बार दर्ज होने वाला फसल बुआई और काश्तकार कब्ज़ा रजिस्टर।"),
+            GlossaryTerm("कलेक्टर रेट", "Collector Rate", "स्टाम्प ड्यूटी आकलन हेतु ज़िला कलेक्टर द्वारा निर्धारित न्यूनतम सरकारी भूमि दर।"),
+            GlossaryTerm("शजरा / नक्शा", "Cadastral Map", "गाँव का भूमि मानचित्र जिसमें खेतों की सीमाएं, रास्ते, नहरें और पड़ोसी खसरा नंबर दिखते हैं।")
+        ))
         put("officialSourceLabel", "आधिकारिक पोर्टल: https://jamabandi.nic.in/")
         put("headerTitle", "जमाबंदी")
         put("headerSubtitle", "हरियाणा भूमि अभिलेख दस्तावेज़")
