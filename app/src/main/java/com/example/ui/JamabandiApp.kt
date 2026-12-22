@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.RecordType
 import com.example.data.local.SavedRecordEntity
 import com.example.data.portal.AspNetPortalClient
 import com.example.data.portal.PortalPdfEngine
