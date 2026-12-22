@@ -139,95 +139,172 @@ export function generatePdfDataUrlFromTables(params: {
   serverNotice?: string | null;
   metadataLine?: string;
 }): { dataUrl: string; sizeBytes: number } {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 36;
+  const margin = 24;
+  const footerReserve = 34;
   const usableWidth = pageWidth - margin * 2;
-  let y = 44;
+  let y = 26;
 
-  const ensureSpace = (needed: number) => {
-    if (y + needed > pageHeight - 40) {
+  const drawHeaderTitle = () => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13.5);
+    doc.setTextColor(22, 36, 53);
+    const titleLines = doc.splitTextToSize(
+      params.title || 'Jamabandi Nakal (Online Informational Copy - Not Valid for Legal Use)',
+      usableWidth
+    ) as string[];
+    doc.text(titleLines, pageWidth / 2, y + 8, { align: 'center' });
+    y += titleLines.length * 16 + 4;
+
+    doc.setDrawColor(42, 65, 88);
+    doc.setLineWidth(1.4);
+    doc.line(margin, y, margin + usableWidth, y);
+    y += 9;
+
+    const metaText =
+      params.metadataLine || `Source: ${params.sourceUrl}  |  Generated: ${new Date().toLocaleString('en-IN')}`;
+    const metaLines = doc.splitTextToSize(metaText, usableWidth - 16) as string[];
+    const boxH = metaLines.length * 11 + 10;
+    doc.setFillColor(238, 243, 247);
+    doc.setDrawColor(194, 210, 224);
+    doc.setLineWidth(0.7);
+    doc.rect(margin, y, usableWidth, boxH, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(24, 38, 52);
+    doc.text(metaLines, margin + 8, y + 12);
+    y += boxH + 10;
+  };
+
+  const ensureSpace = (needed: number, onNewPage?: () => void) => {
+    if (y + needed > pageHeight - footerReserve) {
       doc.addPage();
-      y = 44;
+      y = 24;
+      if (onNewPage) onNewPage();
     }
   };
 
-  // Header
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.setTextColor(20, 90, 50);
-  const titleLines = doc.splitTextToSize(params.title || 'Jamabandi Haryana Record', usableWidth) as string[];
-  doc.text(titleLines, margin, y);
-  y += titleLines.length * 17 + 4;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(82, 99, 88);
-  const meta = params.metadataLine || `Source: ${params.sourceUrl} · Saved ${new Date().toLocaleString('en-IN')}`;
-  const metaLines = doc.splitTextToSize(meta, usableWidth) as string[];
-  doc.text(metaLines, margin, y);
-  y += metaLines.length * 11 + 8;
+  drawHeaderTitle();
 
   if (params.serverNotice) {
     ensureSpace(24);
-    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
     doc.setTextColor(156, 101, 20);
     const noticeLines = doc.splitTextToSize(`Notice: ${params.serverNotice}`, usableWidth) as string[];
     doc.text(noticeLines, margin, y);
-    y += noticeLines.length * 12 + 8;
+    y += noticeLines.length * 11 + 8;
   }
 
   for (const table of params.tables) {
-    if (table.title) {
-      ensureSpace(24);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10.5);
-      doc.setTextColor(26, 36, 30);
-      const tLines = doc.splitTextToSize(table.title, usableWidth) as string[];
-      doc.text(tLines, margin, y);
-      y += tLines.length * 13 + 4;
-    }
-
     const colCount = Math.max(table.headers.length, ...table.rows.map((r) => r.length), 1);
     const colWidth = usableWidth / colCount;
 
-    const drawRow = (cells: string[], isHeader: boolean) => {
-      const wrappedCells = Array.from({ length: colCount }, (_, idx) => {
-        const txt = (cells[idx] ?? '').trim() || '-';
-        return doc.splitTextToSize(txt, colWidth - 8) as string[];
-      });
-      const maxLines = Math.max(...wrappedCells.map((l) => l.length), 1);
-      const rowHeight = Math.max(18, maxLines * 11 + 8);
-      ensureSpace(rowHeight + 2);
-
-      if (isHeader) {
-        doc.setFillColor(213, 237, 224);
-        doc.rect(margin, y, usableWidth, rowHeight, 'F');
+    const drawBannerAndHeaders = () => {
+      if (table.title) {
+        doc.setFillColor(92, 128, 158);
+        doc.setDrawColor(122, 150, 174);
+        doc.setLineWidth(0.7);
+        doc.rect(margin, y, usableWidth, 18, 'FD');
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.2);
-        doc.setTextColor(10, 51, 28);
-      } else {
-        doc.setDrawColor(221, 212, 197);
-        doc.rect(margin, y, usableWidth, rowHeight, 'S');
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(26, 36, 30);
+        doc.setFontSize(8.8);
+        doc.setTextColor(255, 255, 255);
+        doc.text(table.title, pageWidth / 2, y + 12, { align: 'center' });
+        y += 18;
       }
-
-      wrappedCells.forEach((lines, idx) => {
-        doc.text(lines, margin + idx * colWidth + 4, y + 11);
-      });
-      y += rowHeight;
+      if (table.headers.length > 0) {
+        const wrapped = Array.from({ length: colCount }, (_, idx) => {
+          const txt = (table.headers[idx] ?? `Col ${idx + 1}`).trim() || `Col ${idx + 1}`;
+          return doc.splitTextToSize(txt, colWidth - 6) as string[];
+        });
+        const maxLines = Math.max(...wrapped.map((l) => l.length), 1);
+        const h = Math.max(20, maxLines * 9.5 + 8);
+        doc.setFillColor(109, 143, 170);
+        doc.setDrawColor(122, 150, 174);
+        doc.rect(margin, y, usableWidth, h, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(255, 255, 255);
+        wrapped.forEach((lines, idx) => {
+          doc.text(lines, margin + idx * colWidth + colWidth / 2, y + 11, { align: 'center' });
+          if (idx > 0) {
+            doc.setDrawColor(255, 255, 255);
+            doc.line(margin + idx * colWidth, y, margin + idx * colWidth, y + h);
+          }
+        });
+        y += h;
+      }
     };
 
-    if (table.headers.length > 0) {
-      drawRow(table.headers, true);
-    }
-    for (const row of table.rows) {
-      drawRow(row, false);
-    }
-    y += 14;
+    ensureSpace(54);
+    drawBannerAndHeaders();
+
+    table.rows.forEach((row, rIdx) => {
+      const wrappedCells = Array.from({ length: colCount }, (_, idx) => {
+        const txt = (row[idx] ?? '').trim() || '-';
+        return doc.splitTextToSize(txt, colWidth - 6) as string[];
+      });
+      const maxLines = Math.max(...wrappedCells.map((l) => l.length), 1);
+      const rowHeight = Math.max(16, maxLines * 9.5 + 7);
+      ensureSpace(rowHeight + 2, drawBannerAndHeaders);
+
+      if (rIdx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y, usableWidth, rowHeight, 'F');
+      }
+      doc.setDrawColor(178, 196, 211);
+      doc.setLineWidth(0.5);
+      doc.rect(margin, y, usableWidth, rowHeight, 'S');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.3);
+      doc.setTextColor(24, 38, 52);
+
+      wrappedCells.forEach((lines, idx) => {
+        doc.text(lines, margin + idx * colWidth + 3, y + 10);
+        if (idx > 0) {
+          doc.line(margin + idx * colWidth, y, margin + idx * colWidth, y + rowHeight);
+        }
+      });
+      y += rowHeight;
+    });
+    y += 12;
+  }
+
+  // Stamp subtle DRAFT watermark & footer "Page X of Y" across all pages
+  const totalPages = doc.getNumberOfPages();
+  const stampTs = new Date().toLocaleString('en-IN');
+  const websiteLabel = params.sourceUrl.toLowerCase().includes('revenueharyana.gov.in')
+    ? 'revenueharyana.gov.in'
+    : 'jamabandi.nic.in';
+
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(72);
+    doc.setTextColor(225, 234, 241);
+    doc.text('DRAFT', pageWidth / 2, pageHeight / 2 + 12, { align: 'center', angle: 24 });
+
+    const fy = pageHeight - 28;
+    doc.setDrawColor(122, 150, 174);
+    doc.setLineWidth(0.6);
+    doc.line(margin, fy, margin + usableWidth, fy);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(58, 75, 92);
+    doc.text(`Generated On: ${stampTs}`, margin, fy + 10);
+    doc.text('Generated By: Jamabandi Utility (Informational)', pageWidth / 2, fy + 10, { align: 'center' });
+    doc.text(`Website: ${websiteLabel}    Page ${p} of ${totalPages}`, margin + usableWidth, fy + 10, {
+      align: 'right',
+    });
+    doc.setFontSize(6.4);
+    doc.setTextColor(198, 40, 40);
+    doc.text(
+      'Note: This document provides informational details only based on portal records and is not valid for legal use.',
+      margin,
+      fy + 20
+    );
   }
 
   const dataUrl = doc.output('datauristring');

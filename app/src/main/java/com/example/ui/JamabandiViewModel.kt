@@ -948,19 +948,34 @@ class JamabandiViewModel(
             _isCapturingPdf.value = true
             try {
                 val title = page.pageTitle.ifBlank { "Jamabandi ${current.section.name}" }
+                val hints = buildLookupMetadataHints(page, current.selectValues)
                 val result = PortalPdfEngine.renderNativeTablesToPdf(
                     context = context,
                     title = title,
                     sourceUrl = page.currentUrl,
                     tables = page.tables,
-                    serverNotice = page.serverNotice
+                    serverNotice = page.serverNotice,
+                    metadataHints = hints
                 )
                 result.fold(
-                    onSuccess = { (file, sizeBytes) ->
+                    onSuccess = { (file, sizeBytes, report) ->
+                        val sectionLabel = if (current.section.recordType == RecordType.NAKAL || report.mainRows.isNotEmpty()) {
+                            "Jamabandi Nakal"
+                        } else {
+                            "Jamabandi ${current.section.name}"
+                        }
                         repository.saveRecord(
                             SavedRecordEntity(
-                                title = title,
+                                title = report.metadata.village.takeIf { it.isNotBlank() }?.let {
+                                    "$sectionLabel - $it" + (report.primaryKhewat.takeIf { k -> k.isNotBlank() }?.let { k -> " ($k)" } ?: "")
+                                } ?: title,
                                 recordType = current.section.recordType.name,
+                                district = report.metadata.district,
+                                tehsil = report.metadata.tehsil,
+                                village = report.metadata.village,
+                                khewatNumber = report.primaryKhewat,
+                                khasraNumber = report.primaryKhasra,
+                                ownerName = report.primaryOwner,
                                 sourceUrl = page.currentUrl,
                                 localFilePath = file.absolutePath,
                                 fileSizeBytes = sizeBytes
@@ -976,6 +991,29 @@ class JamabandiViewModel(
                 _isCapturingPdf.value = false
             }
         }
+    }
+
+    private fun buildLookupMetadataHints(
+        page: NativePortalPage,
+        selectValues: Map<String, String>
+    ): Map<String, String> {
+        val hints = linkedMapOf<String, String>()
+        page.selectFields.forEach { field ->
+            val selectedVal = selectValues[field.name] ?: field.selectedValue
+            val label = field.options.firstOrNull { it.value == selectedVal }?.label?.trim().orEmpty()
+            if (label.isBlank() || label.startsWith("Select", ignoreCase = true) || label.startsWith("--")) {
+                return@forEach
+            }
+            val hay = "${field.label} ${field.name} ${field.id}".lowercase()
+            when {
+                hay.contains("district") || hay.contains("dist") || hay.contains("dname") || hay.contains("जिला") -> hints["district"] = label
+                hay.contains("tehsil") || hay.contains("teh") || hay.contains("tname") || hay.contains("तहसील") -> hints["tehsil"] = label
+                hay.contains("village") || hay.contains("vill") || hay.contains("mauza") || hay.contains("vname") || hay.contains("गांव") || hay.contains("ग्राम") -> hints["village"] = label
+                hay.contains("year") || hay.contains("period") || hay.contains("yr") || hay.contains("साल") || hay.contains("वर्ष") -> hints["year"] = label
+                hay.contains("khewat") || hay.contains("खेवट") -> hints["khewatNo"] = label
+            }
+        }
+        return hints
     }
 
     private suspend fun applyPageResult(
@@ -1278,22 +1316,39 @@ class JamabandiViewModel(
         viewModelScope.launch {
             _isCapturingPdf.value = true
             try {
-                val result = PortalPdfEngine.captureWebViewToPdf(
+                val hints = linkedMapOf<String, String>().apply {
+                    if (district.isNotBlank()) put("district", district.trim())
+                    if (tehsil.isNotBlank()) put("tehsil", tehsil.trim())
+                    if (village.isNotBlank()) put("village", village.trim())
+                    if (khewat.isNotBlank()) put("khewatNo", khewat.trim())
+                }
+                val result = PortalPdfEngine.captureStructuredNakalOrWebViewPdf(
                     context = context,
                     webView = webView,
-                    titleHint = title.ifBlank { village.ifBlank { "jamabandi_${recordType.name.lowercase()}" } }
+                    titleHint = title.ifBlank { village.ifBlank { "jamabandi_${recordType.name.lowercase()}" } },
+                    sourceUrl = sourceUrl,
+                    metadataHints = hints
                 )
                 result.fold(
-                    onSuccess = { (file, sizeBytes) ->
+                    onSuccess = { (file, sizeBytes, report) ->
+                        val resolvedDistrict = district.trim().ifBlank { report?.metadata?.district.orEmpty() }
+                        val resolvedTehsil = tehsil.trim().ifBlank { report?.metadata?.tehsil.orEmpty() }
+                        val resolvedVillage = village.trim().ifBlank { report?.metadata?.village.orEmpty() }
+                        val resolvedKhewat = khewat.trim().ifBlank { report?.primaryKhewat.orEmpty() }
+                        val resolvedKhasra = khasra.trim().ifBlank { report?.primaryKhasra.orEmpty() }
+                        val resolvedOwner = owner.trim().ifBlank { report?.primaryOwner.orEmpty() }
+                        val resolvedTitle = title.trim().ifBlank {
+                            if (resolvedVillage.isNotBlank()) "Jamabandi Nakal - $resolvedVillage" else "Jamabandi ${recordType.name}"
+                        }
                         val record = SavedRecordEntity(
-                            title = title.trim().ifBlank { "Jamabandi ${recordType.name}" },
+                            title = resolvedTitle,
                             recordType = recordType.name,
-                            district = district.trim(),
-                            tehsil = tehsil.trim(),
-                            village = village.trim(),
-                            khewatNumber = khewat.trim(),
-                            khasraNumber = khasra.trim(),
-                            ownerName = owner.trim(),
+                            district = resolvedDistrict,
+                            tehsil = resolvedTehsil,
+                            village = resolvedVillage,
+                            khewatNumber = resolvedKhewat,
+                            khasraNumber = resolvedKhasra,
+                            ownerName = resolvedOwner,
                             sourceUrl = sourceUrl,
                             localFilePath = file.absolutePath,
                             fileSizeBytes = sizeBytes

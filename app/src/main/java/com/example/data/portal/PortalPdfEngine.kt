@@ -18,7 +18,10 @@ import android.webkit.WebView
 import androidx.core.content.FileProvider
 import com.example.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -128,6 +131,67 @@ object PortalPdfEngine {
             outputFile to outputFile.length()
         } finally {
             pdfDocument.close()
+        }
+    }
+
+    /**
+     * Reads the live DOM HTML from a WebView on the Main thread with a short timeout.
+     */
+    private suspend fun extractWebViewHtml(webView: WebView): String {
+        return withTimeoutOrNull(4_000L) {
+            suspendCancellableCoroutine { cont ->
+                runCatching {
+                    webView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+                        if (cont.isActive) {
+                            cont.resume(NakalReportParser.decodeJsResultString(raw))
+                        }
+                    }
+                }.onFailure {
+                    if (cont.isActive) cont.resume("")
+                }
+            }
+        }.orEmpty()
+    }
+
+    /**
+     * Extracts the live Jamabandi Nakal HTML from the WebView, parses every detail
+     * (metadata, owners, khasra/area, irrigation, rent, share, demand, remarks),
+     * and renders a crisp A4 Landscape structured PDF matching the official informational
+     * copy layout. Falls back to [captureWebViewToPdf] if the page contains no parseable tables.
+     */
+    suspend fun captureStructuredNakalOrWebViewPdf(
+        context: Context,
+        webView: WebView,
+        titleHint: String,
+        sourceUrl: String,
+        metadataHints: Map<String, String> = emptyMap()
+    ): Result<Triple<File, Long, NakalReport?>> {
+        val html = extractWebViewHtml(webView)
+        val parsedReport = withContext(Dispatchers.Default) {
+            NakalReportParser.parseHtml(
+                html = html,
+                sourceUrl = sourceUrl.ifBlank { "https://jamabandi.nic.in/" },
+                fallbackTitle = titleHint,
+                metadataHints = metadataHints
+            )
+        }
+        if (parsedReport != null && parsedReport.isStructuredNakal && parsedReport.hasDetails) {
+            val structuredResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val baseName = sanitizeFileName(
+                        parsedReport.metadata.suggestedFileName().ifBlank { titleHint }
+                    )
+                    val outputFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.pdf")
+                    val sizeBytes = NakalPdfRenderer.renderToPdf(parsedReport, outputFile)
+                    Triple(outputFile, sizeBytes, parsedReport)
+                }
+            }
+            if (structuredResult.isSuccess) {
+                return structuredResult
+            }
+        }
+        return captureWebViewToPdf(context, webView, titleHint).map { (file, size) ->
+            Triple(file, size, parsedReport)
         }
     }
 
@@ -287,154 +351,21 @@ object PortalPdfEngine {
         title: String,
         sourceUrl: String,
         tables: List<ParsedResultTable>,
-        serverNotice: String?
-    ): Result<Pair<File, Long>> = withContext(Dispatchers.IO) {
+        serverNotice: String?,
+        metadataHints: Map<String, String> = emptyMap()
+    ): Result<Triple<File, Long, NakalReport>> = withContext(Dispatchers.IO) {
         runCatching {
-            val pdfDocument = PdfDocument()
-            try {
-                val pageWidth = 595
-                val pageHeight = 842
-                val margin = 36f
-                val maxWidth = pageWidth - margin * 2
-
-                val titlePaint = android.graphics.Paint().apply {
-                    color = Color.rgb(20, 90, 50)
-                    textSize = 16f
-                    isFakeBoldText = true
-                }
-                val metaPaint = android.graphics.Paint().apply {
-                    color = Color.DKGRAY
-                    textSize = 9.5f
-                }
-                val headerPaint = android.graphics.Paint().apply {
-                    color = Color.BLACK
-                    textSize = 11f
-                    isFakeBoldText = true
-                }
-                val bodyPaint = android.graphics.Paint().apply {
-                    color = Color.BLACK
-                    textSize = 9.5f
-                }
-                val linePaint = android.graphics.Paint().apply {
-                    color = Color.LTGRAY
-                    strokeWidth = 0.8f
-                }
-
-                var pageNumber = 1
-                var page = pdfDocument.startPage(
-                    PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
-                )
-                var canvas = page.canvas
-                canvas.drawColor(Color.WHITE)
-                var y = margin + 12f
-
-                fun ensureSpace(needed: Float) {
-                    if (y + needed > pageHeight - margin) {
-                        pdfDocument.finishPage(page)
-                        pageNumber++
-                        page = pdfDocument.startPage(
-                            PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
-                        )
-                        canvas = page.canvas
-                        canvas.drawColor(Color.WHITE)
-                        y = margin + 12f
-                    }
-                }
-
-                fun wrapTextToWidth(text: String, paint: android.graphics.Paint, width: Float): List<String> {
-                    if (text.isBlank()) return emptyList()
-                    val words = text.split(Regex("\\s+"))
-                    val lines = mutableListOf<String>()
-                    val current = StringBuilder()
-                    for (word in words) {
-                        val candidate = if (current.isEmpty()) word else "$current $word"
-                        if (paint.measureText(candidate) <= width) {
-                            current.clear()
-                            current.append(candidate)
-                        } else {
-                            if (current.isNotEmpty()) {
-                                lines.add(current.toString())
-                                current.clear()
-                            }
-                            if (paint.measureText(word) <= width) {
-                                current.append(word)
-                            } else {
-                                var start = 0
-                                while (start < word.length) {
-                                    val count = paint.breakText(word, start, word.length, true, width, null)
-                                        .coerceAtLeast(1)
-                                    lines.add(word.substring(start, (start + count).coerceAtMost(word.length)))
-                                    start += count
-                                }
-                            }
-                        }
-                    }
-                    if (current.isNotEmpty()) lines.add(current.toString())
-                    return lines
-                }
-
-                wrapTextToWidth(title, titlePaint, maxWidth).forEach { line ->
-                    ensureSpace(18f)
-                    canvas.drawText(line, margin, y, titlePaint)
-                    y += 18f
-                }
-                wrapTextToWidth("Source: $sourceUrl", metaPaint, maxWidth).forEach { line ->
-                    ensureSpace(13f)
-                    canvas.drawText(line, margin, y, metaPaint)
-                    y += 13f
-                }
-                if (!serverNotice.isNullOrBlank()) {
-                    wrapTextToWidth(serverNotice, metaPaint, maxWidth).forEach { line ->
-                        ensureSpace(13f)
-                        canvas.drawText(line, margin, y, metaPaint)
-                        y += 13f
-                    }
-                }
-                canvas.drawLine(margin, y, margin + maxWidth, y, linePaint)
-                y += 16f
-
-                tables.forEachIndexed { tIdx, table ->
-                    ensureSpace(40f)
-                    val heading = table.title.ifBlank { "Portal Record Table ${tIdx + 1}" }
-                    wrapTextToWidth(heading, headerPaint, maxWidth).forEach { line ->
-                        ensureSpace(15f)
-                        canvas.drawText(line, margin, y, headerPaint)
-                        y += 14f
-                    }
-
-                    if (table.headers.isNotEmpty()) {
-                        val headerText = table.headers.joinToString(" | ")
-                        wrapTextToWidth(headerText, headerPaint, maxWidth).forEach { line ->
-                            ensureSpace(14f)
-                            canvas.drawText(line, margin, y, headerPaint)
-                            y += 13f
-                        }
-                        canvas.drawLine(margin, y, margin + maxWidth, y, linePaint)
-                        y += 12f
-                    }
-
-                    table.rows.forEach { row ->
-                        val rowText = row.joinToString(" | ")
-                        wrapTextToWidth(rowText, bodyPaint, maxWidth).forEach { line ->
-                            ensureSpace(15f)
-                            canvas.drawText(line, margin, y, bodyPaint)
-                            y += 13f
-                        }
-                        y += 3f
-                    }
-                    y += 12f
-                }
-
-                pdfDocument.finishPage(page)
-                val fileName = "${sanitizeFileName(title)}_${System.currentTimeMillis()}.pdf"
-                val outputFile = File(recordsDir(context), fileName)
-                FileOutputStream(outputFile).use { out ->
-                    pdfDocument.writeTo(out)
-                }
-                outputFile to outputFile.length()
-            } finally {
-                pdfDocument.close()
-            }
+            val report = NakalReportParser.fromParsedTables(
+                title = title,
+                sourceUrl = sourceUrl,
+                tables = tables,
+                serverNotice = serverNotice,
+                metadataHints = metadataHints
+            )
+            val baseName = sanitizeFileName(report.metadata.suggestedFileName().ifBlank { title })
+            val outputFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.pdf")
+            val sizeBytes = NakalPdfRenderer.renderToPdf(report, outputFile)
+            Triple(outputFile, sizeBytes, report)
         }
     }
 }
