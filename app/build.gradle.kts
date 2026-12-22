@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.jamabandiharyana.mvrkpx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 25
-    versionName = "1.1.23"
+    versionCode = 26
+    versionName = "1.1.24"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -76,6 +76,14 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("PORT")
+  ignoreList.add("SESSION_SECRET")
+  ignoreList.add("SESSION_ENCRYPTION_KEY")
+  ignoreList.add("REQUIRE_PERSISTENT_SESSION_KEY")
+  ignoreList.add("SESSION_STORE_MODE")
+  ignoreList.add("REQUIRE_EXTERNAL_SESSION_STORE")
+  ignoreList.add("SESSION_TTL_MINUTES")
+  ignoreList.add("PORTAL_REQUEST_TIMEOUT_MS")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
