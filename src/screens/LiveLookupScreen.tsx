@@ -678,22 +678,37 @@ export function LiveLookupScreen({
 
           {/* Required steps & checklist (unlocks after Jamabandi Year) */}
           {(() => {
+            const isLanguageSelect = (f: FormSelectField): boolean => {
+              const hay = `${f.label} ${f.id} ${f.name}`.toLowerCase();
+              return hay.includes('language') || hay.includes('lang') || hay.includes('भाषा');
+            };
             const isMeaningful = (f?: FormSelectField): boolean => {
               if (!f) return false;
               const chosen = (selectValues[f.name] ?? f.selectedValue ?? '').trim();
-              if (!chosen || chosen === '-1' || chosen === '0') return false;
+              if (!chosen || chosen === '-1' || chosen === '0' || chosen === '00' || chosen === '--') return false;
               const lbl = f.options.find((o) => o.value === chosen)?.label?.trim().toLowerCase() ?? '';
-              return !lbl.startsWith('select ') && !lbl.startsWith('--select') && lbl !== 'select';
+              if (!lbl) return true;
+              return (
+                !lbl.startsWith('select ') &&
+                !lbl.startsWith('please select') &&
+                !lbl.startsWith('--select') &&
+                !lbl.startsWith('-- select') &&
+                !lbl.startsWith('choose ') &&
+                lbl !== 'select' &&
+                lbl !== '--' &&
+                !lbl.includes('चुनें')
+              );
             };
+            const nonLangSelects = page.selectFields.filter((f) => !isLanguageSelect(f));
             const findSelect = (keywords: string[]): FormSelectField | undefined =>
-              page.selectFields.find((f) => {
+              nonLangSelects.find((f) => {
                 const hay = `${f.label} ${f.id} ${f.name}`.toLowerCase();
                 return keywords.some((kw) => hay.includes(kw));
               });
-            const districtField = findSelect(['district', 'dist']) ?? page.selectFields[0];
-            const tehsilField = findSelect(['tehsil', 'teh']);
-            const villageField = findSelect(['village', 'vill', 'mauza']);
-            const yearField = findSelect(['year', 'jamabandi', 'period', 'yr']);
+            const districtField = findSelect(['district', 'dist', 'dname', 'dcode', 'जिला']) ?? nonLangSelects[0];
+            const tehsilField = findSelect(['tehsil', 'teh', 'tname', 'tcode', 'तहसील']);
+            const villageField = findSelect(['village', 'vill', 'mauza', 'vname', 'vcode', 'गांव', 'ग्राम']);
+            const yearField = findSelect(['year', 'jamabandi', 'period', 'yr', 'साल', 'वर्ष']);
 
             const districtDone = isMeaningful(districtField);
             const tehsilDone = isMeaningful(tehsilField);

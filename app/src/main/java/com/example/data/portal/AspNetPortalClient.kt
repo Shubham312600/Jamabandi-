@@ -758,10 +758,10 @@ object AspNetPortalClient {
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
             .retryOnConnectionFailure(false)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
-            .callTimeout(22, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
@@ -1831,9 +1831,14 @@ object AspNetPortalClient {
             val value = input.attr("value")
             val placeholder = input.attr("placeholder").trim()
             val label = resolveFieldLabel(doc, input, id, name)
-            val isCaptcha = name.contains("captcha", ignoreCase = true) ||
-                id.contains("captcha", ignoreCase = true) ||
-                label.contains("captcha", ignoreCase = true)
+            val ariaLabel = input.attr("aria-label").trim()
+            val titleAttr = input.attr("title").trim()
+            val isCaptcha = listOf(name, id, label, placeholder, ariaLabel, titleAttr).any { txt ->
+                txt.contains("captcha", ignoreCase = true) ||
+                    txt.contains("security code", ignoreCase = true) ||
+                    txt.contains("verification code", ignoreCase = true) ||
+                    txt.contains("enter code", ignoreCase = true)
+            }
             textFields.add(
                 FormTextField(
                     name = name,
@@ -2070,8 +2075,9 @@ object AspNetPortalClient {
 
         // Strategy A: Explicit CAPTCHA image attributes / ASP.NET handler filenames
         doc.select(
-            "img[id*=captcha], img[src*=captcha], img[alt*=captcha], img[class*=captcha], " +
-                "img[src*=cimage], img[src*=verify], img[src*=secimg], img[src*=random], " +
+            "img[id*=captcha], img[id*=Captcha], img[src*=captcha], img[src*=Captcha], img[alt*=captcha], img[class*=captcha], " +
+                "img[src*=cimage], img[src*=verify], img[src*=secimg], img[src*=random], img[src*=security], img[src*=turing], " +
+                "img[src*=GenerateCaptcha], img[src*=BotDetect], img[src*=DrawText], img[alt*=security], img[alt*=code], " +
                 "img[src*=capimg], img[src*=validate], img[src*=code], img[src*=.ashx], " +
                 "img[src*=Image.aspx], img[src*=img.aspx], img[id*=imgCode], img[id*=imgCap]"
         ).forEach { candidateImgs.add(it) }
@@ -2114,7 +2120,7 @@ object AspNetPortalClient {
             }
         }
 
-        for (img in candidateImgs.take(2)) {
+        for (img in candidateImgs.take(5)) {
             val rawSrc = img.attr("src").trim()
             if (rawSrc.isBlank()) continue
             if (rawSrc.startsWith("data:image", ignoreCase = true)) {
@@ -2218,6 +2224,11 @@ object AspNetPortalClient {
         options: List<FormRadioOption>
     ): String {
         val optionLabelsLower = options.map { it.label.trim().lowercase() }.toSet()
+        fun isMeaningfulGroupLabel(text: String): Boolean {
+            if (text.length < 3 || text.length > 50) return false
+            if (text.count { it.isLetter() } < 2) return false
+            return text.lowercase() !in optionLabelsLower
+        }
         // If inside an ASP.NET RadioButtonList table, inspect outside the radio table for the group caption
         val radioTable = firstRadio.closest("table")
         val searchAnchor = if (radioTable != null && radioTable.select("input[type=radio]").size > 1) {
@@ -2230,7 +2241,7 @@ object AspNetPortalClient {
         while (prevSibling != null) {
             if (prevSibling.tagName().lowercase() !in ignoredTags) {
                 val prevText = prevSibling.text().replace(Regex("\\s+"), " ").trim().trimEnd(':', '*', ' ')
-                if (prevText.isNotBlank() && prevText.length <= 50 && prevText.lowercase() !in optionLabelsLower) {
+                if (isMeaningfulGroupLabel(prevText)) {
                     return prevText
                 }
             }
@@ -2238,25 +2249,22 @@ object AspNetPortalClient {
         }
         val parentRow = searchAnchor.parent()?.closest("tr, div.form-group, div.row, fieldset")
         if (parentRow != null) {
-            val legend = parentRow.selectFirst("legend")?.text()?.replace(Regex("\\s+"), " ")?.trim()
-            if (!legend.isNullOrBlank() && legend.length <= 50 && legend.lowercase() !in optionLabelsLower) {
+            val legend = parentRow.selectFirst("legend")?.text()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            if (isMeaningfulGroupLabel(legend)) {
                 return legend
             }
             val labelEl = parentRow.select("label, th, span[id*=lbl], td:first-child")
                 .firstOrNull { candidate ->
                     val insideRadioTable = radioTable != null && candidate.parents().any { it === radioTable }
                     val txt = candidate.text().replace(Regex("\\s+"), " ").trim().trimEnd(':', '*', ' ')
-                    !insideRadioTable && txt.isNotBlank() && txt.length <= 50 && txt.lowercase() !in optionLabelsLower
+                    !insideRadioTable && isMeaningfulGroupLabel(txt)
                 }
             val text = labelEl?.text()?.replace(Regex("\\s+"), " ")?.trim()?.trimEnd(':', '*', ' ').orEmpty()
             if (text.isNotBlank()) return text
         }
         val genericNames = setOf("select", "option", "radio", "rbl", "search", "mode", "type", "group", "list")
         val cleaned = cleanIdentifierLabel(name)
-        return if (cleaned.isBlank() ||
-            cleaned.lowercase() in optionLabelsLower ||
-            cleaned.lowercase() in genericNames
-        ) {
+        return if (!isMeaningfulGroupLabel(cleaned) || cleaned.lowercase() in genericNames) {
             "Search By"
         } else {
             cleaned

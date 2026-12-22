@@ -626,7 +626,7 @@ class JamabandiViewModel(
                         selectValues = updatedSelects,
                         radioValues = latestState.radioValues,
                         textValues = latestState.textValues,
-                        fetchCaptchaImage = latestPage.captchaImageUrl != null,
+                        fetchCaptchaImage = true,
                         sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                     )
                     applyPostBackResult(result, previousPage = latestPage)
@@ -649,6 +649,20 @@ class JamabandiViewModel(
         if (option.triggersPostBack) {
             activeLookupJob?.cancel()
             activeLookupJob = viewModelScope.launch {
+                if (page.hiddenFields.isEmpty()) {
+                    openNativeLookup(
+                        section = current.section,
+                        explicitUrl = sanitizeModuleUrl(current.section, current.targetUrl),
+                        forceFresh = true
+                    )
+                    return@launch
+                }
+                val mergedSelects = linkedMapOf<String, String>().apply {
+                    page.selectFields.forEach { sf ->
+                        if (sf.selectedValue.isNotBlank()) put(sf.name, sf.selectedValue)
+                    }
+                    putAll(current.selectValues)
+                }
                 _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
                 val target = option.postBackTarget.ifBlank { group.name }
                 try {
@@ -656,10 +670,10 @@ class JamabandiViewModel(
                         page = page,
                         eventTarget = target,
                         eventArgument = option.postBackArgument,
-                        selectValues = current.selectValues,
+                        selectValues = mergedSelects,
                         radioValues = updatedRadios,
                         textValues = current.textValues,
-                        fetchCaptchaImage = page.captchaImageUrl != null,
+                        fetchCaptchaImage = true,
                         sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                     )
                     applyPostBackResult(result, previousPage = page)
@@ -767,6 +781,47 @@ class JamabandiViewModel(
 
         val captchaUrl = page.captchaImageUrl
         if (captchaUrl.isNullOrBlank() || captchaUrl.startsWith("data:", ignoreCase = true)) {
+            if (page.hiddenFields.isNotEmpty()) {
+                val activeRadioTarget: Pair<String, String>? = page.radioGroups.firstNotNullOfOrNull { grp ->
+                    val chosenVal = (current.radioValues[grp.name] ?: grp.selectedValue).trim()
+                    val opt = grp.options.firstOrNull { it.value == chosenVal && it.triggersPostBack }
+                    opt?.let { (it.postBackTarget.ifBlank { grp.name }) to it.postBackArgument }
+                }
+                val fallbackSelectTarget: Pair<String, String>? = page.selectFields.lastOrNull { sf ->
+                    val chosenVal = (current.selectValues[sf.name] ?: sf.selectedValue).trim()
+                    sf.triggersPostBack && chosenVal.isNotBlank() && chosenVal != "-1" && chosenVal != "0" && chosenVal != "00"
+                }?.let { (it.postBackTarget.ifBlank { it.name }) to it.postBackArgument }
+                val retryTarget = activeRadioTarget ?: fallbackSelectTarget
+                if (retryTarget != null) {
+                    val mergedSelects = linkedMapOf<String, String>().apply {
+                        page.selectFields.forEach { sf ->
+                            if (sf.selectedValue.isNotBlank()) put(sf.name, sf.selectedValue)
+                        }
+                        putAll(current.selectValues)
+                    }
+                    activeLookupJob?.cancel()
+                    activeLookupJob = viewModelScope.launch {
+                        _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
+                        try {
+                            val result = AspNetPortalClient.submitPostBack(
+                                page = page,
+                                eventTarget = retryTarget.first,
+                                eventArgument = retryTarget.second,
+                                selectValues = mergedSelects,
+                                radioValues = current.radioValues,
+                                textValues = current.textValues,
+                                fetchCaptchaImage = true,
+                                sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                            )
+                            applyPostBackResult(result, previousPage = page, captchaRefreshedToast = toastMessage)
+                        } catch (ce: CancellationException) {
+                            _nativeLookupState.update { it.copy(isPostingBack = false) }
+                            throw ce
+                        }
+                    }
+                    return
+                }
+            }
             openNativeLookup(current.section, sanitizeModuleUrl(current.section, page.currentUrl), forceFresh = true)
             return
         }

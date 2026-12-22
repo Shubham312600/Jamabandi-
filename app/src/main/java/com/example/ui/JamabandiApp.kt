@@ -438,6 +438,31 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     snackbarHostState.showSnackbar("Blocked unsafe external destination.")
                                 }
                             }
+                        },
+                        isCapturingPdf = isCapturingPdf,
+                        onDownloadNakalPdf = { targetWebView, title, sourceUrl ->
+                            val inferredType = if (sourceUrl.contains("nakal", ignoreCase = true) ||
+                                title.contains("nakal", ignoreCase = true)
+                            ) {
+                                RecordType.NAKAL
+                            } else {
+                                portalCommand.section.recordType
+                            }
+                            viewModel.captureCurrentPageToPdf(
+                                context = context,
+                                webView = targetWebView,
+                                title = title.ifBlank { "Jamabandi Nakal" }.take(60),
+                                recordType = inferredType,
+                                district = "",
+                                tehsil = "",
+                                village = "",
+                                khewat = "",
+                                khasra = "",
+                                owner = "",
+                                sourceUrl = sourceUrl,
+                                successMessage = strings.savedSnapshotToast,
+                                errorMessage = strings.saveErrorToast
+                            )
                         }
                     )
 

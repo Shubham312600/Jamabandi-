@@ -185,6 +185,15 @@ fun NativeLookupScreen(
             searchHint = strings.searchRecordsPlaceholder,
             cancelLabel = strings.cancelLabel,
             onDismiss = { pickerField = null },
+            onRefresh = {
+                pickerField = null
+                onReloadPage()
+            },
+            onOpenInWebView = {
+                pickerField = null
+                val targetUrl = uiState.page?.currentUrl?.takeIf { it.isNotBlank() } ?: uiState.targetUrl
+                onOpenInWebView(targetUrl, uiState.section)
+            },
             onSelect = { opt ->
                 pickerField = null
                 onSelectDropdownOption(activeField, opt.value)
@@ -891,24 +900,38 @@ fun NativeLookupScreen(
                                 val regularFields = page.textFields.filterNot { it.isCaptchaField }
                                 val captchaFields = page.textFields.filter { it.isCaptchaField }
 
+                                fun isLanguageSelect(f: FormSelectField): Boolean {
+                                    val hay = "${f.label} ${f.id} ${f.name}".lowercase()
+                                    return hay.contains("language") || hay.contains("lang") || hay.contains("भाषा")
+                                }
+
                                 fun isMeaningfulSelection(field: FormSelectField?): Boolean {
                                     if (field == null) return false
                                     val chosen = (uiState.selectValues[field.name] ?: field.selectedValue).trim()
-                                    if (chosen.isBlank() || chosen == "-1" || chosen == "0") return false
+                                    if (chosen.isBlank() || chosen == "-1" || chosen == "0" || chosen == "00" || chosen == "--") return false
                                     val optLabel = field.options.firstOrNull { it.value == chosen }?.label?.trim()?.lowercase().orEmpty()
-                                    return !optLabel.startsWith("select ") && !optLabel.startsWith("--select") && optLabel != "select"
+                                    if (optLabel.isBlank()) return true
+                                    return !optLabel.startsWith("select ") &&
+                                        !optLabel.startsWith("please select") &&
+                                        !optLabel.startsWith("--select") &&
+                                        !optLabel.startsWith("-- select") &&
+                                        !optLabel.startsWith("choose ") &&
+                                        optLabel != "select" &&
+                                        optLabel != "--" &&
+                                        !optLabel.contains("चुनें")
                                 }
 
+                                val nonLangSelects = page.selectFields.filterNot(::isLanguageSelect)
                                 fun findSelectByKeywords(keywords: List<String>): FormSelectField? =
-                                    page.selectFields.firstOrNull { f ->
+                                    nonLangSelects.firstOrNull { f ->
                                         val hay = "${f.label} ${f.id} ${f.name}".lowercase()
                                         keywords.any { kw -> hay.contains(kw) }
                                     }
 
-                                val districtField = findSelectByKeywords(listOf("district", "dist")) ?: page.selectFields.getOrNull(0)
-                                val tehsilField = findSelectByKeywords(listOf("tehsil", "teh"))
-                                val villageField = findSelectByKeywords(listOf("village", "vill", "mauza"))
-                                val yearField = findSelectByKeywords(listOf("year", "jamabandi", "period", "yr"))
+                                val districtField = findSelectByKeywords(listOf("district", "dist", "dname", "dcode", "जिला")) ?: nonLangSelects.getOrNull(0)
+                                val tehsilField = findSelectByKeywords(listOf("tehsil", "teh", "tname", "tcode", "तहसील"))
+                                val villageField = findSelectByKeywords(listOf("village", "vill", "mauza", "vname", "vcode", "गांव", "ग्राम"))
+                                val yearField = findSelectByKeywords(listOf("year", "jamabandi", "period", "yr", "साल", "वर्ष"))
 
                                 val districtDone = isMeaningfulSelection(districtField)
                                 val tehsilDone = isMeaningfulSelection(tehsilField)
@@ -1511,6 +1534,8 @@ private fun SearchableOptionPickerDialog(
     searchHint: String,
     cancelLabel: String,
     onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenInWebView: () -> Unit,
     onSelect: (SelectOption) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -1518,6 +1543,7 @@ private fun SearchableOptionPickerDialog(
         val q = query.trim().lowercase()
         if (q.isEmpty()) options else options.filter { it.label.lowercase().contains(q) }
     }
+    val hasOnlyPlaceholder = options.size <= 1
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1546,6 +1572,48 @@ private fun SearchableOptionPickerDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                if (hasOnlyPlaceholder) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "The portal has not sent options for $title yet. Make sure District, Tehsil, Village, Jamabandi Year, and the Search By option above are selected (or wait for the previous postback to finish), then reload or open this form in the Web Portal.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onRefresh,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Refresh", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = onOpenInWebView,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Web Portal", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                 }
                 LazyColumn(
                     modifier = Modifier

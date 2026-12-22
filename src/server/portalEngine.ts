@@ -1439,17 +1439,23 @@ export async function parseHtmlToPage(
     options: FormRadioOption[],
   ): string => {
     const optionLabels = new Set(options.map((o) => o.label.trim().toLowerCase()));
+    const isMeaningfulGroupLabel = (text: string): boolean => {
+      if (!text || text.length < 3 || text.length > 50) return false;
+      const letterCount = (text.match(/\p{L}/gu) || []).length;
+      if (letterCount < 2) return false;
+      return !optionLabels.has(text.toLowerCase());
+    };
     const radioTable = firstRadio.closest('table');
     const hasMultiRadioTable = radioTable.length > 0 && radioTable.find('input[type="radio" i]').length > 1;
     const anchor = hasMultiRadioTable ? radioTable : firstRadio;
     const prevText = anchor.prev().text().replace(/\s+/g, ' ').trim().replace(/[:*\s]+$/, '');
-    if (prevText && prevText.length <= 50 && !optionLabels.has(prevText.toLowerCase())) {
+    if (isMeaningfulGroupLabel(prevText)) {
       return prevText;
     }
     const row = anchor.parent().closest('tr, div.form-group, div.row, fieldset');
     if (row.length) {
       const legend = row.find('legend').first().text().replace(/\s+/g, ' ').trim();
-      if (legend && legend.length <= 50 && !optionLabels.has(legend.toLowerCase())) {
+      if (isMeaningfulGroupLabel(legend)) {
         return legend;
       }
       let matched = '';
@@ -1457,7 +1463,7 @@ export async function parseHtmlToPage(
         const cand = $(candidate);
         if (hasMultiRadioTable && cand.parents('table').is(radioTable)) return;
         const txt = cand.text().replace(/\s+/g, ' ').trim().replace(/[:*\s]+$/, '');
-        if (txt && txt.length <= 50 && !optionLabels.has(txt.toLowerCase())) {
+        if (isMeaningfulGroupLabel(txt)) {
           matched = txt;
           return false;
         }
@@ -1466,7 +1472,7 @@ export async function parseHtmlToPage(
       if (matched) return matched;
     }
     const fallback = cleanIdentifierLabel(name);
-    return optionLabels.has(fallback.toLowerCase()) ? 'Search By' : fallback;
+    return isMeaningfulGroupLabel(fallback) ? fallback : 'Search By';
   };
 
   const radioGroups: FormRadioGroup[] = Array.from(radioMap.entries()).map(([name, info]) => ({
@@ -1488,10 +1494,12 @@ export async function parseHtmlToPage(
     if (!name) return;
     const id = (input.attr('id') || '').trim();
     const label = resolveFieldLabel(input, id, name);
+    const captchaHay = `${name} ${id} ${label} ${input.attr('placeholder') || ''} ${input.attr('aria-label') || ''} ${input.attr('title') || ''}`.toLowerCase();
     const isCaptchaField =
-      name.toLowerCase().includes('captcha') ||
-      id.toLowerCase().includes('captcha') ||
-      label.toLowerCase().includes('captcha');
+      captchaHay.includes('captcha') ||
+      captchaHay.includes('security code') ||
+      captchaHay.includes('verification code') ||
+      captchaHay.includes('enter code');
     textFields.push({
       name,
       id,

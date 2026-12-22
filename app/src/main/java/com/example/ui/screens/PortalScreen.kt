@@ -65,6 +65,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
@@ -466,6 +467,8 @@ fun PortalScreen(
         section: PortalSection
     ) -> Unit,
     onOpenExternal: (String) -> Unit,
+    isCapturingPdf: Boolean = false,
+    onDownloadNakalPdf: (WebView, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1267,6 +1270,43 @@ fun PortalScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onDownloadNakalPdf(
+                                                    activePopup,
+                                                    popupTitle.ifBlank { "Jamabandi Nakal" },
+                                                    popupUrl.ifBlank { activePopup.url.orEmpty() }
+                                                )
+                                            },
+                                            enabled = !isCapturingPdf && !popupLoading,
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                                horizontal = 10.dp,
+                                                vertical = 6.dp
+                                            ),
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .testTag("portal_popup_download_pdf_button")
+                                        ) {
+                                            if (isCapturingPdf) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Download,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = if (isCapturingPdf) "Saving..." else "PDF",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
+                                            )
                                         }
                                         if (PortalUrlPolicy.isAllowedPortalUrl(popupUrl)) {
                                             IconButton(
