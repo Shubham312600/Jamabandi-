@@ -629,7 +629,7 @@ object AspNetPortalClient {
             bodyText.contains("customerror")
         if (!hasErrorCue && !title.contains("error")) return false
 
-        val hasInteractiveControls = doc.select("select, input[type=submit i], button[type=submit i]").isNotEmpty()
+        val hasInteractiveControls = doc.select("select, input[type=submit], button[type=submit]").isNotEmpty()
         val hasDataTable = doc.select("table").any { t ->
             t.select("table, select").isEmpty() && t.select("tr").size >= 2
         }
@@ -1682,7 +1682,7 @@ object AspNetPortalClient {
             throw PortalErrorPageException("jamabandi.nic.in returned an Error Page — tap Resync API to reconnect.")
         }
         val pageTitle = doc.title().trim().ifBlank { "Jamabandi Haryana" }
-        val form = doc.selectFirst("form#aspnetForm, form#form1, form[method=post i], form")
+        val form = doc.selectFirst("form#aspnetForm, form#form1, form[method=post], form")
         val rawFormAction = form?.attr("action")?.trim().orEmpty()
         val formActionUrl = if (rawFormAction.isBlank() || PortalSection.isErrorPageUrl(rawFormAction)) {
             PortalUrlPolicy.validatePortalUrl(currentUrl) ?: PortalUrlPolicy.INVALID_ACTION_SENTINEL
@@ -1694,7 +1694,7 @@ object AspNetPortalClient {
 
         // 1. Hidden ASP.NET fields
         val hiddenFields = linkedMapOf<String, String>()
-        formScope.select("input[type=hidden i]").forEach { input ->
+        formScope.select("input[type=hidden]").forEach { input ->
             val name = input.attr("name").trim()
             if (name.isNotBlank()) {
                 hiddenFields[name] = input.attr("value")
@@ -1702,7 +1702,7 @@ object AspNetPortalClient {
         }
 
         // 1b. Preserve checked checkboxes inside ASP.NET forms so postbacks never reset them
-        formScope.select("input[type=checkbox i][checked]").forEach { cb ->
+        formScope.select("input[type=checkbox][checked]").forEach { cb ->
             val name = cb.attr("name").trim()
             if (name.isNotBlank() && !hiddenFields.containsKey(name)) {
                 hiddenFields[name] = cb.attr("value").ifBlank { "on" }
@@ -1744,7 +1744,7 @@ object AspNetPortalClient {
         // 3. Radio button groups (handles ASP.NET RadioButtonList tables, wrapped labels, single/double quotes)
         val radioMap = linkedMapOf<String, MutableList<FormRadioOption>>()
         val radioElements = linkedMapOf<String, Element>()
-        val radioNodes = formScope.select("input[type=radio i]").ifEmpty { doc.select("input[type=radio i]") }
+        val radioNodes = formScope.select("input[type=radio]").ifEmpty { doc.select("input[type=radio]") }
         radioNodes.forEach { radio ->
             val name = radio.attr("name").trim()
             if (name.isBlank()) return@forEach
@@ -1794,7 +1794,7 @@ object AspNetPortalClient {
 
         // 4. Text / Search / Captcha inputs
         val textFields = mutableListOf<FormTextField>()
-        formScope.select("input[type=text i], input:not([type]), input[type=number i], input[type=date i], input[type=search i], input[type=tel i]").forEach { input ->
+        formScope.select("input[type=text], input:not([type]), input[type=number], input[type=date], input[type=search], input[type=tel]").forEach { input ->
             val name = input.attr("name").trim()
             if (name.isBlank()) return@forEach
             if (input.hasAttr("hidden")) return@forEach
@@ -1823,7 +1823,7 @@ object AspNetPortalClient {
         val captchaRefreshControl = detectCaptchaRefreshControl(doc)
         val submitButtons = mutableListOf<FormSubmitButton>()
         val seenButtons = hashSetOf<String>()
-        formScope.select("input[type=submit i], button[type=submit i]").forEach { btn ->
+        formScope.select("input[type=submit], button[type=submit]").forEach { btn ->
             val style = btn.attr("style").lowercase().replace(" ", "")
             if (style.contains("display:none") || style.contains("visibility:hidden")) return@forEach
             val name = btn.attr("name").trim()
@@ -1869,7 +1869,7 @@ object AspNetPortalClient {
             }
         }
         formScope.select(
-            "input[type=button i][onclick*=__doPostBack i], button[type=button i][onclick*=__doPostBack i], button:not([type])[onclick*=__doPostBack i]"
+            "input[type=button][onclick*=__doPostBack], button[type=button][onclick*=__doPostBack], button:not([type])[onclick*=__doPostBack]"
         ).forEach { btn ->
             val style = btn.attr("style").lowercase().replace(" ", "")
             if (style.contains("display:none") || style.contains("visibility:hidden")) return@forEach
@@ -1910,7 +1910,7 @@ object AspNetPortalClient {
         val parsedTables = mutableListOf<ParsedResultTable>()
         doc.select("table").forEach { table ->
             val hasNestedTable = table.select("table").any { it !== table }
-            if (hasNestedTable || table.select("select, input[type=text i], input[type=search i]").isNotEmpty()) {
+            if (hasNestedTable || table.select("select, input[type=text], input[type=search]").isNotEmpty()) {
                 return@forEach
             }
             val rows = table.select("tr")
@@ -1952,8 +1952,8 @@ object AspNetPortalClient {
 
         // 8. Actionable PDF/Result/Nakal Links on page (including window.open & __doPostBack)
         val actionLinks = doc.select(
-            "a[href$=.pdf i], a[href*=ShowDeed i], a[href*=Nakal i], a[href*=Print i], " +
-                "a[onclick*=window.open i], a[href*=window.open i]"
+            "a[href$=.pdf], a[href*=ShowDeed], a[href*=Nakal], a[href*=Print], " +
+                "a[onclick*=window.open], a[href*=window.open]"
         )
             .mapNotNull { a ->
                 val link = extractActionLink(a, currentUrl) ?: return@mapNotNull null
@@ -1964,10 +1964,10 @@ object AspNetPortalClient {
 
         // 9. Server status / error message
         val notice = listOfNotNull(
-            doc.selectFirst("span[id*=lblMsg i], span[id*=lblError i], span[id*=lblMessage i], .alert-danger, .alert-warning, .alert-info")
+            doc.selectFirst("span[id*=lblMsg], span[id*=lblError], span[id*=lblMessage], .alert-danger, .alert-warning, .alert-info")
                 ?.text()?.replace(Regex("\\s+"), " ")?.trim()
                 ?.takeIf { it.isNotBlank() },
-            doc.selectFirst("span[style*=red i], font[color=red i]")
+            doc.selectFirst("span[style*=red], font[color=red]")
                 ?.text()?.replace(Regex("\\s+"), " ")?.trim()
                 ?.takeIf { it.isNotBlank() }
         ).firstOrNull()
@@ -2043,10 +2043,10 @@ object AspNetPortalClient {
 
         // Strategy A: Explicit CAPTCHA image attributes / ASP.NET handler filenames
         doc.select(
-            "img[id*=captcha i], img[src*=captcha i], img[alt*=captcha i], img[class*=captcha i], " +
-                "img[src*=cimage i], img[src*=verify i], img[src*=secimg i], img[src*=random i], " +
-                "img[src*=capimg i], img[src*=validate i], img[src*=code i], img[src*=.ashx i], " +
-                "img[src*=Image.aspx i], img[src*=img.aspx i], img[id*=imgCode i], img[id*=imgCap i]"
+            "img[id*=captcha], img[src*=captcha], img[alt*=captcha], img[class*=captcha], " +
+                "img[src*=cimage], img[src*=verify], img[src*=secimg], img[src*=random], " +
+                "img[src*=capimg], img[src*=validate], img[src*=code], img[src*=.ashx], " +
+                "img[src*=Image.aspx], img[src*=img.aspx], img[id*=imgCode], img[id*=imgCap]"
         ).forEach { candidateImgs.add(it) }
 
         // Strategy B: Proximity search from any detected captcha <input> field
@@ -2080,7 +2080,7 @@ object AspNetPortalClient {
         }
 
         // Strategy C: Inline data:image base64 CAPTCHA images
-        doc.select("img[src^=data:image i]").forEach { img ->
+        doc.select("img[src^=data:image]").forEach { img ->
             val alt = img.attr("alt").lowercase()
             if (!alt.contains("logo") && !alt.contains("refresh")) {
                 candidateImgs.add(img)
@@ -2120,8 +2120,8 @@ object AspNetPortalClient {
 
         // Strategy D: Text/Math CAPTCHA inside span/label/div near captcha input
         val textPrompt = doc.select(
-            "span[id*=captcha i], label[id*=captcha i], div[id*=captcha i], " +
-                "span[class*=captcha i], span[id*=lblCode i], span[id*=lblCap i]"
+            "span[id*=captcha], label[id*=captcha], div[id*=captcha], " +
+                "span[class*=captcha], span[id*=lblCode], span[id*=lblCap]"
         ).mapNotNull { el ->
             el.text().replace(Regex("\\s+"), " ").trim()
                 .takeIf { it.length in 2..32 && !it.contains("enter captcha", ignoreCase = true) }
@@ -2193,7 +2193,7 @@ object AspNetPortalClient {
         val optionLabelsLower = options.map { it.label.trim().lowercase() }.toSet()
         // If inside an ASP.NET RadioButtonList table, inspect outside the radio table for the group caption
         val radioTable = firstRadio.closest("table")
-        val searchAnchor = if (radioTable != null && radioTable.select("input[type=radio i]").size > 1) {
+        val searchAnchor = if (radioTable != null && radioTable.select("input[type=radio]").size > 1) {
             radioTable
         } else {
             firstRadio
@@ -2215,7 +2215,7 @@ object AspNetPortalClient {
             if (!legend.isNullOrBlank() && legend.length <= 50 && legend.lowercase() !in optionLabelsLower) {
                 return legend
             }
-            val labelEl = parentRow.select("label, th, span[id*=lbl i], td:first-child")
+            val labelEl = parentRow.select("label, th, span[id*=lbl], td:first-child")
                 .firstOrNull { candidate ->
                     val insideRadioTable = radioTable != null && candidate.parents().any { it === radioTable }
                     val txt = candidate.text().replace(Regex("\\s+"), " ").trim().trimEnd(':', '*', ' ')
@@ -2241,7 +2241,7 @@ object AspNetPortalClient {
             ?.takeIf { it.isNotBlank() }?.let { return it }
         val parentRow = el.closest("tr, div.form-group, div.row")
         if (parentRow != null) {
-            val labelEl = parentRow.selectFirst("label, th, span[id*=lbl i], td:first-child")
+            val labelEl = parentRow.selectFirst("label, th, span[id*=lbl], td:first-child")
             val text = labelEl?.text()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
             if (text.isNotBlank() && text.length <= 50 && !text.equals(el.text(), ignoreCase = true)) {
                 return text.trimEnd(':', '*', ' ')
