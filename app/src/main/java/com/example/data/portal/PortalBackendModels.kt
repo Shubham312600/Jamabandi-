@@ -101,6 +101,7 @@ enum class CaptchaState {
 
 enum class ModuleCapabilityStatus {
     VERIFIED_LIVE,
+    OFFLINE_CALCULATOR,
     BROWSER_ONLY,
     AUTHENTICATION_REQUIRED,
     CAPTCHA_REQUIRED,

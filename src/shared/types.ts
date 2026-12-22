@@ -100,6 +100,7 @@ export type CaptchaState =
 
 export type ModuleCapabilityStatus =
   | 'verified_live'
+  | 'offline_calculator'
   | 'browser_only'
   | 'authentication_required'
   | 'captcha_required'

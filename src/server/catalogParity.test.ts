@@ -137,15 +137,18 @@ test('Android PortalCatalog.kt stays in strict parity with TypeScript src/data/c
   }
 });
 
-test('supportsNativeFetcher never implies verified_live and unknown Android status never maps to VERIFIED_LIVE', () => {
+test('stamp_duty is offline_calculator, no module claims verified_live without E2E proof, and unknown Android status falls back to NOT_TESTED', () => {
+  const stampDuty = PORTAL_MODULES.find((m) => m.id === 'stamp_duty');
+  assert.ok(stampDuty, 'stamp_duty module must exist');
+  assert.equal(stampDuty.capabilityStatus, 'offline_calculator');
+  assert.equal(stampDuty.lastVerifiedAt, null);
+
   for (const mod of PORTAL_MODULES) {
-    if (mod.supportsNativeFetcher) {
-      assert.notEqual(
-        mod.capabilityStatus,
-        'verified_live',
-        `Native fetcher module ${mod.id} must not be marked verified_live without live E2E proof`,
-      );
-    }
+    assert.notEqual(
+      mod.capabilityStatus,
+      'verified_live',
+      `Module ${mod.id} must not be marked verified_live without documented live E2E proof`,
+    );
   }
 
   const ktPath = path.resolve(process.cwd(), 'app/src/main/java/com/example/data/portal/PortalCatalog.kt');
@@ -155,4 +158,55 @@ test('supportsNativeFetcher never implies verified_live and unknown Android stat
     /else\s*->\s*ModuleCapabilityStatus\.NOT_TESTED/,
     'PortalCatalog.parseCapabilityStatus must fall back to NOT_TESTED for unknown values',
   );
+  assert.match(
+    ktSource,
+    /"offline_calculator"\s*->\s*ModuleCapabilityStatus\.OFFLINE_CALCULATOR/,
+    'PortalCatalog.parseCapabilityStatus must map offline_calculator accurately',
+  );
+});
+
+test('every Kotlin strings.<prop> reference is defined in AppStrings, EnglishStrings, and HindiStrings', () => {
+  const appStringsPath = path.resolve(process.cwd(), 'app/src/main/java/com/example/i18n/AppStrings.kt');
+  const src = fs.readFileSync(appStringsPath, 'utf8');
+
+  const clsMatch = src.match(/data class AppStrings\(([\s\S]*?)\n\)/);
+  assert.ok(clsMatch, 'Could not locate data class AppStrings');
+  const declared = [...clsMatch[1].matchAll(/\bval\s+(\w+)\s*:/g)].map((m) => m[1]);
+  const declaredSet = new Set(declared);
+
+  const enMatch = src.match(/private val EnglishStrings = AppStrings\(([\s\S]*?)\n\)/);
+  const hiMatch = src.match(/private val HindiStrings = AppStrings\(([\s\S]*?)\n\)/);
+  assert.ok(enMatch && hiMatch, 'EnglishStrings and HindiStrings must both exist');
+  const enKeys = new Set([...enMatch[1].matchAll(/^\s*(\w+)\s*=/gm)].map((m) => m[1]));
+  const hiKeys = new Set([...hiMatch[1].matchAll(/^\s*(\w+)\s*=/gm)].map((m) => m[1]));
+
+  for (const prop of declared) {
+    assert.ok(enKeys.has(prop), `EnglishStrings missing property ${prop}`);
+    assert.ok(hiKeys.has(prop), `HindiStrings missing property ${prop}`);
+  }
+  assert.ok(declaredSet.has('sessionCookieActiveLabel'));
+  assert.ok(declaredSet.has('sessionCookieNoneLabel'));
+  assert.ok(declaredSet.has('capabilityOfflineCalculatorLabel'));
+
+  const walkKt = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return walkKt(full);
+      return entry.name.endsWith('.kt') ? [full] : [];
+    });
+
+  const ktFiles = walkKt(path.resolve(process.cwd(), 'app/src'));
+  const missing: string[] = [];
+  for (const file of ktFiles) {
+    const content = fs.readFileSync(file, 'utf8');
+    const lines = content.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      for (const m of lines[i].matchAll(/\b(?:strings|en|hi)\.([a-zA-Z_]\w*)/g)) {
+        if (!declaredSet.has(m[1])) {
+          missing.push(`${path.relative(process.cwd(), file)}:${i + 1} -> ${m[0]}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(missing, [], `Unresolved AppStrings references found:\n${missing.join('\n')}`);
 });

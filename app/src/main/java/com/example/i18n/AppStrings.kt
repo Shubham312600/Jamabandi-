@@ -251,7 +251,10 @@ data class AppStrings(
     val privacyPolicyBody: String,
     val privacyPolicyClose: String,
     val loadingScreenTitle: String,
-    val loadingScreenSubtitle: String
+    val loadingScreenSubtitle: String,
+    val sessionCookieActiveLabel: String,
+    val sessionCookieNoneLabel: String,
+    val capabilityOfflineCalculatorLabel: String
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
@@ -507,7 +510,10 @@ private val EnglishStrings = AppStrings(
     privacyPolicyBody = "• No Account or Tracking: This app does not collect personal profiles, analytics, or advertising telemetry.\n\n• On-Device Storage: App preferences (language, theme, viewport, timer settings) and any PDFs you choose to save stay locally on your device.\n\n• Official Portal Connection: The Web Portal connects directly to https://jamabandi.nic.in/ over HTTPS. Any search inputs, CAPTCHAs, cookies, or downloads are handled directly between your device and the Haryana Revenue Department portal.",
     privacyPolicyClose = "Close",
     loadingScreenTitle = "Loading...",
-    loadingScreenSubtitle = "Please wait while the website is being loaded"
+    loadingScreenSubtitle = "Please wait while the website is being loaded",
+    sessionCookieActiveLabel = "Active session cookie",
+    sessionCookieNoneLabel = "No active portal cookie",
+    capabilityOfflineCalculatorLabel = "Offline local calculator (not fetched from portal)"
 )
 
 private val HindiStrings = AppStrings(
@@ -758,5 +764,8 @@ private val HindiStrings = AppStrings(
     privacyPolicyBody = "• कोई खाता या ट्रैकिंग नहीं: यह ऐप कोई व्यक्तिगत प्रोफ़ाइल, एनालिटिक्स या विज्ञापन डेटा एकत्र नहीं करता।\n\n• डिवाइस पर ही स्टोरेज: ऐप सेटिंग्स (भाषा, थीम, लेआउट, टाइमर) और आपके द्वारा सेव की गई PDF फ़ाइलें केवल आपके डिवाइस में रहती हैं।\n\n• आधिकारिक पोर्टल कनेक्शन: वेब पोर्टल HTTPS के ज़रिए सीधे https://jamabandi.nic.in/ से जुड़ता है। सभी खोज प्रविष्टियां, कैप्चा, कुकीज़ और डाउनलोड सीधे आपके डिवाइस और पोर्टल के बीच होते हैं।",
     privacyPolicyClose = "बंद करें",
     loadingScreenTitle = "लोड हो रहा है...",
-    loadingScreenSubtitle = "कृपया प्रतीक्षा करें, वेबसाइट लोड हो रही है"
+    loadingScreenSubtitle = "कृपया प्रतीक्षा करें, वेबसाइट लोड हो रही है",
+    sessionCookieActiveLabel = "सक्रिय पोर्टल कुकी मौजूद",
+    sessionCookieNoneLabel = "कोई सक्रिय पोर्टल कुकी नहीं",
+    capabilityOfflineCalculatorLabel = "ऑफ़लाइन स्थानीय कैलकुलेटर (पोर्टल से लाइव नहीं)"
 )

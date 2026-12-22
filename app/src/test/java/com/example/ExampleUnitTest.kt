@@ -59,6 +59,14 @@ class ExampleUnitTest {
         assertTrue(en.glossaryTerms.size >= 8)
         assertEquals(en.glossaryTerms.size, hi.glossaryTerms.size)
         assertEquals(en.howToSteps.size, hi.howToSteps.size)
+        assertTrue(en.sessionCookieActiveLabel.isNotBlank())
+        assertTrue(en.sessionCookieNoneLabel.isNotBlank())
+        assertNotEquals(en.sessionCookieActiveLabel, en.sessionCookieNoneLabel)
+        assertTrue(hi.sessionCookieActiveLabel.isNotBlank())
+        assertTrue(hi.sessionCookieNoneLabel.isNotBlank())
+        assertNotEquals(hi.sessionCookieActiveLabel, hi.sessionCookieNoneLabel)
+        assertTrue(en.capabilityOfflineCalculatorLabel.isNotBlank())
+        assertTrue(hi.capabilityOfflineCalculatorLabel.isNotBlank())
     }
 
     @Test
@@ -107,16 +115,21 @@ class ExampleUnitTest {
             PortalSection.parseCapabilityStatus("captcha_required")
         )
         assertEquals(
+            com.example.data.portal.ModuleCapabilityStatus.OFFLINE_CALCULATOR,
+            PortalSection.parseCapabilityStatus("offline_calculator")
+        )
+        assertEquals(
             com.example.data.portal.ModuleCapabilityStatus.BROWSER_ONLY,
             PortalSection.MAP.capabilityStatus
         )
         assertEquals(
-            com.example.data.portal.ModuleCapabilityStatus.VERIFIED_LIVE,
+            com.example.data.portal.ModuleCapabilityStatus.OFFLINE_CALCULATOR,
             PortalSection.STAMP_DUTY.capabilityStatus
         )
+        assertEquals(null, PortalSection.STAMP_DUTY.lastVerifiedAt)
 
-        // Configuring a native fetcher must never imply VERIFIED_LIVE
-        PortalSection.catalogModules.filter { it.supportsNativeFetcher }.forEach { mod ->
+        // No module may be marked VERIFIED_LIVE without authorized live E2E evidence
+        PortalSection.catalogModules.forEach { mod ->
             assertNotEquals(
                 com.example.data.portal.ModuleCapabilityStatus.VERIFIED_LIVE,
                 mod.capabilityStatus

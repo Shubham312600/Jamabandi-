@@ -165,11 +165,11 @@ enum class PortalSection(
         recordType = RecordType.OTHER,
         category = ServiceCategory.REGISTRATION_VALUATION,
         supportsNativeFetcher = false,
-        capabilityStatus = ModuleCapabilityStatus.VERIFIED_LIVE,
+        capabilityStatus = ModuleCapabilityStatus.OFFLINE_CALCULATOR,
         requiresCaptcha = false,
         requiresAuth = false,
-        lastVerifiedAt = "2026-12-21",
-        statusNote = "Offline statutory Haryana stamp duty calculator (unit tested).",
+        lastVerifiedAt = null,
+        statusNote = "Offline local calculator — estimates computed on-device using statutory Haryana slabs; not fetched from jamabandi.nic.in.",
         menuKeywords = listOf("stamp duty", "registration fee"),
         navigationHintEn = "Compute Haryana Stamp Duty & Registration Fees using Collector Rates",
         navigationHintHi = "हरियाणा स्टाम्प ड्यूटी और पंजीकरण शुल्क की गणना करें"
@@ -237,6 +237,7 @@ enum class PortalSection(
         fun parseCapabilityStatus(raw: String?): ModuleCapabilityStatus {
             return when (raw?.trim()?.lowercase()) {
                 "verified_live" -> ModuleCapabilityStatus.VERIFIED_LIVE
+                "offline_calculator" -> ModuleCapabilityStatus.OFFLINE_CALCULATOR
                 "browser_only" -> ModuleCapabilityStatus.BROWSER_ONLY
                 "authentication_required" -> ModuleCapabilityStatus.AUTHENTICATION_REQUIRED
                 "captcha_required" -> ModuleCapabilityStatus.CAPTCHA_REQUIRED
