@@ -11,271 +11,269 @@ data class GlossaryTerm(
     val summary: String
 )
 
-data class AppStrings(
-    val appTitle: String,
-    val appSubtitle: String,
-    val navHome: String,
-    val navLookup: String,
-    val navPortal: String,
-    val navVault: String,
-    val navGuide: String,
-    val navSettings: String,
-    val languageToggleLabel: String,
-    val heroBadge: String,
-    val heroTitle: String,
-    val heroSubtitle: String,
-    val openLivePortalCta: String,
-    val openNativeLookupCta: String,
-    val servicesSectionTitle: String,
-    val servicesSectionSubtitle: String,
-    val categoryLandRecords: String,
-    val categoryMutationCourts: String,
-    val categoryRegistrationValuation: String,
-    val categoryMapsTemplates: String,
-    val serviceNakalTitle: String,
-    val serviceNakalDesc: String,
-    val serviceNakalVerifyTitle: String,
-    val serviceNakalVerifyDesc: String,
-    val serviceGirdawariTitle: String,
-    val serviceGirdawariDesc: String,
-    val serviceMutationTitle: String,
-    val serviceMutationDesc: String,
-    val serviceCourtCasesTitle: String,
-    val serviceCourtCasesDesc: String,
-    val serviceDeedTitle: String,
-    val serviceDeedDesc: String,
-    val serviceSlotsTitle: String,
-    val serviceSlotsDesc: String,
-    val serviceCollectorRatesTitle: String,
-    val serviceCollectorRatesDesc: String,
-    val serviceStampDutyTitle: String,
-    val serviceStampDutyDesc: String,
-    val serviceMapTitle: String,
-    val serviceMapDesc: String,
-    val serviceTemplatesTitle: String,
-    val serviceTemplatesDesc: String,
-    val liveMenuSectionTitle: String,
-    val liveMenuSectionSubtitle: String,
-    val refreshLiveMenuButton: String,
-    val liveMenuLoading: String,
-    val liveMenuError: String,
-    val plotPresetsTitle: String,
-    val plotPresetsSubtitle: String,
-    val addPresetButton: String,
-    val noPresetsTitle: String,
-    val noPresetsSubtitle: String,
-    val recentVaultTitle: String,
-    val viewAllButton: String,
-    val transparencyTitle: String,
-    val transparencyBody: String,
-    // Native Live Lookup
-    val lookupTitle: String,
-    val lookupSubtitle: String,
-    val lookupLiveBadge: String,
-    val lookupLoadingPage: String,
-    val lookupPostBackProgress: String,
-    val lookupErrorTitle: String,
-    val lookupErrorFallbackCta: String,
-    val lookupSwitchServiceHint: String,
-    val lookupCaptchaTitle: String,
-    val lookupCaptchaRefresh: String,
-    val lookupCaptchaInputHint: String,
-    val captchaTokenLabel: String,
-    val captchaTokenRefreshedToast: String,
-    val portalRefreshCaptchaChip: String,
-    val resetSessionTokenAction: String,
-    val sessionTokenResetToast: String,
-    val lookupResultsTitle: String,
-    val lookupExportPdfCta: String,
-    val lookupOpenWebViewCta: String,
-    val lookupActionLinksTitle: String,
-    val lookupNoTablesYet: String,
-    val lookupSelectPlaceholder: String,
-    val lookupClearForm: String,
-    val lookupCachedBadge: String,
-    val lookupClearCacheAction: String,
-    val resyncApiAction: String,
-    val resyncApiSuccessToast: String,
-    val priorityFastestBadge: String,
-    val lookupConnectionTitle: String,
-    val lookupStatusConnected: String,
-    val lookupStatusConnecting: String,
-    val lookupStatusUnavailable: String,
-    val lookupStatusUnknown: String,
-    val lookupStatusCached: String,
-    val lookupFindRecordsTitle: String,
-    val lookupRequiredStepsTitle: String,
-    val lookupStepDone: String,
-    val lookupStepRequired: String,
-    val lookupStepWaiting: String,
-    val lookupSessionDetailsTitle: String,
-    val lookupModeOfficial: String,
-    val lookupModeLocalImport: String,
-    val lookupModeBackend: String,
-    val lookupCaptchaLoaded: String,
-    val lookupCaptchaPending: String,
-    val lookupCaptchaUnavailable: String,
-    val lookupCaptchaAfterYear: String,
-    val lookupLoadCaptchaAction: String,
-    // Stamp Duty Calculator
-    val stampTitle: String,
-    val stampSubtitle: String,
-    val stampFetchCollectorBtn: String,
-    val stampPropertyValueLabel: String,
-    val stampAreaSqYdLabel: String,
-    val stampRatePerSqYdLabel: String,
-    val stampLocalityLabel: String,
-    val stampUrbanLabel: String,
-    val stampRuralLabel: String,
-    val stampOwnerCategoryLabel: String,
-    val stampMaleLabel: String,
-    val stampFemaleLabel: String,
-    val stampJointLabel: String,
-    val stampSummaryTitle: String,
-    val stampEffectiveValueLabel: String,
-    val stampDutyPayableLabel: String,
-    val stampRegFeeLabel: String,
-    val stampTotalPayableLabel: String,
-    val stampFormulaNote: String,
-    // Live Portal
-    val portalLiveBadge: String,
-    val portalOfflineTitle: String,
-    val portalOfflineBody: String,
-    val retryConnection: String,
-    val openVaultInstead: String,
-    val quickToolsToggle: String,
-    val savePdfAction: String,
-    val printAction: String,
-    val desktopViewOn: String,
-    val desktopViewOff: String,
-    val zoomInDesc: String,
-    val zoomOutDesc: String,
-    val copyToPasteHint: String,
-    val copiedToastPrefix: String,
-    val portalBackDesc: String,
-    val portalForwardDesc: String,
-    val portalRefreshDesc: String,
-    val portalHomeShortcut: String,
-    val portalOpenExternal: String,
-    val sectionChipNakal: String,
-    val sectionChipMutation: String,
-    val sectionChipMap: String,
-    val sectionChipDeed: String,
-    val captureDialogTitle: String,
-    val captureDialogSubtitle: String,
-    val recordTitleLabel: String,
-    val recordTypeLabel: String,
-    val districtLabel: String,
-    val tehsilLabel: String,
-    val villageLabel: String,
-    val khewatLabel: String,
-    val khasraLabel: String,
-    val ownerNameLabel: String,
-    val presetLabelHint: String,
-    val saveRecordConfirm: String,
-    val savingPdfProgress: String,
-    val cancelLabel: String,
-    val deleteLabel: String,
-    // Vault
-    val vaultTitle: String,
-    val vaultSubtitle: String,
-    val searchRecordsPlaceholder: String,
-    val filterAll: String,
-    val filterNakal: String,
-    val filterMutation: String,
-    val filterMap: String,
-    val filterDeed: String,
-    val emptyVaultTitle: String,
-    val emptyVaultSubtitle: String,
-    val goToPortalCta: String,
-    val openRecordAction: String,
-    val sharePdfAction: String,
-    val deleteRecordConfirmTitle: String,
-    val deleteRecordConfirmBody: String,
-    val pdfViewerPageFormat: String,
-    val pdfViewerError: String,
-    val pdfViewerBack: String,
-    val savedDatePrefix: String,
-    val downloadedFromPortalToast: String,
-    val savedSnapshotToast: String,
-    val saveErrorToast: String,
-    // Guide & Settings
-    val guideTitle: String,
-    val guideSubtitle: String,
-    val settingsTitle: String,
-    val settingsSubtitle: String,
-    val languageSettingTitle: String,
-    val languageSettingSubtitle: String,
-    val themeSettingTitle: String,
-    val themeSettingSubtitle: String,
-    val themeSystemLabel: String,
-    val themeLightLabel: String,
-    val themeDarkLabel: String,
-    val desktopSettingTitle: String,
-    val desktopSettingSubtitle: String,
-    val webPortalSettingTitle: String,
-    val webPortalSettingSubtitle: String,
-    val webPortalDisabledToast: String,
-    val syncTokenTimerTitle: String,
-    val syncTokenTimerSubtitle: String,
-    val syncTokenTimerOff: String,
-    val syncTokenTimerCustomHint: String,
-    val syncTokenTimerApply: String,
-    val syncTokenTimerNextPrefix: String,
-    val syncTokenPopupTitle: String,
-    val syncTokenPopupBody: String,
-    val syncTokenPopupRefreshNow: String,
-    val syncTokenPopupSnooze: String,
-    val settingsResetDefaults: String,
-    val settingsResetDefaultsSubtitle: String,
-    val settingsResetDefaultsToast: String,
-    val howToLookupTitle: String,
-    val howToSteps: List<String>,
-    val glossaryTitle: String,
-    val glossaryTerms: List<GlossaryTerm>,
-    val officialSourceLabel: String,
-    // App Shell Header, Swipeable Drawer & Dialogs
-    val headerTitle: String,
-    val headerSubtitle: String,
-    val headerBackDesc: String,
-    val headerHomeDesc: String,
-    val headerMenuDesc: String,
-    val drawerCloseDesc: String,
-    val drawerRefreshSessionLabel: String,
-    val drawerDesktopFitLabel: String,
-    val drawerDesktopFitOnState: String,
-    val drawerDesktopFitOffState: String,
-    val drawerPrintLabel: String,
-    val drawerPdfLabel: String,
-    val drawerAboutLabel: String,
-    val drawerRateLabel: String,
-    val drawerShareLabel: String,
-    val drawerPrivacyLabel: String,
-    val drawerFooterText: String,
-    val portalOfflineNetworkTitle: String,
-    val portalOfflineNetworkBody: String,
-    val portalPageNotReadyToast: String,
-    val desktopFitEnabledToast: String,
-    val desktopFitDisabledToast: String,
-    val aboutDialogTitle: String,
-    val aboutVersionPrefix: String,
-    val aboutDescription: String,
-    val aboutCloseButton: String,
-    val rateUnavailableTitle: String,
-    val rateUnavailableBody: String,
-    val rateUnavailableClose: String,
-    val shareAppChooserTitle: String,
-    val shareAppMessage: String,
-    val shareUnavailableToast: String,
-    val privacyPolicyTitle: String,
-    val privacyPolicyBody: String,
-    val privacyPolicyClose: String,
-    val loadingScreenTitle: String,
-    val loadingScreenSubtitle: String,
-    val sessionCookieActiveLabel: String,
-    val sessionCookieNoneLabel: String,
-    val capabilityOfflineCalculatorLabel: String
-)
+class AppStrings(private val values: Map<String, Any>) {
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> value(key: String): T = values[key] as? T
+        ?: error("Missing or invalid AppStrings value: $key")
+
+    val appTitle: String get() = value("appTitle")
+    val appSubtitle: String get() = value("appSubtitle")
+    val navHome: String get() = value("navHome")
+    val navLookup: String get() = value("navLookup")
+    val navPortal: String get() = value("navPortal")
+    val navVault: String get() = value("navVault")
+    val navGuide: String get() = value("navGuide")
+    val navSettings: String get() = value("navSettings")
+    val languageToggleLabel: String get() = value("languageToggleLabel")
+    val heroBadge: String get() = value("heroBadge")
+    val heroTitle: String get() = value("heroTitle")
+    val heroSubtitle: String get() = value("heroSubtitle")
+    val openLivePortalCta: String get() = value("openLivePortalCta")
+    val openNativeLookupCta: String get() = value("openNativeLookupCta")
+    val servicesSectionTitle: String get() = value("servicesSectionTitle")
+    val servicesSectionSubtitle: String get() = value("servicesSectionSubtitle")
+    val categoryLandRecords: String get() = value("categoryLandRecords")
+    val categoryMutationCourts: String get() = value("categoryMutationCourts")
+    val categoryRegistrationValuation: String get() = value("categoryRegistrationValuation")
+    val categoryMapsTemplates: String get() = value("categoryMapsTemplates")
+    val serviceNakalTitle: String get() = value("serviceNakalTitle")
+    val serviceNakalDesc: String get() = value("serviceNakalDesc")
+    val serviceNakalVerifyTitle: String get() = value("serviceNakalVerifyTitle")
+    val serviceNakalVerifyDesc: String get() = value("serviceNakalVerifyDesc")
+    val serviceGirdawariTitle: String get() = value("serviceGirdawariTitle")
+    val serviceGirdawariDesc: String get() = value("serviceGirdawariDesc")
+    val serviceMutationTitle: String get() = value("serviceMutationTitle")
+    val serviceMutationDesc: String get() = value("serviceMutationDesc")
+    val serviceCourtCasesTitle: String get() = value("serviceCourtCasesTitle")
+    val serviceCourtCasesDesc: String get() = value("serviceCourtCasesDesc")
+    val serviceDeedTitle: String get() = value("serviceDeedTitle")
+    val serviceDeedDesc: String get() = value("serviceDeedDesc")
+    val serviceSlotsTitle: String get() = value("serviceSlotsTitle")
+    val serviceSlotsDesc: String get() = value("serviceSlotsDesc")
+    val serviceCollectorRatesTitle: String get() = value("serviceCollectorRatesTitle")
+    val serviceCollectorRatesDesc: String get() = value("serviceCollectorRatesDesc")
+    val serviceStampDutyTitle: String get() = value("serviceStampDutyTitle")
+    val serviceStampDutyDesc: String get() = value("serviceStampDutyDesc")
+    val serviceMapTitle: String get() = value("serviceMapTitle")
+    val serviceMapDesc: String get() = value("serviceMapDesc")
+    val serviceTemplatesTitle: String get() = value("serviceTemplatesTitle")
+    val serviceTemplatesDesc: String get() = value("serviceTemplatesDesc")
+    val liveMenuSectionTitle: String get() = value("liveMenuSectionTitle")
+    val liveMenuSectionSubtitle: String get() = value("liveMenuSectionSubtitle")
+    val refreshLiveMenuButton: String get() = value("refreshLiveMenuButton")
+    val liveMenuLoading: String get() = value("liveMenuLoading")
+    val liveMenuError: String get() = value("liveMenuError")
+    val plotPresetsTitle: String get() = value("plotPresetsTitle")
+    val plotPresetsSubtitle: String get() = value("plotPresetsSubtitle")
+    val addPresetButton: String get() = value("addPresetButton")
+    val noPresetsTitle: String get() = value("noPresetsTitle")
+    val noPresetsSubtitle: String get() = value("noPresetsSubtitle")
+    val recentVaultTitle: String get() = value("recentVaultTitle")
+    val viewAllButton: String get() = value("viewAllButton")
+    val transparencyTitle: String get() = value("transparencyTitle")
+    val transparencyBody: String get() = value("transparencyBody")
+    val lookupTitle: String get() = value("lookupTitle")
+    val lookupSubtitle: String get() = value("lookupSubtitle")
+    val lookupLiveBadge: String get() = value("lookupLiveBadge")
+    val lookupLoadingPage: String get() = value("lookupLoadingPage")
+    val lookupPostBackProgress: String get() = value("lookupPostBackProgress")
+    val lookupErrorTitle: String get() = value("lookupErrorTitle")
+    val lookupErrorFallbackCta: String get() = value("lookupErrorFallbackCta")
+    val lookupSwitchServiceHint: String get() = value("lookupSwitchServiceHint")
+    val lookupCaptchaTitle: String get() = value("lookupCaptchaTitle")
+    val lookupCaptchaRefresh: String get() = value("lookupCaptchaRefresh")
+    val lookupCaptchaInputHint: String get() = value("lookupCaptchaInputHint")
+    val captchaTokenLabel: String get() = value("captchaTokenLabel")
+    val captchaTokenRefreshedToast: String get() = value("captchaTokenRefreshedToast")
+    val portalRefreshCaptchaChip: String get() = value("portalRefreshCaptchaChip")
+    val resetSessionTokenAction: String get() = value("resetSessionTokenAction")
+    val sessionTokenResetToast: String get() = value("sessionTokenResetToast")
+    val lookupResultsTitle: String get() = value("lookupResultsTitle")
+    val lookupExportPdfCta: String get() = value("lookupExportPdfCta")
+    val lookupOpenWebViewCta: String get() = value("lookupOpenWebViewCta")
+    val lookupActionLinksTitle: String get() = value("lookupActionLinksTitle")
+    val lookupNoTablesYet: String get() = value("lookupNoTablesYet")
+    val lookupSelectPlaceholder: String get() = value("lookupSelectPlaceholder")
+    val lookupClearForm: String get() = value("lookupClearForm")
+    val lookupCachedBadge: String get() = value("lookupCachedBadge")
+    val lookupClearCacheAction: String get() = value("lookupClearCacheAction")
+    val resyncApiAction: String get() = value("resyncApiAction")
+    val resyncApiSuccessToast: String get() = value("resyncApiSuccessToast")
+    val priorityFastestBadge: String get() = value("priorityFastestBadge")
+    val lookupConnectionTitle: String get() = value("lookupConnectionTitle")
+    val lookupStatusConnected: String get() = value("lookupStatusConnected")
+    val lookupStatusConnecting: String get() = value("lookupStatusConnecting")
+    val lookupStatusUnavailable: String get() = value("lookupStatusUnavailable")
+    val lookupStatusUnknown: String get() = value("lookupStatusUnknown")
+    val lookupStatusCached: String get() = value("lookupStatusCached")
+    val lookupFindRecordsTitle: String get() = value("lookupFindRecordsTitle")
+    val lookupRequiredStepsTitle: String get() = value("lookupRequiredStepsTitle")
+    val lookupStepDone: String get() = value("lookupStepDone")
+    val lookupStepRequired: String get() = value("lookupStepRequired")
+    val lookupStepWaiting: String get() = value("lookupStepWaiting")
+    val lookupSessionDetailsTitle: String get() = value("lookupSessionDetailsTitle")
+    val lookupModeOfficial: String get() = value("lookupModeOfficial")
+    val lookupModeLocalImport: String get() = value("lookupModeLocalImport")
+    val lookupModeBackend: String get() = value("lookupModeBackend")
+    val lookupCaptchaLoaded: String get() = value("lookupCaptchaLoaded")
+    val lookupCaptchaPending: String get() = value("lookupCaptchaPending")
+    val lookupCaptchaUnavailable: String get() = value("lookupCaptchaUnavailable")
+    val lookupCaptchaAfterYear: String get() = value("lookupCaptchaAfterYear")
+    val lookupLoadCaptchaAction: String get() = value("lookupLoadCaptchaAction")
+    val stampTitle: String get() = value("stampTitle")
+    val stampSubtitle: String get() = value("stampSubtitle")
+    val stampFetchCollectorBtn: String get() = value("stampFetchCollectorBtn")
+    val stampPropertyValueLabel: String get() = value("stampPropertyValueLabel")
+    val stampAreaSqYdLabel: String get() = value("stampAreaSqYdLabel")
+    val stampRatePerSqYdLabel: String get() = value("stampRatePerSqYdLabel")
+    val stampLocalityLabel: String get() = value("stampLocalityLabel")
+    val stampUrbanLabel: String get() = value("stampUrbanLabel")
+    val stampRuralLabel: String get() = value("stampRuralLabel")
+    val stampOwnerCategoryLabel: String get() = value("stampOwnerCategoryLabel")
+    val stampMaleLabel: String get() = value("stampMaleLabel")
+    val stampFemaleLabel: String get() = value("stampFemaleLabel")
+    val stampJointLabel: String get() = value("stampJointLabel")
+    val stampSummaryTitle: String get() = value("stampSummaryTitle")
+    val stampEffectiveValueLabel: String get() = value("stampEffectiveValueLabel")
+    val stampDutyPayableLabel: String get() = value("stampDutyPayableLabel")
+    val stampRegFeeLabel: String get() = value("stampRegFeeLabel")
+    val stampTotalPayableLabel: String get() = value("stampTotalPayableLabel")
+    val stampFormulaNote: String get() = value("stampFormulaNote")
+    val portalLiveBadge: String get() = value("portalLiveBadge")
+    val portalOfflineTitle: String get() = value("portalOfflineTitle")
+    val portalOfflineBody: String get() = value("portalOfflineBody")
+    val retryConnection: String get() = value("retryConnection")
+    val openVaultInstead: String get() = value("openVaultInstead")
+    val quickToolsToggle: String get() = value("quickToolsToggle")
+    val savePdfAction: String get() = value("savePdfAction")
+    val printAction: String get() = value("printAction")
+    val desktopViewOn: String get() = value("desktopViewOn")
+    val desktopViewOff: String get() = value("desktopViewOff")
+    val zoomInDesc: String get() = value("zoomInDesc")
+    val zoomOutDesc: String get() = value("zoomOutDesc")
+    val copyToPasteHint: String get() = value("copyToPasteHint")
+    val copiedToastPrefix: String get() = value("copiedToastPrefix")
+    val portalBackDesc: String get() = value("portalBackDesc")
+    val portalForwardDesc: String get() = value("portalForwardDesc")
+    val portalRefreshDesc: String get() = value("portalRefreshDesc")
+    val portalHomeShortcut: String get() = value("portalHomeShortcut")
+    val portalOpenExternal: String get() = value("portalOpenExternal")
+    val sectionChipNakal: String get() = value("sectionChipNakal")
+    val sectionChipMutation: String get() = value("sectionChipMutation")
+    val sectionChipMap: String get() = value("sectionChipMap")
+    val sectionChipDeed: String get() = value("sectionChipDeed")
+    val captureDialogTitle: String get() = value("captureDialogTitle")
+    val captureDialogSubtitle: String get() = value("captureDialogSubtitle")
+    val recordTitleLabel: String get() = value("recordTitleLabel")
+    val recordTypeLabel: String get() = value("recordTypeLabel")
+    val districtLabel: String get() = value("districtLabel")
+    val tehsilLabel: String get() = value("tehsilLabel")
+    val villageLabel: String get() = value("villageLabel")
+    val khewatLabel: String get() = value("khewatLabel")
+    val khasraLabel: String get() = value("khasraLabel")
+    val ownerNameLabel: String get() = value("ownerNameLabel")
+    val presetLabelHint: String get() = value("presetLabelHint")
+    val saveRecordConfirm: String get() = value("saveRecordConfirm")
+    val savingPdfProgress: String get() = value("savingPdfProgress")
+    val cancelLabel: String get() = value("cancelLabel")
+    val deleteLabel: String get() = value("deleteLabel")
+    val vaultTitle: String get() = value("vaultTitle")
+    val vaultSubtitle: String get() = value("vaultSubtitle")
+    val searchRecordsPlaceholder: String get() = value("searchRecordsPlaceholder")
+    val filterAll: String get() = value("filterAll")
+    val filterNakal: String get() = value("filterNakal")
+    val filterMutation: String get() = value("filterMutation")
+    val filterMap: String get() = value("filterMap")
+    val filterDeed: String get() = value("filterDeed")
+    val emptyVaultTitle: String get() = value("emptyVaultTitle")
+    val emptyVaultSubtitle: String get() = value("emptyVaultSubtitle")
+    val goToPortalCta: String get() = value("goToPortalCta")
+    val openRecordAction: String get() = value("openRecordAction")
+    val sharePdfAction: String get() = value("sharePdfAction")
+    val deleteRecordConfirmTitle: String get() = value("deleteRecordConfirmTitle")
+    val deleteRecordConfirmBody: String get() = value("deleteRecordConfirmBody")
+    val pdfViewerPageFormat: String get() = value("pdfViewerPageFormat")
+    val pdfViewerError: String get() = value("pdfViewerError")
+    val pdfViewerBack: String get() = value("pdfViewerBack")
+    val savedDatePrefix: String get() = value("savedDatePrefix")
+    val downloadedFromPortalToast: String get() = value("downloadedFromPortalToast")
+    val savedSnapshotToast: String get() = value("savedSnapshotToast")
+    val saveErrorToast: String get() = value("saveErrorToast")
+    val guideTitle: String get() = value("guideTitle")
+    val guideSubtitle: String get() = value("guideSubtitle")
+    val settingsTitle: String get() = value("settingsTitle")
+    val settingsSubtitle: String get() = value("settingsSubtitle")
+    val languageSettingTitle: String get() = value("languageSettingTitle")
+    val languageSettingSubtitle: String get() = value("languageSettingSubtitle")
+    val themeSettingTitle: String get() = value("themeSettingTitle")
+    val themeSettingSubtitle: String get() = value("themeSettingSubtitle")
+    val themeSystemLabel: String get() = value("themeSystemLabel")
+    val themeLightLabel: String get() = value("themeLightLabel")
+    val themeDarkLabel: String get() = value("themeDarkLabel")
+    val desktopSettingTitle: String get() = value("desktopSettingTitle")
+    val desktopSettingSubtitle: String get() = value("desktopSettingSubtitle")
+    val webPortalSettingTitle: String get() = value("webPortalSettingTitle")
+    val webPortalSettingSubtitle: String get() = value("webPortalSettingSubtitle")
+    val webPortalDisabledToast: String get() = value("webPortalDisabledToast")
+    val syncTokenTimerTitle: String get() = value("syncTokenTimerTitle")
+    val syncTokenTimerSubtitle: String get() = value("syncTokenTimerSubtitle")
+    val syncTokenTimerOff: String get() = value("syncTokenTimerOff")
+    val syncTokenTimerCustomHint: String get() = value("syncTokenTimerCustomHint")
+    val syncTokenTimerApply: String get() = value("syncTokenTimerApply")
+    val syncTokenTimerNextPrefix: String get() = value("syncTokenTimerNextPrefix")
+    val syncTokenPopupTitle: String get() = value("syncTokenPopupTitle")
+    val syncTokenPopupBody: String get() = value("syncTokenPopupBody")
+    val syncTokenPopupRefreshNow: String get() = value("syncTokenPopupRefreshNow")
+    val syncTokenPopupSnooze: String get() = value("syncTokenPopupSnooze")
+    val settingsResetDefaults: String get() = value("settingsResetDefaults")
+    val settingsResetDefaultsSubtitle: String get() = value("settingsResetDefaultsSubtitle")
+    val settingsResetDefaultsToast: String get() = value("settingsResetDefaultsToast")
+    val howToLookupTitle: String get() = value("howToLookupTitle")
+    val howToSteps: List<String> get() = value("howToSteps")
+    val glossaryTitle: String get() = value("glossaryTitle")
+    val glossaryTerms: List<GlossaryTerm> get() = value("glossaryTerms")
+    val officialSourceLabel: String get() = value("officialSourceLabel")
+    val headerTitle: String get() = value("headerTitle")
+    val headerSubtitle: String get() = value("headerSubtitle")
+    val headerBackDesc: String get() = value("headerBackDesc")
+    val headerHomeDesc: String get() = value("headerHomeDesc")
+    val headerMenuDesc: String get() = value("headerMenuDesc")
+    val drawerCloseDesc: String get() = value("drawerCloseDesc")
+    val drawerRefreshSessionLabel: String get() = value("drawerRefreshSessionLabel")
+    val drawerDesktopFitLabel: String get() = value("drawerDesktopFitLabel")
+    val drawerDesktopFitOnState: String get() = value("drawerDesktopFitOnState")
+    val drawerDesktopFitOffState: String get() = value("drawerDesktopFitOffState")
+    val drawerPrintLabel: String get() = value("drawerPrintLabel")
+    val drawerPdfLabel: String get() = value("drawerPdfLabel")
+    val drawerAboutLabel: String get() = value("drawerAboutLabel")
+    val drawerRateLabel: String get() = value("drawerRateLabel")
+    val drawerShareLabel: String get() = value("drawerShareLabel")
+    val drawerPrivacyLabel: String get() = value("drawerPrivacyLabel")
+    val drawerFooterText: String get() = value("drawerFooterText")
+    val portalOfflineNetworkTitle: String get() = value("portalOfflineNetworkTitle")
+    val portalOfflineNetworkBody: String get() = value("portalOfflineNetworkBody")
+    val portalPageNotReadyToast: String get() = value("portalPageNotReadyToast")
+    val desktopFitEnabledToast: String get() = value("desktopFitEnabledToast")
+    val desktopFitDisabledToast: String get() = value("desktopFitDisabledToast")
+    val aboutDialogTitle: String get() = value("aboutDialogTitle")
+    val aboutVersionPrefix: String get() = value("aboutVersionPrefix")
+    val aboutDescription: String get() = value("aboutDescription")
+    val aboutCloseButton: String get() = value("aboutCloseButton")
+    val rateUnavailableTitle: String get() = value("rateUnavailableTitle")
+    val rateUnavailableBody: String get() = value("rateUnavailableBody")
+    val rateUnavailableClose: String get() = value("rateUnavailableClose")
+    val shareAppChooserTitle: String get() = value("shareAppChooserTitle")
+    val shareAppMessage: String get() = value("shareAppMessage")
+    val shareUnavailableToast: String get() = value("shareUnavailableToast")
+    val privacyPolicyTitle: String get() = value("privacyPolicyTitle")
+    val privacyPolicyBody: String get() = value("privacyPolicyBody")
+    val privacyPolicyClose: String get() = value("privacyPolicyClose")
+    val loadingScreenTitle: String get() = value("loadingScreenTitle")
+    val loadingScreenSubtitle: String get() = value("loadingScreenSubtitle")
+    val sessionCookieActiveLabel: String get() = value("sessionCookieActiveLabel")
+    val sessionCookieNoneLabel: String get() = value("sessionCookieNoneLabel")
+    val capabilityOfflineCalculatorLabel: String get() = value("capabilityOfflineCalculatorLabel")
+}
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
     AppLanguage.ENGLISH -> EnglishStrings
@@ -283,549 +281,524 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
 }
 
 private val EnglishStrings = AppStrings(
-    appTitle = "Jamabandi",
-    appSubtitle = "Haryana Land Record Documents",
-    navHome = "Services",
-    navLookup = "Smart Fetch",
-    navPortal = "Web Portal",
-    navVault = "Vault",
-    navGuide = "Guide",
-    navSettings = "Settings",
-    languageToggleLabel = "हिन्दी",
-    heroBadge = "LIVE HARYANA BACKEND",
-    heroTitle = "Every Jamabandi Service on Mobile",
-    heroSubtitle = "Fetch real District/Tehsil/Village forms directly from jamabandi.nic.in or use the full interactive Web Portal.",
-    openLivePortalCta = "Web Portal",
-    openNativeLookupCta = "Live Backend Fetch",
-    servicesSectionTitle = "All Haryana Portal Services",
-    servicesSectionSubtitle = "Every jamabandi.nic.in module with zero dummy data",
-    categoryLandRecords = "Land & Crop Records",
-    categoryMutationCourts = "Mutations & Court Cases",
-    categoryRegistrationValuation = "Property Registration & Valuation",
-    categoryMapsTemplates = "Cadastral Maps & Templates",
-    serviceNakalTitle = "Jamabandi Nakal",
-    serviceNakalDesc = "Fetch Record of Rights (Fard) by Owner, Khewat, Khasra, or Mutation Date.",
-    serviceNakalVerifyTitle = "Nakal Verification",
-    serviceNakalVerifyDesc = "Verify official issued Jamabandi Nakal records against server data.",
-    serviceGirdawariTitle = "Khasra Girdawari",
-    serviceGirdawariDesc = "Check crop cultivation logs and seasonal Girdawari parcel entries.",
-    serviceMutationTitle = "Mutation (Intkal)",
-    serviceMutationDesc = "Track Intkal status, sanctioned orders, and ownership updates.",
-    serviceCourtCasesTitle = "Court Case Status",
-    serviceCourtCasesDesc = "Check Revenue Court and Civil Court dispute status on land parcels.",
-    serviceDeedTitle = "Registered Deeds",
-    serviceDeedDesc = "Search property sale/lease deeds by Registry No., Date, or Khasra.",
-    serviceSlotsTitle = "Deed Appointment Slots",
-    serviceSlotsDesc = "Check real-time Sub-Tehsil deed registration appointment availability.",
-    serviceCollectorRatesTitle = "Collector Rates",
-    serviceCollectorRatesDesc = "Fetch district & tehsil minimum circle rates from the live portal.",
-    serviceStampDutyTitle = "Stamp Duty Calculator",
-    serviceStampDutyDesc = "Calculate Haryana Stamp Duty & registration fees by locality and buyer category.",
-    serviceMapTitle = "Cadastral Map (Naksha)",
-    serviceMapDesc = "Explore village-wise spatial parcel maps and boundary layouts.",
-    serviceTemplatesTitle = "Deed Templates & SOPs",
-    serviceTemplatesDesc = "Open model property deed formats and registration checklists.",
-    liveMenuSectionTitle = "Live Menu Links from jamabandi.nic.in",
-    liveMenuSectionSubtitle = "Dynamically discovered directly from the official website navigation",
-    refreshLiveMenuButton = "Refresh Live Menu",
-    liveMenuLoading = "Fetching live menu from jamabandi.nic.in...",
-    liveMenuError = "Could not fetch live portal menu right now. Tap Refresh when online.",
-    plotPresetsTitle = "Saved Plot Presets",
-    plotPresetsSubtitle = "Tap any saved plot in Live Fetch or Web Portal to copy Khewat/Khasra numbers",
-    addPresetButton = "Add Plot",
-    noPresetsTitle = "No plot presets saved yet",
-    noPresetsSubtitle = "Save your Village, Khewat, or Khasra numbers once to paste quickly during lookups.",
-    recentVaultTitle = "Recent Saved PDFs",
-    viewAllButton = "View All",
-    transparencyTitle = "Independent Civic Utility",
-    transparencyBody = "Fetches live data directly from the Haryana Revenue Department portal (jamabandi.nic.in). Not an official government app. Saved PDFs remain stored privately on your device.",
-    lookupTitle = "Live Backend Fetcher",
-    lookupSubtitle = "Real-time ASP.NET form & table engine",
-    lookupLiveBadge = "Live ASP.NET Session",
-    lookupLoadingPage = "Connecting via fast HTTP/1.1 priority lane...",
-    lookupPostBackProgress = "Syncing cascading options (CAPTCHAs skipped during dropdowns)...",
-    lookupErrorTitle = "Could not fetch this module directly",
-    lookupErrorFallbackCta = "Open in Live Web Portal",
-    lookupSwitchServiceHint = "Select a module to fetch:",
-    lookupCaptchaTitle = "Live Security Captcha",
-    lookupCaptchaRefresh = "Refresh Captcha",
-    lookupCaptchaInputHint = "Enter Captcha text shown above",
-    captchaTokenLabel = "Captcha Token",
-    captchaTokenRefreshedToast = "Captcha & session token refreshed",
-    portalRefreshCaptchaChip = "Refresh Captcha",
-    resetSessionTokenAction = "Reset Session",
-    sessionTokenResetToast = "Portal session & captcha tokens reset",
-    lookupResultsTitle = "Live Server Results",
-    lookupExportPdfCta = "Save Result PDF",
-    lookupOpenWebViewCta = "Open in Web Portal",
-    lookupActionLinksTitle = "Portal Document Links",
-    lookupNoTablesYet = "Select the server options above and submit to fetch live records.",
-    lookupSelectPlaceholder = "Select option",
-    lookupClearForm = "Reset Form",
-    lookupCachedBadge = "Cached",
-    lookupClearCacheAction = "Refresh Lists",
-    resyncApiAction = "Resync API",
-    resyncApiSuccessToast = "Reconnected & resynced with jamabandi.nic.in",
-    priorityFastestBadge = "Priority • Fastest",
-    lookupConnectionTitle = "Portal connection",
-    lookupStatusConnected = "Connected",
-    lookupStatusConnecting = "Connecting",
-    lookupStatusUnavailable = "Unavailable",
-    lookupStatusUnknown = "Not checked",
-    lookupStatusCached = "Cached",
-    lookupFindRecordsTitle = "Find land records",
-    lookupRequiredStepsTitle = "Required steps",
-    lookupStepDone = "Done",
-    lookupStepRequired = "Required",
-    lookupStepWaiting = "Waiting",
-    lookupSessionDetailsTitle = "Session details",
-    lookupModeOfficial = "Official Portal",
-    lookupModeLocalImport = "Local Import",
-    lookupModeBackend = "Backend Fetch",
-    lookupCaptchaLoaded = "Live from portal",
-    lookupCaptchaPending = "Pending from portal",
-    lookupCaptchaUnavailable = "Unavailable",
-    lookupCaptchaAfterYear = "After Year",
-    lookupLoadCaptchaAction = "Load Captcha",
-    stampTitle = "Haryana Stamp Duty Calculator",
-    stampSubtitle = "Estimate Stamp Duty & Registration Fees using Collector Rates",
-    stampFetchCollectorBtn = "Lookup Live Collector Rates",
-    stampPropertyValueLabel = "Total Property / Consideration Value (INR)",
-    stampAreaSqYdLabel = "Area (Sq. Yards / Units) — optional",
-    stampRatePerSqYdLabel = "Collector Rate per Unit (INR) — optional",
-    stampLocalityLabel = "Property Locality",
-    stampUrbanLabel = "Urban / Municipal (MC)",
-    stampRuralLabel = "Rural Area",
-    stampOwnerCategoryLabel = "Buyer Ownership Category",
-    stampMaleLabel = "Male",
-    stampFemaleLabel = "Female",
-    stampJointLabel = "Joint (Male + Female)",
-    stampSummaryTitle = "Estimated Duty & Fee Breakdown",
-    stampEffectiveValueLabel = "Assessed Property Value",
-    stampDutyPayableLabel = "Stamp Duty Payable",
-    stampRegFeeLabel = "Registration Fee (Slab)",
-    stampTotalPayableLabel = "Total Stamp + Registration",
-    stampFormulaNote = "Based on standard Haryana Stamp Duty rates (Urban: Male 7%, Joint 6%, Female 5%; Rural: Male 5%, Joint 4%, Female 3%) plus Haryana registration fee slabs.",
-    portalLiveBadge = "Live • jamabandi.nic.in",
-    portalOfflineTitle = "Unable to Reach Portal",
-    portalOfflineBody = "jamabandi.nic.in could not be loaded right now. Check your network connection and try again, or open the page in your browser.",
-    retryConnection = "Retry",
-    openVaultInstead = "Open Offline Vault",
-    quickToolsToggle = "Tools",
-    savePdfAction = "PDF",
-    printAction = "Print",
-    desktopViewOn = "Desktop Fit",
-    desktopViewOff = "Desktop Fit",
-    zoomInDesc = "Zoom in portal",
-    zoomOutDesc = "Zoom out portal",
-    copyToPasteHint = "Tap a preset to copy:",
-    copiedToastPrefix = "Copied to clipboard:",
-    portalBackDesc = "Portal page back",
-    portalForwardDesc = "Portal page forward",
-    portalRefreshDesc = "Reload portal page",
-    portalHomeShortcut = "Portal Home",
-    portalOpenExternal = "Open in Browser",
-    sectionChipNakal = "Nakal",
-    sectionChipMutation = "Intkal",
-    sectionChipMap = "Naksha",
-    sectionChipDeed = "Deeds",
-    captureDialogTitle = "Save Page as PDF",
-    captureDialogSubtitle = "Captures the currently loaded Jamabandi page as an offline PDF in your device storage.",
-    recordTitleLabel = "Record Title",
-    recordTypeLabel = "Category",
-    districtLabel = "District",
-    tehsilLabel = "Tehsil / Sub-Tehsil",
-    villageLabel = "Village",
-    khewatLabel = "Khewat No.",
-    khasraLabel = "Khasra / Killa No.",
-    ownerNameLabel = "Owner Name (Optional)",
-    presetLabelHint = "Preset Name (e.g., Ancestral Farm)",
-    saveRecordConfirm = "Save PDF",
-    savingPdfProgress = "Rendering PDF...",
-    cancelLabel = "Cancel",
-    deleteLabel = "Delete",
-    vaultTitle = "Offline Record Vault",
-    vaultSubtitle = "View saved Jamabandi PDFs anytime without internet",
-    searchRecordsPlaceholder = "Search village, Khewat, Khasra, or title...",
-    filterAll = "All",
-    filterNakal = "Nakal",
-    filterMutation = "Mutation",
-    filterMap = "Map",
-    filterDeed = "Deed",
-    emptyVaultTitle = "Your offline Vault is empty",
-    emptyVaultSubtitle = "Fetch a record in Live Fetch or open any page in Web Portal and tap Save PDF to keep it offline.",
-    goToPortalCta = "Open Live Fetch",
-    openRecordAction = "View PDF",
-    sharePdfAction = "Share",
-    deleteRecordConfirmTitle = "Remove Saved Record?",
-    deleteRecordConfirmBody = "This removes the saved PDF from your device Vault. You can always re-download it from the live portal.",
-    pdfViewerPageFormat = "Page %1\$d of %2\$d",
-    pdfViewerError = "Unable to preview this PDF file. Try sharing or printing it externally.",
-    pdfViewerBack = "Close PDF viewer",
-    savedDatePrefix = "Saved",
-    downloadedFromPortalToast = "Saved portal PDF:",
-    savedSnapshotToast = "Saved PDF snapshot to device storage",
-    saveErrorToast = "Could not save PDF. Wait for the page to finish loading.",
-    guideTitle = "Haryana Land Guide",
-    guideSubtitle = "Bilingual revenue terms, portal tips, and preferences",
-    settingsTitle = "Settings",
-    settingsSubtitle = "Language, appearance theme, portal layout, and token timer",
-    languageSettingTitle = "App Language / भाषा",
-    languageSettingSubtitle = "Switch interface labels between English and हिन्दी",
-    themeSettingTitle = "Appearance Theme",
-    themeSettingSubtitle = "Switch between System, Light, and Dark mode",
-    themeSystemLabel = "System",
-    themeLightLabel = "Light",
-    themeDarkLabel = "Dark",
-    desktopSettingTitle = "Desktop Fit",
-    desktopSettingSubtitle = "Use full desktop viewport scaling inside jamabandi.nic.in",
-    webPortalSettingTitle = "Enable In-App Web Portal",
-    webPortalSettingSubtitle = "Turn off to disable the embedded browser, save data, and use faster Live Fetch & Vault only",
-    webPortalDisabledToast = "In-app Web Portal is disabled in Guide/Settings. Opening in external browser.",
-    syncTokenTimerTitle = "Sync Token Refresh Timer",
-    syncTokenTimerSubtitle = "Set how often the token refresh pop-up appears while using the Web Portal",
-    syncTokenTimerOff = "Off",
-    syncTokenTimerCustomHint = "Custom seconds (10–3600)",
-    syncTokenTimerApply = "Apply",
-    syncTokenTimerNextPrefix = "Next prompt",
-    syncTokenPopupTitle = "Sync Token Refresh Due",
-    syncTokenPopupBody = "Your scheduled timer elapsed for the Web Portal session. Refresh your portal session token now to keep ASP.NET views active.",
-    syncTokenPopupRefreshNow = "Refresh Token Now",
-    syncTokenPopupSnooze = "Remind Later",
-    settingsResetDefaults = "Reset to Defaults",
-    settingsResetDefaultsSubtitle = "Restore English language, System theme, Desktop Fit, and Off token timer",
-    settingsResetDefaultsToast = "Settings restored to defaults",
-    howToLookupTitle = "How to Fetch Live Jamabandi Records",
-    howToSteps = listOf(
-        "Choose any module (Nakal, Mutation, Collector Rates, Court Cases, Deeds, or Slots) from Services.",
-        "Use Live Fetch to load real Districts, Tehsils, Villages, and Years directly from jamabandi.nic.in.",
-        "Enter your Owner Name, Khewat, or Khasra number (tap any saved Plot Preset to copy) and solve the live Captcha.",
-        "Tap Save Result PDF to store fetched tables offline in your Vault, or open Web Portal for interactive Cadastral Maps."
-    ),
-    glossaryTitle = "Revenue Terminology Glossary",
-    glossaryTerms = listOf(
-        GlossaryTerm("Jamabandi (Fard)", "जमाबंदी (फ़र्द)", "Official Record of Rights (ROR) updated every 5 years showing landowners, shares, cultivation, and land classification."),
-        GlossaryTerm("Khewat Number", "खेवट नंबर", "Account number assigned to a group of co-owners (landholders) who hold land jointly in a village."),
-        GlossaryTerm("Khatauni Number", "खतौनी नंबर", "Sub-account identifying the cultivators or tenants holding specific parcels within a Khewat."),
-        GlossaryTerm("Khasra / Killa No.", "खसरा / किला नंबर", "Unique survey/parcel number assigned to a specific piece of agricultural or residential land in a village."),
-        GlossaryTerm("Mutation (Intkal)", "इंतकाल (दाखिल-खारिज)", "Official update in the Jamabandi register recording transfer of ownership due to sale, inheritance, gift, or court decree."),
-        GlossaryTerm("Khasra Girdawari", "खसरा गिरदावरी", "Seasonal harvest/cultivation register updated twice a year showing crop grown and cultivator possession."),
-        GlossaryTerm("Collector Rate", "कलेक्टर रेट", "Minimum government-notified land valuation rate per unit fixed by the District Collector for stamp duty."),
-        GlossaryTerm("Shajra / Naksha", "शजरा / नक्शा", "Village cadastral map showing exact parcel boundaries, paths, water channels, and neighbouring Khasra numbers.")
-    ),
-    officialSourceLabel = "Official Portal: https://jamabandi.nic.in/",
-    headerTitle = "Jamabandi",
-    headerSubtitle = "Haryana Land Record Documents",
-    headerBackDesc = "Go back",
-    headerHomeDesc = "Portal Home",
-    headerMenuDesc = "Open navigation drawer",
-    drawerCloseDesc = "Close navigation drawer",
-    drawerRefreshSessionLabel = "Refresh Session Token",
-    drawerDesktopFitLabel = "Desktop Fit",
-    drawerDesktopFitOnState = "On",
-    drawerDesktopFitOffState = "Off",
-    drawerPrintLabel = "Print",
-    drawerPdfLabel = "PDF",
-    drawerAboutLabel = "About App",
-    drawerRateLabel = "Rate App",
-    drawerShareLabel = "Share App",
-    drawerPrivacyLabel = "Privacy Policy",
-    drawerFooterText = "Haryana Land Records",
-    portalOfflineNetworkTitle = "You Are Offline",
-    portalOfflineNetworkBody = "No active internet connection was detected. Connect to Wi-Fi or mobile data and tap Retry to load jamabandi.nic.in.",
-    portalPageNotReadyToast = "Wait for the portal page to finish loading before printing or saving a PDF.",
-    desktopFitEnabledToast = "Desktop Fit enabled",
-    desktopFitDisabledToast = "Desktop Fit disabled (mobile viewport)",
-    aboutDialogTitle = "About Jamabandi App",
-    aboutVersionPrefix = "Version",
-    aboutDescription = "This app provides mobile access to Haryana land record services hosted at https://jamabandi.nic.in/, along with system printing, PDF capture, and display preferences.\n\nIndependent Civic Utility: Not affiliated with or endorsed by the Government of Haryana or NIC.",
-    aboutCloseButton = "Close",
-    rateUnavailableTitle = "Rate App Unavailable",
-    rateUnavailableBody = "A Google Play Store listing is not configured for this build yet, so the rating page cannot be opened.",
-    rateUnavailableClose = "OK",
-    shareAppChooserTitle = "Share Jamabandi App",
-    shareAppMessage = "Jamabandi — Mobile companion for Haryana Land Record Documents (Nakal, Intkal, Naksha) via the official portal https://jamabandi.nic.in/",
-    shareUnavailableToast = "No compatible sharing app was found on this device.",
-    privacyPolicyTitle = "Privacy Policy",
-    privacyPolicyBody = "• No Account or Tracking: This app does not collect personal profiles, analytics, or advertising telemetry.\n\n• On-Device Storage: App preferences (language, theme, viewport, timer settings) and any PDFs you choose to save stay locally on your device.\n\n• Official Portal Connection: The Web Portal connects directly to https://jamabandi.nic.in/ over HTTPS. Any search inputs, CAPTCHAs, cookies, or downloads are handled directly between your device and the Haryana Revenue Department portal.",
-    privacyPolicyClose = "Close",
-    loadingScreenTitle = "Loading...",
-    loadingScreenSubtitle = "Please wait while the website is being loaded",
-    sessionCookieActiveLabel = "Active session cookie",
-    sessionCookieNoneLabel = "No active portal cookie",
-    capabilityOfflineCalculatorLabel = "Offline local calculator (not fetched from portal)"
+    buildMap<String, Any> {
+        put("appTitle", "Jamabandi")
+        put("appSubtitle", "Haryana Land Record Documents")
+        put("navHome", "Services")
+        put("navLookup", "Smart Fetch")
+        put("navPortal", "Web Portal")
+        put("navVault", "Vault")
+        put("navGuide", "Guide")
+        put("navSettings", "Settings")
+        put("languageToggleLabel", "हिन्दी")
+        put("heroBadge", "LIVE HARYANA BACKEND")
+        put("heroTitle", "Every Jamabandi Service on Mobile")
+        put("heroSubtitle", "Fetch real District/Tehsil/Village forms directly from jamabandi.nic.in or use the full interactive Web Portal.")
+        put("openLivePortalCta", "Web Portal")
+        put("openNativeLookupCta", "Live Backend Fetch")
+        put("servicesSectionTitle", "All Haryana Portal Services")
+        put("servicesSectionSubtitle", "Every jamabandi.nic.in module with zero dummy data")
+        put("categoryLandRecords", "Land & Crop Records")
+        put("categoryMutationCourts", "Mutations & Court Cases")
+        put("categoryRegistrationValuation", "Property Registration & Valuation")
+        put("categoryMapsTemplates", "Cadastral Maps & Templates")
+        put("serviceNakalTitle", "Jamabandi Nakal")
+        put("serviceNakalDesc", "Fetch Record of Rights (Fard) by Owner, Khewat, Khasra, or Mutation Date.")
+        put("serviceNakalVerifyTitle", "Nakal Verification")
+        put("serviceNakalVerifyDesc", "Verify official issued Jamabandi Nakal records against server data.")
+        put("serviceGirdawariTitle", "Khasra Girdawari")
+        put("serviceGirdawariDesc", "Check crop cultivation logs and seasonal Girdawari parcel entries.")
+        put("serviceMutationTitle", "Mutation (Intkal)")
+        put("serviceMutationDesc", "Track Intkal status, sanctioned orders, and ownership updates.")
+        put("serviceCourtCasesTitle", "Court Case Status")
+        put("serviceCourtCasesDesc", "Check Revenue Court and Civil Court dispute status on land parcels.")
+        put("serviceDeedTitle", "Registered Deeds")
+        put("serviceDeedDesc", "Search property sale/lease deeds by Registry No., Date, or Khasra.")
+        put("serviceSlotsTitle", "Deed Appointment Slots")
+        put("serviceSlotsDesc", "Check real-time Sub-Tehsil deed registration appointment availability.")
+        put("serviceCollectorRatesTitle", "Collector Rates")
+        put("serviceCollectorRatesDesc", "Fetch district & tehsil minimum circle rates from the live portal.")
+        put("serviceStampDutyTitle", "Stamp Duty Calculator")
+        put("serviceStampDutyDesc", "Calculate Haryana Stamp Duty & registration fees by locality and buyer category.")
+        put("serviceMapTitle", "Cadastral Map (Naksha)")
+        put("serviceMapDesc", "Explore village-wise spatial parcel maps and boundary layouts.")
+        put("serviceTemplatesTitle", "Deed Templates & SOPs")
+        put("serviceTemplatesDesc", "Open model property deed formats and registration checklists.")
+        put("liveMenuSectionTitle", "Live Menu Links from jamabandi.nic.in")
+        put("liveMenuSectionSubtitle", "Dynamically discovered directly from the official website navigation")
+        put("refreshLiveMenuButton", "Refresh Live Menu")
+        put("liveMenuLoading", "Fetching live menu from jamabandi.nic.in...")
+        put("liveMenuError", "Could not fetch live portal menu right now. Tap Refresh when online.")
+        put("plotPresetsTitle", "Saved Plot Presets")
+        put("plotPresetsSubtitle", "Tap any saved plot in Live Fetch or Web Portal to copy Khewat/Khasra numbers")
+        put("addPresetButton", "Add Plot")
+        put("noPresetsTitle", "No plot presets saved yet")
+        put("noPresetsSubtitle", "Save your Village, Khewat, or Khasra numbers once to paste quickly during lookups.")
+        put("recentVaultTitle", "Recent Saved PDFs")
+        put("viewAllButton", "View All")
+        put("transparencyTitle", "Independent Civic Utility")
+        put("transparencyBody", "Fetches live data directly from the Haryana Revenue Department portal (jamabandi.nic.in). Not an official government app. Saved PDFs remain stored privately on your device.")
+        put("lookupTitle", "Live Backend Fetcher")
+        put("lookupSubtitle", "Real-time ASP.NET form & table engine")
+        put("lookupLiveBadge", "Live ASP.NET Session")
+        put("lookupLoadingPage", "Connecting via fast HTTP/1.1 priority lane...")
+        put("lookupPostBackProgress", "Syncing cascading options (CAPTCHAs skipped during dropdowns)...")
+        put("lookupErrorTitle", "Could not fetch this module directly")
+        put("lookupErrorFallbackCta", "Open in Live Web Portal")
+        put("lookupSwitchServiceHint", "Select a module to fetch:")
+        put("lookupCaptchaTitle", "Live Security Captcha")
+        put("lookupCaptchaRefresh", "Refresh Captcha")
+        put("lookupCaptchaInputHint", "Enter Captcha text shown above")
+        put("captchaTokenLabel", "Captcha Token")
+        put("captchaTokenRefreshedToast", "Captcha & session token refreshed")
+        put("portalRefreshCaptchaChip", "Refresh Captcha")
+        put("resetSessionTokenAction", "Reset Session")
+        put("sessionTokenResetToast", "Portal session & captcha tokens reset")
+        put("lookupResultsTitle", "Live Server Results")
+        put("lookupExportPdfCta", "Save Result PDF")
+        put("lookupOpenWebViewCta", "Open in Web Portal")
+        put("lookupActionLinksTitle", "Portal Document Links")
+        put("lookupNoTablesYet", "Select the server options above and submit to fetch live records.")
+        put("lookupSelectPlaceholder", "Select option")
+        put("lookupClearForm", "Reset Form")
+        put("lookupCachedBadge", "Cached")
+        put("lookupClearCacheAction", "Refresh Lists")
+        put("resyncApiAction", "Resync API")
+        put("resyncApiSuccessToast", "Reconnected & resynced with jamabandi.nic.in")
+        put("priorityFastestBadge", "Priority • Fastest")
+        put("lookupConnectionTitle", "Portal connection")
+        put("lookupStatusConnected", "Connected")
+        put("lookupStatusConnecting", "Connecting")
+        put("lookupStatusUnavailable", "Unavailable")
+        put("lookupStatusUnknown", "Not checked")
+        put("lookupStatusCached", "Cached")
+        put("lookupFindRecordsTitle", "Find land records")
+        put("lookupRequiredStepsTitle", "Required steps")
+        put("lookupStepDone", "Done")
+        put("lookupStepRequired", "Required")
+        put("lookupStepWaiting", "Waiting")
+        put("lookupSessionDetailsTitle", "Session details")
+        put("lookupModeOfficial", "Official Portal")
+        put("lookupModeLocalImport", "Local Import")
+        put("lookupModeBackend", "Backend Fetch")
+        put("lookupCaptchaLoaded", "Live from portal")
+        put("lookupCaptchaPending", "Pending from portal")
+        put("lookupCaptchaUnavailable", "Unavailable")
+        put("lookupCaptchaAfterYear", "After Year")
+        put("lookupLoadCaptchaAction", "Load Captcha")
+        put("stampTitle", "Haryana Stamp Duty Calculator")
+        put("stampSubtitle", "Estimate Stamp Duty & Registration Fees using Collector Rates")
+        put("stampFetchCollectorBtn", "Lookup Live Collector Rates")
+        put("stampPropertyValueLabel", "Total Property / Consideration Value (INR)")
+        put("stampAreaSqYdLabel", "Area (Sq. Yards / Units) — optional")
+        put("stampRatePerSqYdLabel", "Collector Rate per Unit (INR) — optional")
+        put("stampLocalityLabel", "Property Locality")
+        put("stampUrbanLabel", "Urban / Municipal (MC)")
+        put("stampRuralLabel", "Rural Area")
+        put("stampOwnerCategoryLabel", "Buyer Ownership Category")
+        put("stampMaleLabel", "Male")
+        put("stampFemaleLabel", "Female")
+        put("stampJointLabel", "Joint (Male + Female)")
+        put("stampSummaryTitle", "Estimated Duty & Fee Breakdown")
+        put("stampEffectiveValueLabel", "Assessed Property Value")
+        put("stampDutyPayableLabel", "Stamp Duty Payable")
+        put("stampRegFeeLabel", "Registration Fee (Slab)")
+        put("stampTotalPayableLabel", "Total Stamp + Registration")
+        put("stampFormulaNote", "Based on standard Haryana Stamp Duty rates (Urban: Male 7%, Joint 6%, Female 5%; Rural: Male 5%, Joint 4%, Female 3%) plus Haryana registration fee slabs.")
+        put("portalLiveBadge", "Live • jamabandi.nic.in")
+        put("portalOfflineTitle", "Unable to Reach Portal")
+        put("portalOfflineBody", "jamabandi.nic.in could not be loaded right now. Check your network connection and try again, or open the page in your browser.")
+        put("retryConnection", "Retry")
+        put("openVaultInstead", "Open Offline Vault")
+        put("quickToolsToggle", "Tools")
+        put("savePdfAction", "PDF")
+        put("printAction", "Print")
+        put("desktopViewOn", "Desktop Fit")
+        put("desktopViewOff", "Desktop Fit")
+        put("zoomInDesc", "Zoom in portal")
+        put("zoomOutDesc", "Zoom out portal")
+        put("copyToPasteHint", "Tap a preset to copy:")
+        put("copiedToastPrefix", "Copied to clipboard:")
+        put("portalBackDesc", "Portal page back")
+        put("portalForwardDesc", "Portal page forward")
+        put("portalRefreshDesc", "Reload portal page")
+        put("portalHomeShortcut", "Portal Home")
+        put("portalOpenExternal", "Open in Browser")
+        put("sectionChipNakal", "Nakal")
+        put("sectionChipMutation", "Intkal")
+        put("sectionChipMap", "Naksha")
+        put("sectionChipDeed", "Deeds")
+        put("captureDialogTitle", "Save Page as PDF")
+        put("captureDialogSubtitle", "Captures the currently loaded Jamabandi page as an offline PDF in your device storage.")
+        put("recordTitleLabel", "Record Title")
+        put("recordTypeLabel", "Category")
+        put("districtLabel", "District")
+        put("tehsilLabel", "Tehsil / Sub-Tehsil")
+        put("villageLabel", "Village")
+        put("khewatLabel", "Khewat No.")
+        put("khasraLabel", "Khasra / Killa No.")
+        put("ownerNameLabel", "Owner Name (Optional)")
+        put("presetLabelHint", "Preset Name (e.g., Ancestral Farm)")
+        put("saveRecordConfirm", "Save PDF")
+        put("savingPdfProgress", "Rendering PDF...")
+        put("cancelLabel", "Cancel")
+        put("deleteLabel", "Delete")
+        put("vaultTitle", "Offline Record Vault")
+        put("vaultSubtitle", "View saved Jamabandi PDFs anytime without internet")
+        put("searchRecordsPlaceholder", "Search village, Khewat, Khasra, or title...")
+        put("filterAll", "All")
+        put("filterNakal", "Nakal")
+        put("filterMutation", "Mutation")
+        put("filterMap", "Map")
+        put("filterDeed", "Deed")
+        put("emptyVaultTitle", "Your offline Vault is empty")
+        put("emptyVaultSubtitle", "Fetch a record in Live Fetch or open any page in Web Portal and tap Save PDF to keep it offline.")
+        put("goToPortalCta", "Open Live Fetch")
+        put("openRecordAction", "View PDF")
+        put("sharePdfAction", "Share")
+        put("deleteRecordConfirmTitle", "Remove Saved Record?")
+        put("deleteRecordConfirmBody", "This removes the saved PDF from your device Vault. You can always re-download it from the live portal.")
+        put("pdfViewerPageFormat", "Page %1\$d of %2\$d")
+        put("pdfViewerError", "Unable to preview this PDF file. Try sharing or printing it externally.")
+        put("pdfViewerBack", "Close PDF viewer")
+        put("savedDatePrefix", "Saved")
+        put("downloadedFromPortalToast", "Saved portal PDF:")
+        put("savedSnapshotToast", "Saved PDF snapshot to device storage")
+        put("saveErrorToast", "Could not save PDF. Wait for the page to finish loading.")
+        put("guideTitle", "Haryana Land Guide")
+        put("guideSubtitle", "Bilingual revenue terms, portal tips, and preferences")
+        put("settingsTitle", "Settings")
+        put("settingsSubtitle", "Language, appearance theme, portal layout, and token timer")
+        put("languageSettingTitle", "App Language / भाषा")
+        put("languageSettingSubtitle", "Switch interface labels between English and हिन्दी")
+        put("themeSettingTitle", "Appearance Theme")
+        put("themeSettingSubtitle", "Switch between System, Light, and Dark mode")
+        put("themeSystemLabel", "System")
+        put("themeLightLabel", "Light")
+        put("themeDarkLabel", "Dark")
+        put("desktopSettingTitle", "Desktop Fit")
+        put("desktopSettingSubtitle", "Use full desktop viewport scaling inside jamabandi.nic.in")
+        put("webPortalSettingTitle", "Enable In-App Web Portal")
+        put("webPortalSettingSubtitle", "Turn off to disable the embedded browser, save data, and use faster Live Fetch & Vault only")
+        put("webPortalDisabledToast", "In-app Web Portal is disabled in Guide/Settings. Opening in external browser.")
+        put("syncTokenTimerTitle", "Sync Token Refresh Timer")
+        put("syncTokenTimerSubtitle", "Set how often the token refresh pop-up appears while using the Web Portal")
+        put("syncTokenTimerOff", "Off")
+        put("syncTokenTimerCustomHint", "Custom seconds (10–3600)")
+        put("syncTokenTimerApply", "Apply")
+        put("syncTokenTimerNextPrefix", "Next prompt")
+        put("syncTokenPopupTitle", "Sync Token Refresh Due")
+        put("syncTokenPopupBody", "Your scheduled timer elapsed for the Web Portal session. Refresh your portal session token now to keep ASP.NET views active.")
+        put("syncTokenPopupRefreshNow", "Refresh Token Now")
+        put("syncTokenPopupSnooze", "Remind Later")
+        put("settingsResetDefaults", "Reset to Defaults")
+        put("settingsResetDefaultsSubtitle", "Restore English language, System theme, Desktop Fit, and Off token timer")
+        put("settingsResetDefaultsToast", "Settings restored to defaults")
+        put("howToLookupTitle", "How to Fetch Live Jamabandi Records")
+        put("howToSteps", listOf()
+        put("glossaryTitle", "Revenue Terminology Glossary")
+        put("glossaryTerms", listOf()
+        put("officialSourceLabel", "Official Portal: https://jamabandi.nic.in/")
+        put("headerTitle", "Jamabandi")
+        put("headerSubtitle", "Haryana Land Record Documents")
+        put("headerBackDesc", "Go back")
+        put("headerHomeDesc", "Portal Home")
+        put("headerMenuDesc", "Open navigation drawer")
+        put("drawerCloseDesc", "Close navigation drawer")
+        put("drawerRefreshSessionLabel", "Refresh Session Token")
+        put("drawerDesktopFitLabel", "Desktop Fit")
+        put("drawerDesktopFitOnState", "On")
+        put("drawerDesktopFitOffState", "Off")
+        put("drawerPrintLabel", "Print")
+        put("drawerPdfLabel", "PDF")
+        put("drawerAboutLabel", "About App")
+        put("drawerRateLabel", "Rate App")
+        put("drawerShareLabel", "Share App")
+        put("drawerPrivacyLabel", "Privacy Policy")
+        put("drawerFooterText", "Haryana Land Records")
+        put("portalOfflineNetworkTitle", "You Are Offline")
+        put("portalOfflineNetworkBody", "No active internet connection was detected. Connect to Wi-Fi or mobile data and tap Retry to load jamabandi.nic.in.")
+        put("portalPageNotReadyToast", "Wait for the portal page to finish loading before printing or saving a PDF.")
+        put("desktopFitEnabledToast", "Desktop Fit enabled")
+        put("desktopFitDisabledToast", "Desktop Fit disabled (mobile viewport)")
+        put("aboutDialogTitle", "About Jamabandi App")
+        put("aboutVersionPrefix", "Version")
+        put("aboutDescription", "This app provides mobile access to Haryana land record services hosted at https://jamabandi.nic.in/, along with system printing, PDF capture, and display preferences.\n\nIndependent Civic Utility: Not affiliated with or endorsed by the Government of Haryana or NIC.")
+        put("aboutCloseButton", "Close")
+        put("rateUnavailableTitle", "Rate App Unavailable")
+        put("rateUnavailableBody", "A Google Play Store listing is not configured for this build yet, so the rating page cannot be opened.")
+        put("rateUnavailableClose", "OK")
+        put("shareAppChooserTitle", "Share Jamabandi App")
+        put("shareAppMessage", "Jamabandi — Mobile companion for Haryana Land Record Documents (Nakal, Intkal, Naksha) via the official portal https://jamabandi.nic.in/")
+        put("shareUnavailableToast", "No compatible sharing app was found on this device.")
+        put("privacyPolicyTitle", "Privacy Policy")
+        put("privacyPolicyBody", "• No Account or Tracking: This app does not collect personal profiles, analytics, or advertising telemetry.\n\n• On-Device Storage: App preferences (language, theme, viewport, timer settings) and any PDFs you choose to save stay locally on your device.\n\n• Official Portal Connection: The Web Portal connects directly to https://jamabandi.nic.in/ over HTTPS. Any search inputs, CAPTCHAs, cookies, or downloads are handled directly between your device and the Haryana Revenue Department portal.")
+        put("privacyPolicyClose", "Close")
+        put("loadingScreenTitle", "Loading...")
+        put("loadingScreenSubtitle", "Please wait while the website is being loaded")
+        put("sessionCookieActiveLabel", "Active session cookie")
+        put("sessionCookieNoneLabel", "No active portal cookie")
+        put("capabilityOfflineCalculatorLabel", "Offline local calculator (not fetched from portal)")
+    }
 )
-
 private val HindiStrings = AppStrings(
-    appTitle = "जमाबंदी",
-    appSubtitle = "हरियाणा भूमि अभिलेख दस्तावेज़",
-    navHome = "सेवाएं",
-    navLookup = "स्मार्ट फ़ेच",
-    navPortal = "वेब पोर्टल",
-    navVault = "वॉल्ट",
-    navGuide = "गाइड",
-    navSettings = "सेटिंग्स",
-    languageToggleLabel = "English",
-    heroBadge = "लाइव हरियाणा बैकएंड",
-    heroTitle = "जमाबंदी की हर सेवा अब मोबाइल पर",
-    heroSubtitle = "सीधे jamabandi.nic.in से लाइव ज़िला/तहसील/गाँव डेटा प्राप्त करें या पूर्ण वेब पोर्टल उपयोग करें।",
-    openLivePortalCta = "वेब पोर्टल",
-    openNativeLookupCta = "लाइव बैकएंड फ़ेच",
-    servicesSectionTitle = "सभी हरियाणा पोर्टल सेवाएं",
-    servicesSectionSubtitle = "jamabandi.nic.in के हर मॉड्यूल तक वास्तविक और लाइव पहुंच",
-    categoryLandRecords = "भूमि और फसल अभिलेख",
-    categoryMutationCourts = "इंतकाल और न्यायालय मामले",
-    categoryRegistrationValuation = "संपत्ति पंजीकरण और मूल्यांकन",
-    categoryMapsTemplates = "नक्शा और डीड टेम्पलेट",
-    serviceNakalTitle = "जमाबंदी नकल",
-    serviceNakalDesc = "मालिक के नाम, खेवट, खसरा या इंतकाल तारीख से फ़र्द / नकल देखें।",
-    serviceNakalVerifyTitle = "नकल सत्यापन",
-    serviceNakalVerifyDesc = "जारी की गई जमाबंदी नकल की ऑनलाइन प्रामाणिकता जांचें।",
-    serviceGirdawariTitle = "खसरा गिरदावरी",
-    serviceGirdawariDesc = "मौसमी फसल और काश्तकार गिरदावरी प्रविष्टियां देखें।",
-    serviceMutationTitle = "इंतकाल (Mutation)",
-    serviceMutationDesc = "इंतकाल की स्थिति, स्वीकृत आदेश और मालिकाना बदलाव देखें।",
-    serviceCourtCasesTitle = "कोर्ट केस स्थिति",
-    serviceCourtCasesDesc = "राजस्व और सिविल कोर्ट में भूमि विवाद के मामलों की स्थिति देखें।",
-    serviceDeedTitle = "रजिस्टर्ड डीड",
-    serviceDeedDesc = "रजिस्ट्री नंबर, तारीख, क्रेता/विक्रेता या खसरा से डीड खोजें।",
-    serviceSlotsTitle = "रजिस्ट्री अपॉइंटमेंट स्लॉट",
-    serviceSlotsDesc = "तहसील में डीड रजिस्ट्रेशन के खाली स्लॉट की लाइव जांच करें।",
-    serviceCollectorRatesTitle = "कलेक्टर रेट",
-    serviceCollectorRatesDesc = "लाइव पोर्टल से ज़िला और गाँव के न्यूनतम सर्कल रेट देखें।",
-    serviceStampDutyTitle = "स्टाम्प ड्यूटी कैलकुलेटर",
-    serviceStampDutyDesc = "कलेक्टर रेट और क्षेत्र के अनुसार हरियाणा स्टाम्प व पंजीकरण शुल्क निकालें।",
-    serviceMapTitle = "शजरा / नक्शा",
-    serviceMapDesc = "गाँव के अनुसार भूमि मानचित्र और खसरा सीमाएं देखें।",
-    serviceTemplatesTitle = "डीड टेम्पलेट और SOP",
-    serviceTemplatesDesc = "संपत्ति पंजीकरण के मानक डीड प्रारूप और दिशानिर्देश देखें।",
-    liveMenuSectionTitle = "jamabandi.nic.in का लाइव मेनू",
-    liveMenuSectionSubtitle = "सीधे आधिकारिक वेबसाइट से प्राप्त किए गए सक्रिय लिंक",
-    refreshLiveMenuButton = "लाइव मेनू रीफ्रेश करें",
-    liveMenuLoading = "jamabandi.nic.in से लाइव मेनू लोड हो रहा है...",
-    liveMenuError = "अभी लाइव पोर्टल मेनू लोड नहीं हो सका। इंटरनेट होने पर रीफ्रेश करें।",
-    plotPresetsTitle = "सेव किए गए प्लॉट प्रीसेट",
-    plotPresetsSubtitle = "खेवट/खसरा नंबर तुरंत कॉपी करने के लिए किसी भी प्रीसेट पर टैप करें",
-    addPresetButton = "प्लॉट जोड़ें",
-    noPresetsTitle = "अभी कोई प्लॉट प्रीसेट सेव नहीं है",
-    noPresetsSubtitle = "बार-बार टाइप करने से बचने के लिए गाँव, खेवट या खसरा नंबर एक बार सेव करें।",
-    recentVaultTitle = "हाल ही में सेव PDF",
-    viewAllButton = "सभी देखें",
-    transparencyTitle = "स्वतंत्र नागरिक उपयोगिता ऐप",
-    transparencyBody = "यह ऐप सीधे हरियाणा राजस्व विभाग के आधिकारिक पोर्टल (jamabandi.nic.in) से लाइव डेटा लाता है। यह सरकारी ऐप नहीं है। सेव PDF आपके फ़ोन में निजी रहती हैं।",
-    lookupTitle = "लाइव बैकएंड फ़ेचर",
-    lookupSubtitle = "रीयल-टाइम ASP.NET फ़ॉर्म और तालिका इंजन",
-    lookupLiveBadge = "लाइव ASP.NET सत्र",
-    lookupLoadingPage = "तेज़ HTTP/1.1 प्राथमिकता इंजन से जुड़ रहा है...",
-    lookupPostBackProgress = "अगले विकल्प सिंक हो रहे हैं (कैप्चा सुरक्षित)...",
-    lookupErrorTitle = "यह मॉड्यूल सीधे लोड नहीं हो सका",
-    lookupErrorFallbackCta = "लाइव वेब पोर्टल में खोलें",
-    lookupSwitchServiceHint = "फ़ेच करने के लिए मॉड्यूल चुनें:",
-    lookupCaptchaTitle = "लाइव सुरक्षा कैप्चा",
-    lookupCaptchaRefresh = "कैप्चा बदलें",
-    lookupCaptchaInputHint = "ऊपर दिख रहा कैप्चा कोड लिखें",
-    captchaTokenLabel = "कैप्चा टोकन",
-    captchaTokenRefreshedToast = "कैप्चा और सत्र टोकन रीफ़्रेश हो गया",
-    portalRefreshCaptchaChip = "कैप्चा बदलें",
-    resetSessionTokenAction = "सत्र रीसेट",
-    sessionTokenResetToast = "पोर्टल सत्र और कैप्चा टोकन रीसेट हो गए",
-    lookupResultsTitle = "लाइव सर्वर परिणाम",
-    lookupExportPdfCta = "परिणाम PDF सेव करें",
-    lookupOpenWebViewCta = "वेब पोर्टल में खोलें",
-    lookupActionLinksTitle = "पोर्टल दस्तावेज़ लिंक",
-    lookupNoTablesYet = "लाइव रिकॉर्ड देखने के लिए ऊपर के विकल्प चुनें और सबमिट करें।",
-    lookupSelectPlaceholder = "विकल्प चुनें",
-    lookupClearForm = "फ़ॉर्म रीसेट",
-    lookupCachedBadge = "कैश से तैयार",
-    lookupClearCacheAction = "सूची रीफ़्रेश",
-    resyncApiAction = "रीसिंक API",
-    resyncApiSuccessToast = "jamabandi.nic.in से नया सत्र जुड़ गया",
-    priorityFastestBadge = "प्राथमिकता • सबसे तेज़",
-    lookupConnectionTitle = "पोर्टल कनेक्शन",
-    lookupStatusConnected = "जुड़ा हुआ",
-    lookupStatusConnecting = "जुड़ रहा है",
-    lookupStatusUnavailable = "उपलब्ध नहीं",
-    lookupStatusUnknown = "जाँच नहीं हुई",
-    lookupStatusCached = "कैश से",
-    lookupFindRecordsTitle = "भूमि रिकॉर्ड खोजें",
-    lookupRequiredStepsTitle = "आवश्यक चरण",
-    lookupStepDone = "पूर्ण",
-    lookupStepRequired = "आवश्यक",
-    lookupStepWaiting = "प्रतीक्षा",
-    lookupSessionDetailsTitle = "सत्र विवरण",
-    lookupModeOfficial = "आधिकारिक पोर्टल",
-    lookupModeLocalImport = "लोकल इम्पोर्ट",
-    lookupModeBackend = "बैकएंड फ़ेच",
-    lookupCaptchaLoaded = "पोर्टल से लाइव",
-    lookupCaptchaPending = "पोर्टल की प्रतीक्षा",
-    lookupCaptchaUnavailable = "उपलब्ध नहीं",
-    lookupCaptchaAfterYear = "वर्ष के बाद",
-    lookupLoadCaptchaAction = "कैप्चा लोड करें",
-    stampTitle = "हरियाणा स्टाम्प ड्यूटी कैलकुलेटर",
-    stampSubtitle = "कलेक्टर रेट के आधार पर स्टाम्प ड्यूटी और पंजीकरण शुल्क की गणना",
-    stampFetchCollectorBtn = "लाइव कलेक्टर रेट देखें",
-    stampPropertyValueLabel = "कुल संपत्ति / सौदा मूल्य (₹)",
-    stampAreaSqYdLabel = "क्षेत्रफल (वर्ग गज / इकाई) — वैकल्पिक",
-    stampRatePerSqYdLabel = "कलेक्टर रेट प्रति इकाई (₹) — वैकल्पिक",
-    stampLocalityLabel = "संपत्ति का क्षेत्र",
-    stampUrbanLabel = "शहरी / नगर पालिका (MC)",
-    stampRuralLabel = "ग्रामीण क्षेत्र",
-    stampOwnerCategoryLabel = "खरीदार श्रेणी",
-    stampMaleLabel = "पुरुष",
-    stampFemaleLabel = "महिला",
-    stampJointLabel = "संयुक्त (पुरुष + महिला)",
-    stampSummaryTitle = "अनुमानित शुल्क विवरण",
-    stampEffectiveValueLabel = "आकलित संपत्ति मूल्य",
-    stampDutyPayableLabel = "देय स्टाम्प ड्यूटी",
-    stampRegFeeLabel = "पंजीकरण शुल्क (स्लैब)",
-    stampTotalPayableLabel = "कुल स्टाम्प + पंजीकरण",
-    stampFormulaNote = "मानक हरियाणा स्टाम्प ड्यूटी दरों (शहरी: पुरुष 7%, संयुक्त 6%, महिला 5%; ग्रामीण: पुरुष 5%, संयुक्त 4%, महिला 3%) व पंजीकरण शुल्क स्लैब पर आधारित।",
-    portalLiveBadge = "लाइव • jamabandi.nic.in",
-    portalOfflineTitle = "पोर्टल से संपर्क नहीं हो सका",
-    portalOfflineBody = "अभी jamabandi.nic.in लोड नहीं हो सका। अपना इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें, या ब्राउज़र में खोलें।",
-    retryConnection = "पुनः प्रयास करें",
-    openVaultInstead = "वॉल्ट खोलें",
-    quickToolsToggle = "टूल",
-    savePdfAction = "PDF",
-    printAction = "प्रिंट",
-    desktopViewOn = "डेस्कटॉप फ़िट",
-    desktopViewOff = "डेस्कटॉप फ़िट",
-    zoomInDesc = "ज़ूम इन करें",
-    zoomOutDesc = "ज़ूम आउट करें",
-    copyToPasteHint = "कॉपी करने के लिए प्रीसेट टैप करें:",
-    copiedToastPrefix = "क्लिपबोर्ड पर कॉपी हुआ:",
-    portalBackDesc = "पोर्टल पीछे जाएं",
-    portalForwardDesc = "पोर्टल आगे जाएं",
-    portalRefreshDesc = "पेज रीलोड करें",
-    portalHomeShortcut = "पोर्टल होम",
-    portalOpenExternal = "ब्राउज़र में खोलें",
-    sectionChipNakal = "नकल",
-    sectionChipMutation = "इंतकाल",
-    sectionChipMap = "नक्शा",
-    sectionChipDeed = "डीड",
-    captureDialogTitle = "पेज को PDF में सेव करें",
-    captureDialogSubtitle = "मौजूदा जमाबंदी पेज को आपके डिवाइस स्टोरेज में PDF के रूप में सेव करता है।",
-    recordTitleLabel = "रिकॉर्ड का नाम",
-    recordTypeLabel = "श्रेणी",
-    districtLabel = "ज़िला",
-    tehsilLabel = "तहसील / उप-तहसील",
-    villageLabel = "गाँव",
-    khewatLabel = "खेवट नं.",
-    khasraLabel = "खसरा / किला नं.",
-    ownerNameLabel = "मालिक का नाम (वैकल्पिक)",
-    presetLabelHint = "प्रीसेट नाम (जैसे: पैतृक ज़मीन)",
-    saveRecordConfirm = "PDF सेव करें",
-    savingPdfProgress = "PDF बन रही है...",
-    cancelLabel = "रद्द करें",
-    deleteLabel = "हटाएं",
-    vaultTitle = "ऑफ़लाइन रिकॉर्ड वॉल्ट",
-    vaultSubtitle = "बिना इंटरनेट के भी सेव जमाबंदी PDF कभी भी देखें",
-    searchRecordsPlaceholder = "गाँव, खेवट, खसरा या नाम खोजें...",
-    filterAll = "सभी",
-    filterNakal = "नकल",
-    filterMutation = "इंतकाल",
-    filterMap = "नक्शा",
-    filterDeed = "डीड",
-    emptyVaultTitle = "आपका ऑफ़लाइन वॉल्ट खाली है",
-    emptyVaultSubtitle = "लाइव फ़ेच से परिणाम PDF सेव करें या वेब पोर्टल में पेज खोलकर \"PDF\" दबाएं।",
-    goToPortalCta = "लाइव फ़ेच खोलें",
-    openRecordAction = "PDF देखें",
-    sharePdfAction = "शेयर",
-    deleteRecordConfirmTitle = "सेव रिकॉर्ड हटाएं?",
-    deleteRecordConfirmBody = "यह फ़ाइल आपके वॉल्ट से हट जाएगी। आप इसे लाइव पोर्टल से दोबारा डाउनलोड कर सकते हैं।",
-    pdfViewerPageFormat = "पेज %1\$d / %2\$d",
-    pdfViewerError = "यह PDF फ़ाइल यहाँ नहीं खुल सकी। कृपया शेयर या प्रिंट विकल्प आज़माएं।",
-    pdfViewerBack = "PDF व्यूअर बंद करें",
-    savedDatePrefix = "सेव किया गया",
-    downloadedFromPortalToast = "पोर्टल PDF सेव हुई:",
-    savedSnapshotToast = "PDF आपके डिवाइस पर सेव हो गई",
-    saveErrorToast = "PDF सेव नहीं हो सकी। कृपया पेज पूरी तरह लोड होने दें।",
-    guideTitle = "हरियाणा भूमि गाइड",
-    guideSubtitle = "राजस्व शब्दावली, पोर्टल सहायता और सेटिंग्स",
-    settingsTitle = "सेटिंग्स",
-    settingsSubtitle = "भाषा, थीम, पोर्टल लेआउट और सिंक टोकन रीफ़्रेश टाइमर",
-    languageSettingTitle = "ऐप भाषा / App Language",
-    languageSettingSubtitle = "English और हिन्दी के बीच तुरंत बदलें",
-    themeSettingTitle = "ऐप थीम",
-    themeSettingSubtitle = "सिस्टम, लाइट और डार्क मोड के बीच चुनें",
-    themeSystemLabel = "सिस्टम",
-    themeLightLabel = "लाइट",
-    themeDarkLabel = "डार्क",
-    desktopSettingTitle = "डेस्कटॉप फ़िट",
-    desktopSettingSubtitle = "jamabandi.nic.in को डेस्कटॉप स्केल में साफ़ देखने के लिए",
-    webPortalSettingTitle = "इन-ऐप वेब पोर्टल सक्षम करें",
-    webPortalSettingSubtitle = "बंद करने पर ऐप के अंदर वेब पोर्टल बंद हो जाएगा और लाइव फ़ेच तेज़ व हल्का चलेगा",
-    webPortalDisabledToast = "इन-ऐप वेब पोर्टल सेटिंग में बंद है। बाहरी ब्राउज़र में खोला जा रहा है।",
-    syncTokenTimerTitle = "सिंक टोकन रीफ़्रेश टाइमर",
-    syncTokenTimerSubtitle = "वेब पोर्टल उपयोग करते समय टोकन रीफ़्रेश पॉप-अप कितनी देर में आए, यह समय सेट करें",
-    syncTokenTimerOff = "बंद",
-    syncTokenTimerCustomHint = "कस्टम सेकंड (10–3600)",
-    syncTokenTimerApply = "लागू करें",
-    syncTokenTimerNextPrefix = "अगला पॉप-अप",
-    syncTokenPopupTitle = "सिंक टोकन रीफ़्रेश समय",
-    syncTokenPopupBody = "वेब पोर्टल सत्र के लिए तय टाइमर पूरा हो गया है। ASP.NET सत्र सक्रिय रखने के लिए अभी टोकन रीफ़्रेश करें।",
-    syncTokenPopupRefreshNow = "अभी रीफ़्रेश करें",
-    syncTokenPopupSnooze = "बाद में याद दिलाएं",
-    settingsResetDefaults = "डिफ़ॉल्ट रीसेट करें",
-    settingsResetDefaultsSubtitle = "डिफ़ॉल्ट अंग्रेजी भाषा, सिस्टम थीम, डेस्कटॉप फ़िट और बंद टाइमर वापस लागू करें",
-    settingsResetDefaultsToast = "सेटिंग्स डिफ़ॉल्ट पर रीसेट हो गई हैं",
-    howToLookupTitle = "लाइव जमाबंदी रिकॉर्ड कैसे प्राप्त करें",
-    howToSteps = listOf(
-        "सेवाएं टैब से कोई भी मॉड्यूल (नकल, इंतकाल, कलेक्टर रेट, कोर्ट केस, डीड या स्लॉट) चुनें।",
-        "लाइव फ़ेच में सीधे jamabandi.nic.in से ज़िला, तहसील, गाँव और वर्ष के लाइव विकल्प प्राप्त करें।",
-        "मालिक का नाम, खेवट या खसरा नंबर भरें (प्रीसेट टैप करके तुरंत कॉपी करें) और लाइव कैप्चा दर्ज करें।",
-        "प्राप्त तालिका को \"परिणाम PDF सेव करें\" से ऑफ़लाइन वॉल्ट में रखें या भू-नक्शा देखने के लिए वेब पोर्टल खोलें।"
-    ),
-    glossaryTitle = "राजस्व शब्दावली (Glossary)",
-    glossaryTerms = listOf(
-        GlossaryTerm("जमाबंदी (फ़र्द)", "Jamabandi / ROR", "हर 5 साल में अपडेट होने वाला अधिकार अभिलेख जिसमें भूमि मालिकों, हिस्सेदारी और भूमि प्रकार का विवरण होता है।"),
-        GlossaryTerm("खेवट नंबर", "Khewat Number", "गाँव में संयुक्त रूप से भूमि रखने वाले मालिकों के समूह को दिया गया खाता क्रमांक।"),
-        GlossaryTerm("खतौनी नंबर", "Khatauni Number", "खेवट के अंतर्गत विशेष भूमि जोतने वाले काश्तकारों या हिस्सेदारों की उप-सूची।"),
-        GlossaryTerm("खसरा / किला नंबर", "Khasra / Killa No.", "गाँव के किसी विशिष्ट खेत या भूमि भूखंड का अद्वितीय सर्वेक्षण क्रमांक।"),
-        GlossaryTerm("इंतकाल (दाखिल-खारिज)", "Mutation", "बिक्री, विरासत, दान या कोर्ट आदेश से मालिकाना हक बदलने पर जमाबंदी में किया जाने वाला आधिकारिक संशोधन।"),
-        GlossaryTerm("खसरा गिरदावरी", "Khasra Girdawari", "साल में दो बार दर्ज होने वाला फसल बुआई और काश्तकार कब्ज़ा रजिस्टर।"),
-        GlossaryTerm("कलेक्टर रेट", "Collector Rate", "स्टाम्प ड्यूटी आकलन हेतु ज़िला कलेक्टर द्वारा निर्धारित न्यूनतम सरकारी भूमि दर।"),
-        GlossaryTerm("शजरा / नक्शा", "Cadastral Map", "गाँव का भूमि मानचित्र जिसमें खेतों की सीमाएं, रास्ते, नहरें और पड़ोसी खसरा नंबर दिखते हैं।")
-    ),
-    officialSourceLabel = "आधिकारिक पोर्टल: https://jamabandi.nic.in/",
-    headerTitle = "जमाबंदी",
-    headerSubtitle = "हरियाणा भूमि अभिलेख दस्तावेज़",
-    headerBackDesc = "पीछे जाएं",
-    headerHomeDesc = "पोर्टल होम",
-    headerMenuDesc = "नेविगेशन मेनू खोलें",
-    drawerCloseDesc = "नेविगेशन मेनू बंद करें",
-    drawerRefreshSessionLabel = "सत्र टोकन रीफ़्रेश करें",
-    drawerDesktopFitLabel = "डेस्कटॉप फ़िट",
-    drawerDesktopFitOnState = "चालू",
-    drawerDesktopFitOffState = "बंद",
-    drawerPrintLabel = "प्रिंट",
-    drawerPdfLabel = "PDF",
-    drawerAboutLabel = "ऐप के बारे में",
-    drawerRateLabel = "ऐप को रेट करें",
-    drawerShareLabel = "ऐप शेयर करें",
-    drawerPrivacyLabel = "गोपनीयता नीति",
-    drawerFooterText = "Haryana Land Records",
-    portalOfflineNetworkTitle = "इंटरनेट उपलब्ध नहीं है",
-    portalOfflineNetworkBody = "कोई सक्रिय इंटरनेट कनेक्शन नहीं मिला। Wi-Fi या मोबाइल डेटा चालू करें और jamabandi.nic.in लोड करने के लिए पुनः प्रयास करें।",
-    portalPageNotReadyToast = "प्रिंट या PDF सेव करने से पहले पोर्टल पेज को लोड होने दें।",
-    desktopFitEnabledToast = "डेस्कटॉप फ़िट चालू हो गया",
-    desktopFitDisabledToast = "डेस्कटॉप फ़िट बंद (मोबाइल दृश्य)",
-    aboutDialogTitle = "जमाबंदी ऐप के बारे में",
-    aboutVersionPrefix = "संस्करण",
-    aboutDescription = "यह ऐप https://jamabandi.nic.in/ पर उपलब्ध हरियाणा भूमि अभिलेख सेवाओं को मोबाइल में खोलने के साथ-साथ सिस्टम प्रिंट, PDF सेव और डिस्प्ले सेटिंग्स प्रदान करता है।\n\nस्वतंत्र नागरिक उपयोगिता: यह हरियाणा सरकार या NIC द्वारा आधिकारिक रूप से संबद्ध नहीं है।",
-    aboutCloseButton = "बंद करें",
-    rateUnavailableTitle = "रेटिंग उपलब्ध नहीं है",
-    rateUnavailableBody = "इस बिल्ड के लिए अभी कोई Google Play Store सूचीबद्ध URL कॉन्फ़िगर नहीं है, इसलिए रेटिंग पेज नहीं खोला जा सकता।",
-    rateUnavailableClose = "ठीक है",
-    shareAppChooserTitle = "जमाबंदी ऐप शेयर करें",
-    shareAppMessage = "जमाबंदी — आधिकारिक पोर्टल https://jamabandi.nic.in/ के माध्यम से हरियाणा भूमि अभिलेख (नकल, इंतकाल, नक्शा) देखने के लिए मोबाइल ऐप।",
-    shareUnavailableToast = "इस डिवाइस पर कोई उपयुक्त शेयरिंग ऐप नहीं मिला।",
-    privacyPolicyTitle = "गोपनीयता नीति",
-    privacyPolicyBody = "• कोई खाता या ट्रैकिंग नहीं: यह ऐप कोई व्यक्तिगत प्रोफ़ाइल, एनालिटिक्स या विज्ञापन डेटा एकत्र नहीं करता।\n\n• डिवाइस पर ही स्टोरेज: ऐप सेटिंग्स (भाषा, थीम, लेआउट, टाइमर) और आपके द्वारा सेव की गई PDF फ़ाइलें केवल आपके डिवाइस में रहती हैं।\n\n• आधिकारिक पोर्टल कनेक्शन: वेब पोर्टल HTTPS के ज़रिए सीधे https://jamabandi.nic.in/ से जुड़ता है। सभी खोज प्रविष्टियां, कैप्चा, कुकीज़ और डाउनलोड सीधे आपके डिवाइस और पोर्टल के बीच होते हैं।",
-    privacyPolicyClose = "बंद करें",
-    loadingScreenTitle = "लोड हो रहा है...",
-    loadingScreenSubtitle = "कृपया प्रतीक्षा करें, वेबसाइट लोड हो रही है",
-    sessionCookieActiveLabel = "सक्रिय पोर्टल कुकी मौजूद",
-    sessionCookieNoneLabel = "कोई सक्रिय पोर्टल कुकी नहीं",
-    capabilityOfflineCalculatorLabel = "ऑफ़लाइन स्थानीय कैलकुलेटर (पोर्टल से लाइव नहीं)"
+    buildMap<String, Any> {
+        put("appTitle", "जमाबंदी")
+        put("appSubtitle", "हरियाणा भूमि अभिलेख दस्तावेज़")
+        put("navHome", "सेवाएं")
+        put("navLookup", "स्मार्ट फ़ेच")
+        put("navPortal", "वेब पोर्टल")
+        put("navVault", "वॉल्ट")
+        put("navGuide", "गाइड")
+        put("navSettings", "सेटिंग्स")
+        put("languageToggleLabel", "English")
+        put("heroBadge", "लाइव हरियाणा बैकएंड")
+        put("heroTitle", "जमाबंदी की हर सेवा अब मोबाइल पर")
+        put("heroSubtitle", "सीधे jamabandi.nic.in से लाइव ज़िला/तहसील/गाँव डेटा प्राप्त करें या पूर्ण वेब पोर्टल उपयोग करें।")
+        put("openLivePortalCta", "वेब पोर्टल")
+        put("openNativeLookupCta", "लाइव बैकएंड फ़ेच")
+        put("servicesSectionTitle", "सभी हरियाणा पोर्टल सेवाएं")
+        put("servicesSectionSubtitle", "jamabandi.nic.in के हर मॉड्यूल तक वास्तविक और लाइव पहुंच")
+        put("categoryLandRecords", "भूमि और फसल अभिलेख")
+        put("categoryMutationCourts", "इंतकाल और न्यायालय मामले")
+        put("categoryRegistrationValuation", "संपत्ति पंजीकरण और मूल्यांकन")
+        put("categoryMapsTemplates", "नक्शा और डीड टेम्पलेट")
+        put("serviceNakalTitle", "जमाबंदी नकल")
+        put("serviceNakalDesc", "मालिक के नाम, खेवट, खसरा या इंतकाल तारीख से फ़र्द / नकल देखें।")
+        put("serviceNakalVerifyTitle", "नकल सत्यापन")
+        put("serviceNakalVerifyDesc", "जारी की गई जमाबंदी नकल की ऑनलाइन प्रामाणिकता जांचें।")
+        put("serviceGirdawariTitle", "खसरा गिरदावरी")
+        put("serviceGirdawariDesc", "मौसमी फसल और काश्तकार गिरदावरी प्रविष्टियां देखें।")
+        put("serviceMutationTitle", "इंतकाल (Mutation)")
+        put("serviceMutationDesc", "इंतकाल की स्थिति, स्वीकृत आदेश और मालिकाना बदलाव देखें।")
+        put("serviceCourtCasesTitle", "कोर्ट केस स्थिति")
+        put("serviceCourtCasesDesc", "राजस्व और सिविल कोर्ट में भूमि विवाद के मामलों की स्थिति देखें।")
+        put("serviceDeedTitle", "रजिस्टर्ड डीड")
+        put("serviceDeedDesc", "रजिस्ट्री नंबर, तारीख, क्रेता/विक्रेता या खसरा से डीड खोजें।")
+        put("serviceSlotsTitle", "रजिस्ट्री अपॉइंटमेंट स्लॉट")
+        put("serviceSlotsDesc", "तहसील में डीड रजिस्ट्रेशन के खाली स्लॉट की लाइव जांच करें।")
+        put("serviceCollectorRatesTitle", "कलेक्टर रेट")
+        put("serviceCollectorRatesDesc", "लाइव पोर्टल से ज़िला और गाँव के न्यूनतम सर्कल रेट देखें।")
+        put("serviceStampDutyTitle", "स्टाम्प ड्यूटी कैलकुलेटर")
+        put("serviceStampDutyDesc", "कलेक्टर रेट और क्षेत्र के अनुसार हरियाणा स्टाम्प व पंजीकरण शुल्क निकालें।")
+        put("serviceMapTitle", "शजरा / नक्शा")
+        put("serviceMapDesc", "गाँव के अनुसार भूमि मानचित्र और खसरा सीमाएं देखें।")
+        put("serviceTemplatesTitle", "डीड टेम्पलेट और SOP")
+        put("serviceTemplatesDesc", "संपत्ति पंजीकरण के मानक डीड प्रारूप और दिशानिर्देश देखें।")
+        put("liveMenuSectionTitle", "jamabandi.nic.in का लाइव मेनू")
+        put("liveMenuSectionSubtitle", "सीधे आधिकारिक वेबसाइट से प्राप्त किए गए सक्रिय लिंक")
+        put("refreshLiveMenuButton", "लाइव मेनू रीफ्रेश करें")
+        put("liveMenuLoading", "jamabandi.nic.in से लाइव मेनू लोड हो रहा है...")
+        put("liveMenuError", "अभी लाइव पोर्टल मेनू लोड नहीं हो सका। इंटरनेट होने पर रीफ्रेश करें।")
+        put("plotPresetsTitle", "सेव किए गए प्लॉट प्रीसेट")
+        put("plotPresetsSubtitle", "खेवट/खसरा नंबर तुरंत कॉपी करने के लिए किसी भी प्रीसेट पर टैप करें")
+        put("addPresetButton", "प्लॉट जोड़ें")
+        put("noPresetsTitle", "अभी कोई प्लॉट प्रीसेट सेव नहीं है")
+        put("noPresetsSubtitle", "बार-बार टाइप करने से बचने के लिए गाँव, खेवट या खसरा नंबर एक बार सेव करें।")
+        put("recentVaultTitle", "हाल ही में सेव PDF")
+        put("viewAllButton", "सभी देखें")
+        put("transparencyTitle", "स्वतंत्र नागरिक उपयोगिता ऐप")
+        put("transparencyBody", "यह ऐप सीधे हरियाणा राजस्व विभाग के आधिकारिक पोर्टल (jamabandi.nic.in) से लाइव डेटा लाता है। यह सरकारी ऐप नहीं है। सेव PDF आपके फ़ोन में निजी रहती हैं।")
+        put("lookupTitle", "लाइव बैकएंड फ़ेचर")
+        put("lookupSubtitle", "रीयल-टाइम ASP.NET फ़ॉर्म और तालिका इंजन")
+        put("lookupLiveBadge", "लाइव ASP.NET सत्र")
+        put("lookupLoadingPage", "तेज़ HTTP/1.1 प्राथमिकता इंजन से जुड़ रहा है...")
+        put("lookupPostBackProgress", "अगले विकल्प सिंक हो रहे हैं (कैप्चा सुरक्षित)...")
+        put("lookupErrorTitle", "यह मॉड्यूल सीधे लोड नहीं हो सका")
+        put("lookupErrorFallbackCta", "लाइव वेब पोर्टल में खोलें")
+        put("lookupSwitchServiceHint", "फ़ेच करने के लिए मॉड्यूल चुनें:")
+        put("lookupCaptchaTitle", "लाइव सुरक्षा कैप्चा")
+        put("lookupCaptchaRefresh", "कैप्चा बदलें")
+        put("lookupCaptchaInputHint", "ऊपर दिख रहा कैप्चा कोड लिखें")
+        put("captchaTokenLabel", "कैप्चा टोकन")
+        put("captchaTokenRefreshedToast", "कैप्चा और सत्र टोकन रीफ़्रेश हो गया")
+        put("portalRefreshCaptchaChip", "कैप्चा बदलें")
+        put("resetSessionTokenAction", "सत्र रीसेट")
+        put("sessionTokenResetToast", "पोर्टल सत्र और कैप्चा टोकन रीसेट हो गए")
+        put("lookupResultsTitle", "लाइव सर्वर परिणाम")
+        put("lookupExportPdfCta", "परिणाम PDF सेव करें")
+        put("lookupOpenWebViewCta", "वेब पोर्टल में खोलें")
+        put("lookupActionLinksTitle", "पोर्टल दस्तावेज़ लिंक")
+        put("lookupNoTablesYet", "लाइव रिकॉर्ड देखने के लिए ऊपर के विकल्प चुनें और सबमिट करें।")
+        put("lookupSelectPlaceholder", "विकल्प चुनें")
+        put("lookupClearForm", "फ़ॉर्म रीसेट")
+        put("lookupCachedBadge", "कैश से तैयार")
+        put("lookupClearCacheAction", "सूची रीफ़्रेश")
+        put("resyncApiAction", "रीसिंक API")
+        put("resyncApiSuccessToast", "jamabandi.nic.in से नया सत्र जुड़ गया")
+        put("priorityFastestBadge", "प्राथमिकता • सबसे तेज़")
+        put("lookupConnectionTitle", "पोर्टल कनेक्शन")
+        put("lookupStatusConnected", "जुड़ा हुआ")
+        put("lookupStatusConnecting", "जुड़ रहा है")
+        put("lookupStatusUnavailable", "उपलब्ध नहीं")
+        put("lookupStatusUnknown", "जाँच नहीं हुई")
+        put("lookupStatusCached", "कैश से")
+        put("lookupFindRecordsTitle", "भूमि रिकॉर्ड खोजें")
+        put("lookupRequiredStepsTitle", "आवश्यक चरण")
+        put("lookupStepDone", "पूर्ण")
+        put("lookupStepRequired", "आवश्यक")
+        put("lookupStepWaiting", "प्रतीक्षा")
+        put("lookupSessionDetailsTitle", "सत्र विवरण")
+        put("lookupModeOfficial", "आधिकारिक पोर्टल")
+        put("lookupModeLocalImport", "लोकल इम्पोर्ट")
+        put("lookupModeBackend", "बैकएंड फ़ेच")
+        put("lookupCaptchaLoaded", "पोर्टल से लाइव")
+        put("lookupCaptchaPending", "पोर्टल की प्रतीक्षा")
+        put("lookupCaptchaUnavailable", "उपलब्ध नहीं")
+        put("lookupCaptchaAfterYear", "वर्ष के बाद")
+        put("lookupLoadCaptchaAction", "कैप्चा लोड करें")
+        put("stampTitle", "हरियाणा स्टाम्प ड्यूटी कैलकुलेटर")
+        put("stampSubtitle", "कलेक्टर रेट के आधार पर स्टाम्प ड्यूटी और पंजीकरण शुल्क की गणना")
+        put("stampFetchCollectorBtn", "लाइव कलेक्टर रेट देखें")
+        put("stampPropertyValueLabel", "कुल संपत्ति / सौदा मूल्य (₹)")
+        put("stampAreaSqYdLabel", "क्षेत्रफल (वर्ग गज / इकाई) — वैकल्पिक")
+        put("stampRatePerSqYdLabel", "कलेक्टर रेट प्रति इकाई (₹) — वैकल्पिक")
+        put("stampLocalityLabel", "संपत्ति का क्षेत्र")
+        put("stampUrbanLabel", "शहरी / नगर पालिका (MC)")
+        put("stampRuralLabel", "ग्रामीण क्षेत्र")
+        put("stampOwnerCategoryLabel", "खरीदार श्रेणी")
+        put("stampMaleLabel", "पुरुष")
+        put("stampFemaleLabel", "महिला")
+        put("stampJointLabel", "संयुक्त (पुरुष + महिला)")
+        put("stampSummaryTitle", "अनुमानित शुल्क विवरण")
+        put("stampEffectiveValueLabel", "आकलित संपत्ति मूल्य")
+        put("stampDutyPayableLabel", "देय स्टाम्प ड्यूटी")
+        put("stampRegFeeLabel", "पंजीकरण शुल्क (स्लैब)")
+        put("stampTotalPayableLabel", "कुल स्टाम्प + पंजीकरण")
+        put("stampFormulaNote", "मानक हरियाणा स्टाम्प ड्यूटी दरों (शहरी: पुरुष 7%, संयुक्त 6%, महिला 5%; ग्रामीण: पुरुष 5%, संयुक्त 4%, महिला 3%) व पंजीकरण शुल्क स्लैब पर आधारित।")
+        put("portalLiveBadge", "लाइव • jamabandi.nic.in")
+        put("portalOfflineTitle", "पोर्टल से संपर्क नहीं हो सका")
+        put("portalOfflineBody", "अभी jamabandi.nic.in लोड नहीं हो सका। अपना इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें, या ब्राउज़र में खोलें।")
+        put("retryConnection", "पुनः प्रयास करें")
+        put("openVaultInstead", "वॉल्ट खोलें")
+        put("quickToolsToggle", "टूल")
+        put("savePdfAction", "PDF")
+        put("printAction", "प्रिंट")
+        put("desktopViewOn", "डेस्कटॉप फ़िट")
+        put("desktopViewOff", "डेस्कटॉप फ़िट")
+        put("zoomInDesc", "ज़ूम इन करें")
+        put("zoomOutDesc", "ज़ूम आउट करें")
+        put("copyToPasteHint", "कॉपी करने के लिए प्रीसेट टैप करें:")
+        put("copiedToastPrefix", "क्लिपबोर्ड पर कॉपी हुआ:")
+        put("portalBackDesc", "पोर्टल पीछे जाएं")
+        put("portalForwardDesc", "पोर्टल आगे जाएं")
+        put("portalRefreshDesc", "पेज रीलोड करें")
+        put("portalHomeShortcut", "पोर्टल होम")
+        put("portalOpenExternal", "ब्राउज़र में खोलें")
+        put("sectionChipNakal", "नकल")
+        put("sectionChipMutation", "इंतकाल")
+        put("sectionChipMap", "नक्शा")
+        put("sectionChipDeed", "डीड")
+        put("captureDialogTitle", "पेज को PDF में सेव करें")
+        put("captureDialogSubtitle", "मौजूदा जमाबंदी पेज को आपके डिवाइस स्टोरेज में PDF के रूप में सेव करता है।")
+        put("recordTitleLabel", "रिकॉर्ड का नाम")
+        put("recordTypeLabel", "श्रेणी")
+        put("districtLabel", "ज़िला")
+        put("tehsilLabel", "तहसील / उप-तहसील")
+        put("villageLabel", "गाँव")
+        put("khewatLabel", "खेवट नं.")
+        put("khasraLabel", "खसरा / किला नं.")
+        put("ownerNameLabel", "मालिक का नाम (वैकल्पिक)")
+        put("presetLabelHint", "प्रीसेट नाम (जैसे: पैतृक ज़मीन)")
+        put("saveRecordConfirm", "PDF सेव करें")
+        put("savingPdfProgress", "PDF बन रही है...")
+        put("cancelLabel", "रद्द करें")
+        put("deleteLabel", "हटाएं")
+        put("vaultTitle", "ऑफ़लाइन रिकॉर्ड वॉल्ट")
+        put("vaultSubtitle", "बिना इंटरनेट के भी सेव जमाबंदी PDF कभी भी देखें")
+        put("searchRecordsPlaceholder", "गाँव, खेवट, खसरा या नाम खोजें...")
+        put("filterAll", "सभी")
+        put("filterNakal", "नकल")
+        put("filterMutation", "इंतकाल")
+        put("filterMap", "नक्शा")
+        put("filterDeed", "डीड")
+        put("emptyVaultTitle", "आपका ऑफ़लाइन वॉल्ट खाली है")
+        put("emptyVaultSubtitle", "लाइव फ़ेच से परिणाम PDF सेव करें या वेब पोर्टल में पेज खोलकर \"PDF\" दबाएं।")
+        put("goToPortalCta", "लाइव फ़ेच खोलें")
+        put("openRecordAction", "PDF देखें")
+        put("sharePdfAction", "शेयर")
+        put("deleteRecordConfirmTitle", "सेव रिकॉर्ड हटाएं?")
+        put("deleteRecordConfirmBody", "यह फ़ाइल आपके वॉल्ट से हट जाएगी। आप इसे लाइव पोर्टल से दोबारा डाउनलोड कर सकते हैं।")
+        put("pdfViewerPageFormat", "पेज %1\$d / %2\$d")
+        put("pdfViewerError", "यह PDF फ़ाइल यहाँ नहीं खुल सकी। कृपया शेयर या प्रिंट विकल्प आज़माएं।")
+        put("pdfViewerBack", "PDF व्यूअर बंद करें")
+        put("savedDatePrefix", "सेव किया गया")
+        put("downloadedFromPortalToast", "पोर्टल PDF सेव हुई:")
+        put("savedSnapshotToast", "PDF आपके डिवाइस पर सेव हो गई")
+        put("saveErrorToast", "PDF सेव नहीं हो सकी। कृपया पेज पूरी तरह लोड होने दें।")
+        put("guideTitle", "हरियाणा भूमि गाइड")
+        put("guideSubtitle", "राजस्व शब्दावली, पोर्टल सहायता और सेटिंग्स")
+        put("settingsTitle", "सेटिंग्स")
+        put("settingsSubtitle", "भाषा, थीम, पोर्टल लेआउट और सिंक टोकन रीफ़्रेश टाइमर")
+        put("languageSettingTitle", "ऐप भाषा / App Language")
+        put("languageSettingSubtitle", "English और हिन्दी के बीच तुरंत बदलें")
+        put("themeSettingTitle", "ऐप थीम")
+        put("themeSettingSubtitle", "सिस्टम, लाइट और डार्क मोड के बीच चुनें")
+        put("themeSystemLabel", "सिस्टम")
+        put("themeLightLabel", "लाइट")
+        put("themeDarkLabel", "डार्क")
+        put("desktopSettingTitle", "डेस्कटॉप फ़िट")
+        put("desktopSettingSubtitle", "jamabandi.nic.in को डेस्कटॉप स्केल में साफ़ देखने के लिए")
+        put("webPortalSettingTitle", "इन-ऐप वेब पोर्टल सक्षम करें")
+        put("webPortalSettingSubtitle", "बंद करने पर ऐप के अंदर वेब पोर्टल बंद हो जाएगा और लाइव फ़ेच तेज़ व हल्का चलेगा")
+        put("webPortalDisabledToast", "इन-ऐप वेब पोर्टल सेटिंग में बंद है। बाहरी ब्राउज़र में खोला जा रहा है।")
+        put("syncTokenTimerTitle", "सिंक टोकन रीफ़्रेश टाइमर")
+        put("syncTokenTimerSubtitle", "वेब पोर्टल उपयोग करते समय टोकन रीफ़्रेश पॉप-अप कितनी देर में आए, यह समय सेट करें")
+        put("syncTokenTimerOff", "बंद")
+        put("syncTokenTimerCustomHint", "कस्टम सेकंड (10–3600)")
+        put("syncTokenTimerApply", "लागू करें")
+        put("syncTokenTimerNextPrefix", "अगला पॉप-अप")
+        put("syncTokenPopupTitle", "सिंक टोकन रीफ़्रेश समय")
+        put("syncTokenPopupBody", "वेब पोर्टल सत्र के लिए तय टाइमर पूरा हो गया है। ASP.NET सत्र सक्रिय रखने के लिए अभी टोकन रीफ़्रेश करें।")
+        put("syncTokenPopupRefreshNow", "अभी रीफ़्रेश करें")
+        put("syncTokenPopupSnooze", "बाद में याद दिलाएं")
+        put("settingsResetDefaults", "डिफ़ॉल्ट रीसेट करें")
+        put("settingsResetDefaultsSubtitle", "डिफ़ॉल्ट अंग्रेजी भाषा, सिस्टम थीम, डेस्कटॉप फ़िट और बंद टाइमर वापस लागू करें")
+        put("settingsResetDefaultsToast", "सेटिंग्स डिफ़ॉल्ट पर रीसेट हो गई हैं")
+        put("howToLookupTitle", "लाइव जमाबंदी रिकॉर्ड कैसे प्राप्त करें")
+        put("howToSteps", listOf()
+        put("glossaryTitle", "राजस्व शब्दावली (Glossary)")
+        put("glossaryTerms", listOf()
+        put("officialSourceLabel", "आधिकारिक पोर्टल: https://jamabandi.nic.in/")
+        put("headerTitle", "जमाबंदी")
+        put("headerSubtitle", "हरियाणा भूमि अभिलेख दस्तावेज़")
+        put("headerBackDesc", "पीछे जाएं")
+        put("headerHomeDesc", "पोर्टल होम")
+        put("headerMenuDesc", "नेविगेशन मेनू खोलें")
+        put("drawerCloseDesc", "नेविगेशन मेनू बंद करें")
+        put("drawerRefreshSessionLabel", "सत्र टोकन रीफ़्रेश करें")
+        put("drawerDesktopFitLabel", "डेस्कटॉप फ़िट")
+        put("drawerDesktopFitOnState", "चालू")
+        put("drawerDesktopFitOffState", "बंद")
+        put("drawerPrintLabel", "प्रिंट")
+        put("drawerPdfLabel", "PDF")
+        put("drawerAboutLabel", "ऐप के बारे में")
+        put("drawerRateLabel", "ऐप को रेट करें")
+        put("drawerShareLabel", "ऐप शेयर करें")
+        put("drawerPrivacyLabel", "गोपनीयता नीति")
+        put("drawerFooterText", "Haryana Land Records")
+        put("portalOfflineNetworkTitle", "इंटरनेट उपलब्ध नहीं है")
+        put("portalOfflineNetworkBody", "कोई सक्रिय इंटरनेट कनेक्शन नहीं मिला। Wi-Fi या मोबाइल डेटा चालू करें और jamabandi.nic.in लोड करने के लिए पुनः प्रयास करें।")
+        put("portalPageNotReadyToast", "प्रिंट या PDF सेव करने से पहले पोर्टल पेज को लोड होने दें।")
+        put("desktopFitEnabledToast", "डेस्कटॉप फ़िट चालू हो गया")
+        put("desktopFitDisabledToast", "डेस्कटॉप फ़िट बंद (मोबाइल दृश्य)")
+        put("aboutDialogTitle", "जमाबंदी ऐप के बारे में")
+        put("aboutVersionPrefix", "संस्करण")
+        put("aboutDescription", "यह ऐप https://jamabandi.nic.in/ पर उपलब्ध हरियाणा भूमि अभिलेख सेवाओं को मोबाइल में खोलने के साथ-साथ सिस्टम प्रिंट, PDF सेव और डिस्प्ले सेटिंग्स प्रदान करता है।\n\nस्वतंत्र नागरिक उपयोगिता: यह हरियाणा सरकार या NIC द्वारा आधिकारिक रूप से संबद्ध नहीं है।")
+        put("aboutCloseButton", "बंद करें")
+        put("rateUnavailableTitle", "रेटिंग उपलब्ध नहीं है")
+        put("rateUnavailableBody", "इस बिल्ड के लिए अभी कोई Google Play Store सूचीबद्ध URL कॉन्फ़िगर नहीं है, इसलिए रेटिंग पेज नहीं खोला जा सकता।")
+        put("rateUnavailableClose", "ठीक है")
+        put("shareAppChooserTitle", "जमाबंदी ऐप शेयर करें")
+        put("shareAppMessage", "जमाबंदी — आधिकारिक पोर्टल https://jamabandi.nic.in/ के माध्यम से हरियाणा भूमि अभिलेख (नकल, इंतकाल, नक्शा) देखने के लिए मोबाइल ऐप।")
+        put("shareUnavailableToast", "इस डिवाइस पर कोई उपयुक्त शेयरिंग ऐप नहीं मिला।")
+        put("privacyPolicyTitle", "गोपनीयता नीति")
+        put("privacyPolicyBody", "• कोई खाता या ट्रैकिंग नहीं: यह ऐप कोई व्यक्तिगत प्रोफ़ाइल, एनालिटिक्स या विज्ञापन डेटा एकत्र नहीं करता।\n\n• डिवाइस पर ही स्टोरेज: ऐप सेटिंग्स (भाषा, थीम, लेआउट, टाइमर) और आपके द्वारा सेव की गई PDF फ़ाइलें केवल आपके डिवाइस में रहती हैं।\n\n• आधिकारिक पोर्टल कनेक्शन: वेब पोर्टल HTTPS के ज़रिए सीधे https://jamabandi.nic.in/ से जुड़ता है। सभी खोज प्रविष्टियां, कैप्चा, कुकीज़ और डाउनलोड सीधे आपके डिवाइस और पोर्टल के बीच होते हैं।")
+        put("privacyPolicyClose", "बंद करें")
+        put("loadingScreenTitle", "लोड हो रहा है...")
+        put("loadingScreenSubtitle", "कृपया प्रतीक्षा करें, वेबसाइट लोड हो रही है")
+        put("sessionCookieActiveLabel", "सक्रिय पोर्टल कुकी मौजूद")
+        put("sessionCookieNoneLabel", "कोई सक्रिय पोर्टल कुकी नहीं")
+        put("capabilityOfflineCalculatorLabel", "ऑफ़लाइन स्थानीय कैलकुलेटर (पोर्टल से लाइव नहीं)")
+    }
 )
