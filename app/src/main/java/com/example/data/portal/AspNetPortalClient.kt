@@ -87,6 +87,8 @@ object AspNetPortalClient {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     private const val WARM_NAKAL_TTL_MS = 45_000L
+    private val DO_POST_BACK_REGEX =
+        Regex("__doPostBack\\(\\s*['\"]([^'\"]*)['\"]\\s*(?:,\\s*['\"]([^'\"]*)['\"])?\\s*\\)", RegexOption.IGNORE_CASE)
     const val UNCERTAIN_POST_MESSAGE =
         "The portal connection was interrupted. We cannot confirm whether the request was processed. Return to the portal page and check its current state before submitting again."
 
@@ -1723,8 +1725,7 @@ object AspNetPortalClient {
             if (options.isEmpty()) return@forEach
             val selectedVal = options.firstOrNull { it.selected }?.value ?: options.first().value
             val onChange = selectEl.attr("onchange")
-            val pbMatch = Regex("__doPostBack\\(\\s*'([^']*)'\\s*,\\s*'([^']*)'\\s*\\)", RegexOption.IGNORE_CASE)
-                .find(onChange)
+            val pbMatch = DO_POST_BACK_REGEX.find(onChange)
             val label = resolveFieldLabel(doc, selectEl, id, name)
             selectFields.add(
                 FormSelectField(
@@ -1744,7 +1745,6 @@ object AspNetPortalClient {
         val radioMap = linkedMapOf<String, MutableList<FormRadioOption>>()
         val radioElements = linkedMapOf<String, Element>()
         val radioNodes = formScope.select("input[type=radio i]").ifEmpty { doc.select("input[type=radio i]") }
-        val postBackRegex = Regex("__doPostBack\\(\\s*['\"]([^'\"]*)['\"]", RegexOption.IGNORE_CASE)
         radioNodes.forEach { radio ->
             val name = radio.attr("name").trim()
             if (name.isBlank()) return@forEach
@@ -1755,11 +1755,9 @@ object AspNetPortalClient {
             val checked = radio.hasAttr("checked")
             val postBackSnippet = radio.attr("onclick") + " " + radio.attr("onchange")
             val triggersPostBack = postBackSnippet.contains("__doPostBack", ignoreCase = true)
-            val postBackTarget = postBackRegex
-                .find(postBackSnippet)
-                ?.groupValues
-                ?.getOrNull(1)
-                .orEmpty()
+            val postBackMatch = DO_POST_BACK_REGEX.find(postBackSnippet)
+            val postBackTarget = postBackMatch?.groupValues?.getOrNull(1).orEmpty()
+            val postBackArgument = postBackMatch?.groupValues?.getOrNull(2).orEmpty()
             val optionLabel = findLabelForId(doc, id)?.text()?.replace(Regex("\\s+"), " ")?.trim()
                 ?.takeIf { it.isNotBlank() }
                 ?: radio.closest("label")?.text()?.replace(Regex("\\s+"), " ")?.trim()
@@ -1776,7 +1774,8 @@ object AspNetPortalClient {
                     label = optionLabel,
                     checked = checked,
                     triggersPostBack = triggersPostBack,
-                    postBackTarget = postBackTarget
+                    postBackTarget = postBackTarget,
+                    postBackArgument = postBackArgument
                 )
             )
             radioElements.putIfAbsent(name, radio)
@@ -1839,10 +1838,10 @@ object AspNetPortalClient {
         }
         doc.select("a[href*=__doPostBack]").forEach { link ->
             val href = link.attr("href")
-            val match = Regex("__doPostBack\\('([^']*)','([^']*)'\\)").find(href)
+            val match = DO_POST_BACK_REGEX.find(href)
             if (match != null) {
                 val target = match.groupValues[1]
-                val arg = match.groupValues[2]
+                val arg = match.groupValues.getOrNull(2).orEmpty()
                 if (captchaRefreshControl != null && target == captchaRefreshControl.first) return@forEach
                 val label = link.text().trim()
                 if (label.length in 2..40 &&
@@ -1867,6 +1866,32 @@ object AspNetPortalClient {
                         )
                     }
                 }
+            }
+        }
+        formScope.select(
+            "input[type=button i][onclick*=__doPostBack i], button[type=button i][onclick*=__doPostBack i], button:not([type])[onclick*=__doPostBack i]"
+        ).forEach { btn ->
+            val style = btn.attr("style").lowercase().replace(" ", "")
+            if (style.contains("display:none") || style.contains("visibility:hidden")) return@forEach
+            val onclick = btn.attr("onclick")
+            val match = DO_POST_BACK_REGEX.find(onclick) ?: return@forEach
+            val target = match.groupValues[1]
+            val arg = match.groupValues.getOrNull(2).orEmpty()
+            if (captchaRefreshControl != null && target == captchaRefreshControl.first) return@forEach
+            val label = btn.attr("value").ifBlank { btn.text() }.trim().ifBlank { cleanIdentifierLabel(target) }
+            if (label.isBlank()) return@forEach
+            val key = "pb:$target:$arg"
+            if (seenButtons.add(key)) {
+                submitButtons.add(
+                    FormSubmitButton(
+                        name = target,
+                        value = label,
+                        label = label,
+                        isPostBackLink = true,
+                        postBackTarget = target,
+                        postBackArgument = arg
+                    )
+                )
             }
         }
 
@@ -1991,10 +2016,9 @@ object AspNetPortalClient {
                 (descriptor.contains("cap") && (descriptor.contains("new") || descriptor.contains("img") || descriptor.contains("btn")))
             if (!looksLikeRefresh) continue
 
-            val pbMatch = Regex("__doPostBack\\(\\s*'([^']*)'\\s*,\\s*'([^']*)'\\s*\\)")
-                .find("$href $onclick")
+            val pbMatch = DO_POST_BACK_REGEX.find("$href $onclick")
             if (pbMatch != null) {
-                return pbMatch.groupValues[1] to pbMatch.groupValues[2]
+                return pbMatch.groupValues[1] to pbMatch.groupValues.getOrNull(2).orEmpty()
             }
             if (name.isNotBlank()) {
                 return name to ""
@@ -2115,15 +2139,14 @@ object AspNetPortalClient {
         val rawHref = a.attr("href").trim()
         val onclick = a.attr("onclick").trim()
 
-        val pbMatch = Regex("__doPostBack\\(\\s*'([^']*)'\\s*,\\s*'([^']*)'\\s*\\)", RegexOption.IGNORE_CASE)
-            .find("$rawHref $onclick")
+        val pbMatch = DO_POST_BACK_REGEX.find("$rawHref $onclick")
         if (pbMatch != null) {
             return ParsedActionLink(
                 label = label,
                 url = currentUrl,
                 isPostBack = true,
                 postBackTarget = pbMatch.groupValues[1],
-                postBackArgument = pbMatch.groupValues[2]
+                postBackArgument = pbMatch.groupValues.getOrNull(2).orEmpty()
             )
         }
 
@@ -2175,12 +2198,16 @@ object AspNetPortalClient {
         } else {
             firstRadio
         }
-        val prevSibling = searchAnchor.previousElementSibling()
-        if (prevSibling != null) {
-            val prevText = prevSibling.text().replace(Regex("\\s+"), " ").trim().trimEnd(':', '*', ' ')
-            if (prevText.isNotBlank() && prevText.length <= 50 && prevText.lowercase() !in optionLabelsLower) {
-                return prevText
+        val ignoredTags = setOf("select", "input", "button", "textarea", "option", "script", "style", "table")
+        var prevSibling = searchAnchor.previousElementSibling()
+        while (prevSibling != null) {
+            if (prevSibling.tagName().lowercase() !in ignoredTags) {
+                val prevText = prevSibling.text().replace(Regex("\\s+"), " ").trim().trimEnd(':', '*', ' ')
+                if (prevText.isNotBlank() && prevText.length <= 50 && prevText.lowercase() !in optionLabelsLower) {
+                    return prevText
+                }
             }
+            prevSibling = prevSibling.previousElementSibling()
         }
         val parentRow = searchAnchor.parent()?.closest("tr, div.form-group, div.row, fieldset")
         if (parentRow != null) {
@@ -2197,7 +2224,16 @@ object AspNetPortalClient {
             val text = labelEl?.text()?.replace(Regex("\\s+"), " ")?.trim()?.trimEnd(':', '*', ' ').orEmpty()
             if (text.isNotBlank()) return text
         }
-        return cleanIdentifierLabel(name).takeUnless { it.lowercase() in optionLabelsLower } ?: "Search By"
+        val genericNames = setOf("select", "option", "radio", "rbl", "search", "mode", "type", "group", "list")
+        val cleaned = cleanIdentifierLabel(name)
+        return if (cleaned.isBlank() ||
+            cleaned.lowercase() in optionLabelsLower ||
+            cleaned.lowercase() in genericNames
+        ) {
+            "Search By"
+        } else {
+            cleaned
+        }
     }
 
     private fun resolveFieldLabel(doc: Document, el: Element, id: String, name: String): String {
