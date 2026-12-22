@@ -655,7 +655,7 @@ class JamabandiViewModel(
                     val result = AspNetPortalClient.submitPostBack(
                         page = page,
                         eventTarget = target,
-                        eventArgument = "",
+                        eventArgument = option.postBackArgument,
                         selectValues = current.selectValues,
                         radioValues = updatedRadios,
                         textValues = current.textValues,

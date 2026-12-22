@@ -137,7 +137,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 setSupportMultipleWindows(true)
                 domStorageEnabled = true
                 databaseEnabled = true
-                cacheMode = WebSettings.LOAD_NO_CACHE
+                cacheMode = WebSettings.LOAD_DEFAULT
                 @Suppress("DEPRECATION")
                 saveFormData = false
                 builtInZoomControls = true
@@ -154,6 +154,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     safeBrowsingEnabled = true
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    isAlgorithmicDarkeningAllowed = false
                 }
                 userAgentString = WebSettings.getDefaultUserAgent(context)
             }

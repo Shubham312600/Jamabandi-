@@ -393,4 +393,53 @@ class ExampleUnitTest {
         assertEquals(1f, math.computeProgress(hardOffset, triggerPx), 0.0001f)
         assertTrue(hardOffset <= maxPx)
     }
+
+    @Test
+    fun parseDocumentToPage_extractsRadioSearchModesAndDoubleQuotedPostBack() {
+        val html = """
+            <html>
+              <head><title>Jamabandi Nakal</title></head>
+              <body>
+                <form id="aspnetForm" method="post" action="NakalRecord.aspx">
+                  <input type="hidden" name="__VIEWSTATE" value="vs123" />
+                  <select name="ctl00${'$'}ddlVillage" onchange="__doPostBack(&quot;ctl00${'$'}ddlVillage&quot;,&quot;argV&quot;)">
+                    <option value="-1">--Select--</option>
+                    <option value="73" selected="selected">Palwal</option>
+                  </select>
+                  <table id="ctl00_rblSelect">
+                    <tr>
+                      <td><label><input type="radio" name="ctl00${'$'}rblSelect" value="owner" checked="checked" onclick="__doPostBack('ctl00${'$'}rblSelect${'$'}0','m0')" /> By Owner Name</label></td>
+                      <td><input type="radio" name="ctl00${'$'}rblSelect" value="khewat" id="rbl_1" /> <label for="rbl_1">By Khewat</label></td>
+                      <td><input type="radio" name="ctl00${'$'}rblSelect" value="khasra" /><span>By Khasra</span></td>
+                      <td><input type="radio" name="ctl00${'$'}rblSelect" value="mutation" /> By Date of Mutation</td>
+                    </tr>
+                  </table>
+                  <input type="button" value="Search by Owner" onclick="__doPostBack('ctl00${'$'}btnOwner','go')" />
+                </form>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val url = "https://jamabandi.nic.in/land%20records/NakalRecord.aspx"
+        val page = AspNetPortalClient.parseDocumentToPage(org.jsoup.Jsoup.parse(html, url), url, fetchCaptchaImage = false)
+
+        val select = page.selectFields.first()
+        assertTrue(select.triggersPostBack)
+        assertEquals("ctl00\$ddlVillage", select.postBackTarget)
+        assertEquals("argV", select.postBackArgument)
+
+        assertEquals(1, page.radioGroups.size)
+        val group = page.radioGroups.first()
+        assertEquals("Search By", group.label)
+        assertEquals(
+            listOf("By Owner Name", "By Khewat", "By Khasra", "By Date of Mutation"),
+            group.options.map { it.label }
+        )
+        assertEquals("owner", group.selectedValue)
+        assertTrue(group.options[0].triggersPostBack)
+        assertEquals("ctl00\$rblSelect\$0", group.options[0].postBackTarget)
+        assertEquals("m0", group.options[0].postBackArgument)
+
+        assertTrue(page.submitButtons.any { it.isPostBackLink && it.label == "Search by Owner" })
+    }
 }

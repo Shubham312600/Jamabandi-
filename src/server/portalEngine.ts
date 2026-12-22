@@ -1365,6 +1365,90 @@ export async function parseHtmlToPage(
     return cleanIdentifierLabel(name);
   };
 
+  const doPostBackRegex = /__doPostBack\(\s*['"]([^'"]*)['"]\s*,\s*['"]([^'"]*)['"]\s*\)/i;
+  const searchActionKeywordRegex =
+    /(search|submit|view|show|check|nakal|owner|khewat|khasra|mutation|date|proceed|jamabandi|detail|find|get)/i;
+
+  const extractRadioOptionLabel = (
+    radio: cheerio.Cheerio<any>,
+    id: string,
+    value: string,
+  ): string => {
+    const direct = findLabelForId(id);
+    if (direct) return direct;
+    const wrapped = radio.closest('label').text().replace(/\s+/g, ' ').trim();
+    if (wrapped) return wrapped;
+    const nextEl = radio.next();
+    if (nextEl.length) {
+      const tag = (nextEl.prop('tagName') || '').toLowerCase();
+      if (['label', 'span', 'b', 'strong'].includes(tag)) {
+        const text = nextEl.text().replace(/\s+/g, ' ').trim();
+        if (text) return text;
+      }
+    }
+    let sib = radio[0]?.nextSibling ?? null;
+    while (sib) {
+      const text = ($(sib).text() || '').replace(/\s+/g, ' ').trim();
+      if (text) return text;
+      const tag = (sib as any).tagName ? String((sib as any).tagName).toLowerCase() : '';
+      if (['br', 'input', 'select', 'tr', 'td'].includes(tag)) break;
+      sib = sib.nextSibling ?? null;
+    }
+    return cleanIdentifierLabel(value);
+  };
+
+  const resolveRadioGroupLabel = (
+    firstRadio: cheerio.Cheerio<any>,
+    name: string,
+    optionLabelsLower: Set<string>,
+  ): string => {
+    const container = firstRadio.closest('table, fieldset, div.form-group, div.row');
+    if (container.length && (container.prop('tagName') || '').toLowerCase() === 'fieldset') {
+      const legend = container.find('legend').first().text().replace(/\s+/g, ' ').trim();
+      if (legend) return legend;
+    }
+    const prevEl = container.prev();
+    if (prevEl.length) {
+      const prevTag = (prevEl.prop('tagName') || '').toLowerCase();
+      if (['label', 'span', 'strong', 'b', 'h3', 'h4', 'p', 'div'].includes(prevTag)) {
+        const prevText = prevEl.text().replace(/\s+/g, ' ').trim().replace(/[:*\s]+$/, '');
+        if (prevText && prevText.length <= 48 && !optionLabelsLower.has(prevText.toLowerCase())) {
+          return prevText;
+        }
+      }
+    }
+    const outerRow = container.parent().closest('tr, div.form-group, div.row');
+    if (outerRow.length) {
+      const candidate = outerRow
+        .find('label, th, span[id*="lbl" i], td:first-child')
+        .first()
+        .text()
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[:*\s]+$/, '');
+      if (
+        candidate &&
+        candidate.length <= 48 &&
+        !optionLabelsLower.has(candidate.toLowerCase()) &&
+        !Array.from(optionLabelsLower).some(
+          (opt) => candidate.toLowerCase().includes(opt) && candidate.length > opt.length * 2,
+        )
+      ) {
+        return candidate;
+      }
+    }
+    const fallback = resolveFieldLabel(firstRadio, (firstRadio.attr('id') || '').trim(), name);
+    if (optionLabelsLower.has(fallback.toLowerCase())) {
+      const hasSearchCue =
+        /(search|rbl|select)/i.test(name) ||
+        Array.from(optionLabelsLower).some(
+          (opt) => opt.includes('owner') || opt.includes('khasra') || opt.includes('khewat'),
+        );
+      return hasSearchCue ? 'Search By' : cleanIdentifierLabel(name);
+    }
+    return fallback;
+  };
+
   const selectFields: FormSelectField[] = [];
   scope.find('select').each((_, el) => {
     const sel = $(el);
@@ -1383,6 +1467,7 @@ export async function parseHtmlToPage(
     if (options.length === 0) return;
     const selectedValue = (options.find((o) => o.selected) ?? options[0]).value;
     const onChange = sel.attr('onchange') || '';
+    const pbMatch = doPostBackRegex.exec(onChange);
     selectFields.push({
       name,
       id,
@@ -1390,10 +1475,12 @@ export async function parseHtmlToPage(
       options,
       selectedValue,
       triggersPostBack: onChange.toLowerCase().includes('__dopostback'),
+      postBackTarget: pbMatch ? pbMatch[1] : undefined,
+      postBackArgument: pbMatch ? pbMatch[2] : undefined,
     });
   });
 
-  const radioMap = new Map<string, { label: string; options: FormRadioOption[] }>();
+  const radioMap = new Map<string, { firstEl: cheerio.Cheerio<any>; options: FormRadioOption[] }>();
   scope.find('input').each((_, el) => {
     const radio = $(el);
     if ((radio.attr('type') || '').toLowerCase() !== 'radio') return;
@@ -1402,13 +1489,14 @@ export async function parseHtmlToPage(
     const id = (radio.attr('id') || '').trim();
     const value = radio.attr('value') ?? '';
     const checked = radio.attr('checked') !== undefined;
-    const snippet = `${radio.attr('onclick') || ''} ${radio.attr('onchange') || ''}`;
+    const snippet = `${radio.attr('onclick') || ''} ${radio.attr('onchange') || ''} ${radio.parent().attr('onclick') || ''}`;
     const triggersPostBack = snippet.toLowerCase().includes('__dopostback');
-    const pbMatch = snippet.match(/__doPostBack\(\s*'([^']*)'/i);
+    const pbMatch = doPostBackRegex.exec(snippet);
     const postBackTarget = pbMatch ? pbMatch[1] : '';
-    const optLabel = findLabelForId(id) || cleanIdentifierLabel(value);
+    const postBackArgument = pbMatch ? pbMatch[2] : '';
+    const optLabel = extractRadioOptionLabel(radio, id, value);
     if (!radioMap.has(name)) {
-      radioMap.set(name, { label: resolveFieldLabel(radio, id, name), options: [] });
+      radioMap.set(name, { firstEl: radio, options: [] });
     }
     radioMap.get(name)!.options.push({
       value,
@@ -1416,15 +1504,19 @@ export async function parseHtmlToPage(
       checked,
       triggersPostBack,
       postBackTarget,
+      postBackArgument,
     });
   });
 
-  const radioGroups: FormRadioGroup[] = Array.from(radioMap.entries()).map(([name, info]) => ({
-    name,
-    label: info.label,
-    options: info.options,
-    selectedValue: (info.options.find((o) => o.checked) ?? info.options[0])?.value || '',
-  }));
+  const radioGroups: FormRadioGroup[] = Array.from(radioMap.entries()).map(([name, info]) => {
+    const optLabelsLower = new Set(info.options.map((o) => o.label.toLowerCase()));
+    return {
+      name,
+      label: resolveRadioGroupLabel(info.firstEl, name, optLabelsLower),
+      options: info.options,
+      selectedValue: (info.options.find((o) => o.checked) ?? info.options[0])?.value || '',
+    };
+  });
 
   const textFields: FormTextField[] = [];
   scope.find('input').each((_, el) => {
@@ -1473,21 +1565,17 @@ export async function parseHtmlToPage(
     }
   });
 
-  // Also capture ASP.NET postback submit anchor buttons (Search/Submit/View/Show/Check/Nakal)
-  $('a[href*="__doPostBack"]').each((_, el) => {
+  // Also capture ASP.NET postback submit/search-mode controls (anchor links, button inputs)
+  $('a[href*="__doPostBack"], a[onclick*="__doPostBack"], input[type="button"][onclick*="__doPostBack"], button[onclick*="__doPostBack"]').each((_, el) => {
     const link = $(el);
-    const href = link.attr('href') || '';
-    const match = /__doPostBack\(\s*'([^']*)'\s*,\s*'([^']*)'\s*\)/i.exec(href);
+    const snippet = `${link.attr('href') || ''} ${link.attr('onclick') || ''}`;
+    const match = doPostBackRegex.exec(snippet);
     if (!match) return;
     const target = match[1];
     const arg = match[2];
     if (captchaRefreshControl && target === captchaRefreshControl.target) return;
-    const label = link.text().replace(/\s+/g, ' ').trim();
-    if (
-      label.length >= 2 &&
-      label.length <= 40 &&
-      /(search|submit|view|show|check|nakal)/i.test(label)
-    ) {
+    const label = (link.text() || link.attr('value') || '').replace(/\s+/g, ' ').trim();
+    if (label.length >= 2 && label.length <= 45 && searchActionKeywordRegex.test(label)) {
       const key = `pb:${target}:${arg}`;
       if (!seenBtns.has(key)) {
         seenBtns.add(key);

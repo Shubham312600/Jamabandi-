@@ -264,7 +264,7 @@ class PortalSecurityTest {
         assertEquals(1, timeoutCalls.get())
         assertTrue(timeoutRes.exceptionOrNull() is AspNetPortalClient.UncertainPostOutcomeException)
         assertEquals(PortalErrorCode.SUBMISSION_UNCERTAIN, AspNetPortalClient.lastErrorCode)
-        assertEquals("uncertain", AspNetPortalClient.lastDiagnosticEvent?.postOutcomeCertainty)
+        assertEquals("UNCERTAIN", AspNetPortalClient.lastDiagnosticEvent?.postOutcomeCertainty)
 
         // 2. Connection reset
         val resetCalls = AtomicInteger(0)

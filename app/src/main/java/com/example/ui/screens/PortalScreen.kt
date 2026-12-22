@@ -343,6 +343,10 @@ fun PortalScreen(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 safeBrowsingEnabled = true
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                isAlgorithmicDarkeningAllowed = false
+            }
+            cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = WebSettings.getDefaultUserAgent(context)
         }
         if (changed && webView.url != null) {
@@ -471,7 +475,7 @@ fun PortalScreen(
                     setSupportMultipleWindows(true)
                     domStorageEnabled = true
                     databaseEnabled = true
-                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    cacheMode = WebSettings.LOAD_DEFAULT
                     @Suppress("DEPRECATION")
                     saveFormData = false
                     builtInZoomControls = true
@@ -489,6 +493,9 @@ fun PortalScreen(
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         safeBrowsingEnabled = true
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        isAlgorithmicDarkeningAllowed = false
                     }
                     userAgentString = WebSettings.getDefaultUserAgent(context)
                 }

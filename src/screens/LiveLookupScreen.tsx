@@ -707,6 +707,12 @@ export function LiveLookupScreen({
             );
           })}
 
+          {sectionId === 'nakal' && page.radioGroups.length === 0 && page.tables.length === 0 && (
+            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-variant)]/50 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+              Search options (By Owner Name, Khewat, Khasra, Date of Mutation) appear after jamabandi.nic.in loads District, Tehsil, Village, and Jamabandi Year above.
+            </div>
+          )}
+
           {/* Non-Captcha Text Inputs */}
           {nonCaptchaTextFields.length > 0 && (
             <div className="grid gap-4 sm:grid-cols-2">

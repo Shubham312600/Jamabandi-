@@ -28,7 +28,8 @@ data class FormRadioOption(
     val label: String,
     val checked: Boolean,
     val triggersPostBack: Boolean,
-    val postBackTarget: String = ""
+    val postBackTarget: String = "",
+    val postBackArgument: String = ""
 )
 
 data class FormRadioGroup(

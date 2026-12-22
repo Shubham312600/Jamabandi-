@@ -13,6 +13,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -96,6 +98,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NativeLookupScreen(
     strings: AppStrings,
@@ -874,7 +877,7 @@ fun NativeLookupScreen(
                                     }
                                 }
 
-                                // Radio Button Groups (Search By Owner / Khewat / Khasra etc.)
+                                // Radio Button Groups (Search By Owner / Khewat / Khasra / Mutation Date)
                                 page.radioGroups.forEach { group ->
                                     val selectedRadio = uiState.radioValues[group.name] ?: group.selectedValue
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -883,11 +886,10 @@ fun NativeLookupScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             group.options.forEach { opt ->
                                                 FilterChip(
@@ -897,6 +899,23 @@ fun NativeLookupScreen(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+
+                                // Guided cascading note when search-mode options are not yet unlocked by the server
+                                if (uiState.section == PortalSection.NAKAL && page.radioGroups.isEmpty() && page.tables.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Search options (By Owner Name, Khewat, Khasra, Date of Mutation) appear after jamabandi.nic.in loads District, Tehsil, Village, and Jamabandi Year above.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        )
                                     }
                                 }
 

@@ -41,6 +41,8 @@ export interface FormSelectField {
   options: SelectOption[];
   selectedValue: string;
   triggersPostBack: boolean;
+  postBackTarget?: string;
+  postBackArgument?: string;
 }
 
 export interface FormRadioOption {
@@ -49,6 +51,7 @@ export interface FormRadioOption {
   checked: boolean;
   triggersPostBack: boolean;
   postBackTarget?: string;
+  postBackArgument?: string;
 }
 
 export interface FormRadioGroup {

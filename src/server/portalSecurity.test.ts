@@ -286,3 +286,53 @@ test('classifyPortalError maps UNSAFE_DESTINATION and SUBMISSION_UNCERTAIN as no
   assert.equal(unsafe.code, 'UNSAFE_DESTINATION');
   assert.equal(unsafe.retryable, false);
 });
+
+test('parseHtmlToPage extracts RadioButtonList search modes, wrapped/sibling labels, and double-quoted __doPostBack', async () => {
+  const session = getOrCreateSession('sess_sec_radio_001').session;
+  const html = `
+    <html>
+      <head><title>Jamabandi Nakal</title></head>
+      <body>
+        <form id="aspnetForm" method="post" action="NakalRecord.aspx">
+          <input type="hidden" name="__VIEWSTATE" value="vs123" />
+          <select name="ctl00$ddlVillage" onchange="__doPostBack(&quot;ctl00$ddlVillage&quot;,&quot;argV&quot;)">
+            <option value="-1">--Select--</option>
+            <option value="73" selected="selected">Palwal</option>
+          </select>
+          <table id="ctl00_rblSelect">
+            <tr>
+              <td><label><input type="radio" name="ctl00$rblSelect" value="owner" checked="checked" onclick="__doPostBack('ctl00$rblSelect$0','m0')" /> By Owner Name</label></td>
+              <td><input type="radio" name="ctl00$rblSelect" value="khewat" id="rbl_1" /> <label for="rbl_1">By Khewat</label></td>
+              <td><input type="radio" name="ctl00$rblSelect" value="khasra" /><span>By Khasra</span></td>
+              <td><input type="radio" name="ctl00$rblSelect" value="mutation" /> By Date of Mutation</td>
+            </tr>
+          </table>
+          <input type="button" value="Search by Owner" onclick="__doPostBack('ctl00$btnOwner','go')" />
+        </form>
+      </body>
+    </html>
+  `;
+  const page = await parseHtmlToPage(
+    session,
+    html,
+    'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+    0,
+    false,
+  );
+  assert.equal(page.selectFields[0].triggersPostBack, true);
+  assert.equal(page.selectFields[0].postBackTarget, 'ctl00$ddlVillage');
+  assert.equal(page.selectFields[0].postBackArgument, 'argV');
+
+  assert.equal(page.radioGroups.length, 1);
+  assert.equal(page.radioGroups[0].label, 'Search By');
+  assert.deepEqual(
+    page.radioGroups[0].options.map((o) => o.label),
+    ['By Owner Name', 'By Khewat', 'By Khasra', 'By Date of Mutation'],
+  );
+  assert.equal(page.radioGroups[0].selectedValue, 'owner');
+  assert.equal(page.radioGroups[0].options[0].triggersPostBack, true);
+  assert.equal(page.radioGroups[0].options[0].postBackTarget, 'ctl00$rblSelect$0');
+  assert.equal(page.radioGroups[0].options[0].postBackArgument, 'm0');
+  assert.ok(page.submitButtons.some((b) => b.isPostBackLink && b.label === 'Search by Owner'));
+});
+
