@@ -1,15 +1,28 @@
 import { useRef, useState } from 'react';
 import {
-  Activity,
   AlertCircle,
+  ArrowLeftRight,
+  Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
+  FileText,
   FileUp,
+  FolderOpen,
   Globe,
+  Landmark,
+  Layers,
+  MapPin,
   RefreshCw,
+  Scale,
+  Search,
+  Shield,
   ShieldCheck,
+  Sprout,
   Timer,
   Trash2,
   Zap,
@@ -150,6 +163,7 @@ export function LiveLookupScreen({
   });
   const tableFilter = filterState.scope === filterScopeKey ? filterState.text : '';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [sessionDetailsOpen, setSessionDetailsOpen] = useState(false);
 
   const isSnapshotMode =
     resilience?.source === 'stale_cache' || resilience?.source === 'browser_cache';
@@ -157,48 +171,163 @@ export function LiveLookupScreen({
   const nonCaptchaTextFields = page?.textFields.filter((f) => !f.isCaptchaField) ?? [];
   const captchaFields = page?.textFields.filter((f) => f.isCaptchaField) ?? [];
   const triggerFilePicker = () => fileInputRef.current?.click();
-  const modeOptions: Array<{ id: FetchMode; label: string; desc: string }> = [
-    { id: 'official_portal', label: strings.fetchModeOfficial, desc: strings.fetchModeOfficialDesc },
-    { id: 'browser_assisted', label: strings.fetchModeAssisted, desc: strings.fetchModeAssistedDesc },
-    { id: 'backend_integration', label: strings.fetchModeBackend, desc: strings.fetchModeBackendDesc },
+  const modeOptions: Array<{ id: FetchMode; shortLabel: string; label: string; desc: string }> = [
+    { id: 'official_portal', shortLabel: 'Official Portal', label: strings.fetchModeOfficial, desc: strings.fetchModeOfficialDesc },
+    { id: 'browser_assisted', shortLabel: 'Local Import', label: strings.fetchModeAssisted, desc: strings.fetchModeAssistedDesc },
+    { id: 'backend_integration', shortLabel: 'Backend Fetch', label: strings.fetchModeBackend, desc: strings.fetchModeBackendDesc },
   ];
+
+  // Truthful unified connection state (never show Connected unless confirmed live without errors)
+  const connStatus: {
+    tone: 'connected' | 'pending' | 'error' | 'neutral';
+    badge: string;
+    headline: string;
+    explanation: string;
+  } = (() => {
+    if (isLoading || isPostingBack) {
+      return {
+        tone: 'pending',
+        badge: 'Connecting',
+        headline: isLoading ? strings.lookupLoadingPage : strings.lookupPostBackProgress,
+        explanation: page?.pageTitle || 'Communicating with jamabandi.nic.in…',
+      };
+    }
+    if (errorMessage) {
+      return {
+        tone: 'error',
+        badge: 'Unavailable',
+        headline: isSnapshotMode
+          ? 'Showing cached data — portal unreachable'
+          : 'Could not reach Jamabandi portal',
+        explanation: errorMessage,
+      };
+    }
+    if (isSnapshotMode) {
+      return {
+        tone: 'neutral',
+        badge: 'Cached',
+        headline: page?.pageTitle || 'Cached snapshot',
+        explanation: 'Reconnect to jamabandi.nic.in for live options and CAPTCHA.',
+      };
+    }
+    if (page && tokenState.hasActiveSessionCookie) {
+      return {
+        tone: 'connected',
+        badge: 'Connected',
+        headline: page.pageTitle || 'Connected to Jamabandi Portal',
+        explanation: 'Live official session active on jamabandi.nic.in.',
+      };
+    }
+    return {
+      tone: 'neutral',
+      badge: 'Not checked',
+      headline: page?.pageTitle || 'Jamabandi Portal',
+      explanation: 'Open or refresh to verify live connection with jamabandi.nic.in.',
+    };
+  })();
+
+  const toneBadgeClasses =
+    connStatus.tone === 'connected'
+      ? 'border-[#35C98A]/45 bg-[#35C98A]/15 text-[#157A52] dark:text-[#35C98A]'
+      : connStatus.tone === 'pending'
+        ? 'border-[#F2B84B]/45 bg-[#F2B84B]/15 text-[#9A6500] dark:text-[#F2B84B]'
+        : connStatus.tone === 'error'
+          ? 'border-[#F16B70]/45 bg-[#F16B70]/15 text-[#B3261E] dark:text-[#F16B70]'
+          : 'border-[var(--color-outline)] bg-[var(--color-surface-variant)] text-[var(--color-on-surface-variant)]';
+
+  const toneDotClasses =
+    connStatus.tone === 'connected'
+      ? 'bg-[#157A52] dark:bg-[#35C98A]'
+      : connStatus.tone === 'pending'
+        ? 'bg-[#9A6500] dark:bg-[#F2B84B]'
+        : connStatus.tone === 'error'
+          ? 'bg-[#B3261E] dark:bg-[#F16B70]'
+          : 'bg-[var(--color-on-surface-variant)]';
+
+  const getModuleIcon = (id: PortalSectionId) => {
+    switch (id) {
+      case 'nakal':
+        return FileText;
+      case 'nakal_verify':
+        return CheckCircle2;
+      case 'girdawari':
+        return Sprout;
+      case 'mutation':
+        return ArrowLeftRight;
+      case 'court_cases':
+        return Scale;
+      case 'deed':
+        return FolderOpen;
+      case 'appointment_slots':
+        return Calendar;
+      case 'collector_rates':
+        return Landmark;
+      default:
+        return FileText;
+    }
+  };
 
   return (
     <div
-      className={`mx-auto space-y-5 px-4 py-6 pb-24 md:pb-10 ${
+      className={`mx-auto space-y-4 px-4 py-5 pb-24 md:pb-10 ${
         wideTableView ? 'max-w-7xl' : 'max-w-4xl'
       }`}
     >
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-[var(--color-primary)]">
-            {strings.lookupTitle}
-          </h1>
-          <p className="text-sm text-[var(--color-on-surface-variant)]">{strings.lookupSubtitle}</p>
-        </div>
+      {/* Compact Hero Header Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#20C7C2]/30 bg-gradient-to-r from-[#0E3462] via-[#0D2849] to-[#0B4457] p-4 shadow-md sm:p-5">
+        {/* Subtle Haryana civic outline accent */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 120 96"
+          className="pointer-events-none absolute right-2 top-1/2 hidden h-24 w-28 -translate-y-1/2 opacity-30 sm:block"
+        >
+          <path
+            d="M48 8 L72 14 L84 30 L96 46 L88 68 L70 86 L48 78 L26 64 L18 42 L34 24 Z"
+            fill="rgba(32,199,194,0.12)"
+            stroke="#20C7C2"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <line x1="34" y1="36" x2="84" y2="42" stroke="#20C7C2" strokeOpacity="0.45" strokeWidth="1" />
+          <line x1="54" y1="18" x2="66" y2="76" stroke="#20C7C2" strokeOpacity="0.45" strokeWidth="1" />
+        </svg>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            data-testid="lookup-reload-btn"
-            onClick={onReloadPage}
-            disabled={isLoading}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>{strings.retryConnection}</span>
-          </button>
-          {page && (
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[#20C7C2]/70 bg-[#20C7C2]/20 text-white">
+              <Zap className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display truncate text-xl font-bold text-white sm:text-2xl">
+                {strings.lookupTitle}
+              </h1>
+              <p className="line-clamp-2 text-xs leading-snug text-[#D0E3F7] sm:text-sm">
+                {strings.lookupSubtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onOpenInWebPortal(page.currentUrl, sectionId)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+              data-testid="lookup-reload-btn"
+              onClick={onReloadPage}
+              disabled={isLoading}
+              aria-label={strings.retryConnection}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/15 disabled:opacity-50"
             >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>{strings.lookupOpenWebViewCta}</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>{strings.retryConnection}</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => onOpenInWebPortal(page?.currentUrl || targetUrl, sectionId)}
+              aria-label={strings.lookupOpenWebViewCta}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#20C7C2]/40 bg-white/10 text-[#20C7C2] transition-colors hover:bg-white/15"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -216,11 +345,11 @@ export function LiveLookupScreen({
         }}
       />
 
-      {/* 3 Fetch Modes Selector (Mode A / Mode B / Mode C) */}
+      {/* 3 Fetch Modes Segmented Bar */}
       <div
         role="group"
         aria-label="Fetch mode"
-        className="grid gap-2.5 sm:grid-cols-3"
+        className="grid grid-cols-3 gap-2"
       >
         {modeOptions.map((opt) => {
           const active = opt.id === fetchMode;
@@ -229,27 +358,24 @@ export function LiveLookupScreen({
               ? Globe
               : opt.id === 'browser_assisted'
                 ? FileUp
-                : Activity;
+                : Layers;
           return (
             <button
               key={opt.id}
               type="button"
               data-testid={`fetch-mode-${opt.id}`}
               aria-pressed={active}
+              title={opt.desc}
               onClick={() => onSelectFetchMode(opt.id)}
-              className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors ${
+              className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-center text-[11px] font-semibold leading-tight transition-colors sm:min-h-[48px] sm:flex-row sm:gap-1.5 sm:text-xs ${
                 active
-                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)]/65 text-[var(--color-on-primary-container)]'
-                  : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+                  ? 'bg-[#20C7C2] text-[#042026] shadow-sm'
+                  : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
               }`}
             >
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold">
-                <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
-                <span>{opt.label}</span>
-              </span>
-              <span className="text-[11px] leading-snug text-[var(--color-on-surface-variant)]">
-                {opt.desc}
-              </span>
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">{opt.shortLabel}</span>
+              <span className="hidden sm:inline">{opt.label}</span>
             </button>
           );
         })}
@@ -427,49 +553,40 @@ export function LiveLookupScreen({
         </section>
       )}
 
-      {/* Module Selector Strip */}
-      <div className="space-y-2">
-        <p className="text-xs font-semibold text-[var(--color-on-surface-variant)]">
-          {strings.lookupSwitchServiceHint}
-        </p>
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible">
+      {/* Horizontal Module Selector Icon Tiles */}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-on-surface)]">
+          <MapPin className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+          <span>{strings.lookupSwitchServiceHint}</span>
+        </div>
+        <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1">
           {nativeModules.map((mod) => {
             const label = strings.services[mod.id as Exclude<PortalSectionId, 'home'>].title;
             const active = mod.id === sectionId;
+            const ModIcon = getModuleIcon(mod.id);
             return (
               <button
                 key={mod.id}
                 type="button"
                 data-testid={`lookup-module-${mod.id}`}
                 onClick={() => onSelectModule(mod.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`flex min-h-[82px] w-[96px] shrink-0 flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2.5 text-center transition-colors ${
                   active
-                    ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                    : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
+                    ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)]/80 text-[var(--color-on-surface)] shadow-sm'
+                    : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface-variant)]'
                 }`}
               >
-                {mod.isHighestPriority && <Zap className="h-3.5 w-3.5 shrink-0" />}
-                <span>{label}</span>
+                <ModIcon
+                  className={`h-5 w-5 shrink-0 ${active ? 'text-[var(--color-primary)]' : ''}`}
+                  aria-hidden="true"
+                />
+                <span className={`line-clamp-2 text-[11px] leading-tight ${active ? 'font-bold' : 'font-medium'}`}>
+                  {label}
+                </span>
               </button>
             );
           })}
         </div>
-        {(() => {
-          const activeMod = PORTAL_MODULES.find((m) => m.id === sectionId);
-          if (!activeMod) return null;
-          return (
-            <p
-              data-testid="active-module-capability"
-              className="text-[11px] leading-snug text-[var(--color-on-surface-variant)]"
-            >
-              <span className="font-mono font-semibold text-[var(--color-primary)]">
-                {activeMod.capabilityStatus}
-              </span>
-              {activeMod.requiresCaptcha ? ' · manual CAPTCHA' : ''}
-              {activeMod.statusNote ? ` — ${activeMod.statusNote}` : ''}
-            </p>
-          );
-        })()}
       </div>
 
       {/* Plot Preset Quick Fill Strip */}
@@ -497,70 +614,108 @@ export function LiveLookupScreen({
         </div>
       )}
 
-      {/* Session Token & Sync Timer Card */}
-      <div className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-primary-container)]/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-on-primary-container)]" />
-            <div>
-              <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[var(--color-on-primary-container)]">
-                <span>{page?.pageTitle || strings.lookupLiveBadge}</span>
+      {/* Single Unified Truthful Connection Status Card */}
+      <section
+        data-testid="lookup-connection-status-card"
+        className="space-y-3 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Shield className="h-4 w-4 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-[var(--color-on-surface)]">
+              Portal connection
+            </h2>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${toneBadgeClasses}`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${toneDotClasses}`} aria-hidden="true" />
+            <span>{connStatus.badge}</span>
+          </span>
+        </div>
+
+        <div className="space-y-0.5">
+          <p className="text-sm font-semibold text-[var(--color-on-surface)]">
+            {connStatus.headline}
+          </p>
+          <p className="text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+            {connStatus.explanation}
+          </p>
+        </div>
+
+        {/* Collapsible safe Session Details row (no raw cookies or secrets) */}
+        <div className="overflow-hidden rounded-xl bg-[var(--color-surface-variant)]/60">
+          <button
+            type="button"
+            aria-expanded={sessionDetailsOpen}
+            onClick={() => setSessionDetailsOpen((prev) => !prev)}
+            className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]"
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                Session details ·{' '}
+                {tokenState.hasActiveSessionCookie && !errorMessage
+                  ? strings.sessionCookieActiveLabel
+                  : strings.sessionCookieNoneLabel}
+              </span>
+            </span>
+            {sessionDetailsOpen ? (
+              <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+
+          {sessionDetailsOpen && (
+            <div className="space-y-2.5 border-t border-[var(--color-outline-variant)] px-3 py-2.5">
+              <div className="tabular-nums flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--color-on-surface-variant)]">
                 {sectionId === 'nakal' && (
-                  <span
-                    data-testid="lookup-priority-badge"
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--color-on-primary-container)]/25 bg-[var(--color-surface)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-primary)]"
-                  >
-                    <Zap className="h-3 w-3" />
-                    <span>{strings.priorityFastestBadge}</span>
+                  <span data-testid="lookup-priority-badge" className="font-semibold text-[var(--color-primary)]">
+                    {strings.priorityFastestBadge}
                   </span>
                 )}
-              </div>
-              <div className="tabular-nums mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-on-primary-container)]/90">
-                <span>
-                  {tokenState.hasActiveSessionCookie
-                    ? strings.sessionCookieActiveLabel
-                    : strings.sessionCookieNoneLabel}
-                </span>
-                {page && page.fetchDurationMs > 0 && <span>{(page.fetchDurationMs / 1000).toFixed(2)}s</span>}
+                {page && page.fetchDurationMs > 0 && (
+                  <span>{(page.fetchDurationMs / 1000).toFixed(2)}s</span>
+                )}
                 <button
                   type="button"
                   data-testid="lookup-timer-badge"
                   onClick={onOpenTimerSettings}
                   className="inline-flex items-center gap-1 font-semibold underline decoration-dotted underline-offset-2 hover:opacity-80"
                 >
-                  <Timer className="h-3.5 w-3.5" />
+                  <Timer className="h-3 w-3" />
                   {syncTokenTimerSeconds > 0 && syncTokenRemainingSeconds !== null
                     ? `${strings.syncTokenTimerNextPrefix}: ${formatCountdownMmSs(syncTokenRemainingSeconds)}`
                     : `${strings.syncTokenTimerTitle}: ${strings.syncTokenTimerOff}`}
                 </button>
               </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="lookup-resync-api-btn"
+                  onClick={onResyncApi}
+                  disabled={isLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                  <span>{strings.resyncApiAction}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="lookup-reset-token-btn"
+                  onClick={onResetSessionToken}
+                  disabled={isLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>{strings.resetSessionTokenAction}</span>
+                </button>
+              </div>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="lookup-resync-api-btn"
-              onClick={onResyncApi}
-              disabled={isLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>{strings.resyncApiAction}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="lookup-reset-token-btn"
-              onClick={onResetSessionToken}
-              disabled={isLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-on-primary-container)]/30 bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] hover:opacity-95 disabled:opacity-50"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{strings.resetSessionTokenAction}</span>
-            </button>
-          </div>
+          )}
         </div>
-      </div>
+      </section>
 
       {/* Traffic Resilience & Auto-Retry Queue Status */}
       <ResilienceBanner
@@ -1006,11 +1161,12 @@ export function LiveLookupScreen({
                   </div>
                 )}
 
-                {/* Submit Buttons */}
-                {page.submitButtons.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    {page.submitButtons.map((btn, idx) => {
-                      const lowerLbl = btn.label.toLowerCase();
+                {/* Primary Action Hierarchy */}
+                {page.submitButtons.length > 0 ? (
+                  <div className="space-y-2.5 pt-1">
+                    {(() => {
+                      const primaryBtn = page.submitButtons[0];
+                      const lowerLbl = primaryBtn.label.toLowerCase();
                       const isResetAction =
                         lowerLbl.includes('reset') ||
                         lowerLbl.includes('clear') ||
@@ -1019,30 +1175,53 @@ export function LiveLookupScreen({
                       const isDisabled =
                         isPostingBack ||
                         isSnapshotMode ||
-                        (!isResetAction && idx === 0 && requireCaptchaBeforeSubmit);
+                        (!isResetAction && requireCaptchaBeforeSubmit);
                       return (
                         <button
-                          key={`${btn.name}-${btn.label}-${idx}`}
                           type="button"
-                          data-testid={`lookup-submit-${idx}`}
+                          data-testid="lookup-submit-0"
                           disabled={isDisabled}
-                          onClick={() => onSubmitForm(btn)}
-                          className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition-opacity disabled:opacity-50 ${
-                            idx === 0
-                              ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:opacity-95'
-                              : 'border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]'
-                          }`}
+                          onClick={() => onSubmitForm(primaryBtn)}
+                          className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#20C7C2] to-[#2878E5] px-5 py-3 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-95 disabled:bg-none disabled:bg-[var(--color-surface-variant)] disabled:text-[var(--color-on-surface-variant)] disabled:opacity-70"
                         >
-                          {btn.label}
+                          <Search className="h-4 w-4" aria-hidden="true" />
+                          <span>{primaryBtn.label}</span>
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
                         </button>
                       );
-                    })}
+                    })()}
+                    {page.submitButtons.length > 1 && (
+                      <div className="flex flex-wrap gap-2">
+                        {page.submitButtons.slice(1).map((btn, idx) => (
+                          <button
+                            key={`${btn.name}-${btn.label}-${idx + 1}`}
+                            type="button"
+                            data-testid={`lookup-submit-${idx + 1}`}
+                            disabled={isPostingBack || isSnapshotMode}
+                            onClick={() => onSubmitForm(btn)}
+                            className="min-h-[44px] rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-4 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+                          >
+                            {btn.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {isSnapshotMode && (
-                      <span className="text-xs font-medium text-[var(--color-secondary)]">
+                      <p className="text-xs font-medium text-[var(--color-secondary)]">
                         {strings.resilienceSnapshotBadge}
-                      </span>
+                      </p>
                     )}
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInWebPortal(targetUrl, sectionId)}
+                    className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#20C7C2] to-[#2878E5] px-5 py-3 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-95"
+                  >
+                    <Globe className="h-4 w-4" aria-hidden="true" />
+                    <span>{strings.lookupOpenWebViewCta}</span>
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 )}
               </>
             );
