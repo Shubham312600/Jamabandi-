@@ -21,6 +21,7 @@ import com.example.data.portal.FormSelectField
 import com.example.data.portal.FormSubmitButton
 import com.example.data.portal.ImportedDocumentResult
 import com.example.data.portal.NativePortalPage
+import com.example.data.portal.ParsedActionLink
 import com.example.data.portal.ParsedResultTable
 import com.example.data.portal.PortalDiagnosticsReport
 import com.example.data.portal.PortalErrorCode
@@ -588,7 +589,7 @@ class JamabandiViewModel(
                     sectionId = current.section.id,
                     selectFields = page.selectFields,
                     selectedValues = updatedSelects,
-                    preferCacheWhenLarger = true
+                    preferCacheWhenLarger = false
                 )
             }.getOrDefault(page.selectFields to 0)
 
@@ -607,12 +608,21 @@ class JamabandiViewModel(
             if (field.triggersPostBack) {
                 val latestState = _nativeLookupState.value
                 val latestPage = latestState.page ?: page
+                // Do not send a doomed ASP.NET postback when showing offline cached bootstrap without __VIEWSTATE
+                if (latestPage.hiddenFields.isEmpty()) {
+                    openNativeLookup(
+                        section = current.section,
+                        explicitUrl = sanitizeModuleUrl(current.section, current.targetUrl),
+                        forceFresh = true
+                    )
+                    return@launch
+                }
                 _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
                 try {
                     val result = AspNetPortalClient.submitPostBack(
                         page = latestPage,
-                        eventTarget = field.name,
-                        eventArgument = "",
+                        eventTarget = field.postBackTarget.ifBlank { field.name },
+                        eventArgument = field.postBackArgument,
                         selectValues = updatedSelects,
                         radioValues = latestState.radioValues,
                         textValues = latestState.textValues,
@@ -683,6 +693,36 @@ class JamabandiViewModel(
                     radioValues = current.radioValues,
                     textValues = current.textValues,
                     submitButton = button,
+                    fetchCaptchaImage = true,
+                    sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                )
+                applyPostBackResult(result, previousPage = page)
+            } catch (ce: CancellationException) {
+                _nativeLookupState.update { it.copy(isPostingBack = false) }
+                throw ce
+            }
+        }
+    }
+
+    fun submitNativeActionLink(link: ParsedActionLink, onOpenUrl: (String, PortalSection) -> Unit) {
+        val current = _nativeLookupState.value
+        val page = current.page
+        if (!link.isPostBack || page == null) {
+            onOpenUrl(link.url, current.section)
+            return
+        }
+        activeLookupJob?.cancel()
+        activeLookupJob = viewModelScope.launch {
+            _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
+            try {
+                val result = AspNetPortalClient.submitPostBack(
+                    page = page,
+                    eventTarget = link.postBackTarget,
+                    eventArgument = link.postBackArgument,
+                    selectValues = current.selectValues,
+                    radioValues = current.radioValues,
+                    textValues = current.textValues,
+                    submitButton = null,
                     fetchCaptchaImage = true,
                     sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                 )
@@ -930,6 +970,11 @@ class JamabandiViewModel(
             },
             onFailure = { err ->
                 val (code, stage) = AspNetPortalClient.classifyPortalError(err)
+                syncCaptchaTokenState(
+                    captchaState = if (code == PortalErrorCode.SESSION_EXPIRED) CaptchaState.EXPIRED else CaptchaState.UNKNOWN,
+                    challengePresent = false,
+                    incrementCount = false
+                )
                 val prev = _nativeLookupState.value
                 _nativeLookupState.value = prev.copy(
                     section = section,
@@ -1013,12 +1058,21 @@ class JamabandiViewModel(
                     incrementCount = rawUpdated.captchaImageBytes != null
                 )
 
+                val resolvedSelects = finalPage.selectFields.associate { field ->
+                    val serverChosen = serverSelects[field.name].orEmpty()
+                    val finalVal = when {
+                        serverChosen.isNotBlank() && field.options.any { it.value == serverChosen } -> serverChosen
+                        else -> field.selectedValue
+                    }
+                    field.name to finalVal
+                }
+
                 _nativeLookupState.update { prev ->
                     prev.copy(
                         isLoading = false,
                         isPostingBack = false,
                         page = finalPage,
-                        selectValues = finalPage.selectFields.associate { it.name to it.selectedValue },
+                        selectValues = resolvedSelects,
                         radioValues = finalPage.radioGroups.associate { it.name to it.selectedValue },
                         textValues = finalPage.textFields.associate { field ->
                             val existing = if (field.isCaptchaField && captchaRejected) "" else prev.textValues[field.name]
@@ -1045,6 +1099,11 @@ class JamabandiViewModel(
             },
             onFailure = { err ->
                 val (code, stage) = AspNetPortalClient.classifyPortalError(err)
+                syncCaptchaTokenState(
+                    captchaState = if (code == PortalErrorCode.SESSION_EXPIRED) CaptchaState.EXPIRED else CaptchaState.UNKNOWN,
+                    challengePresent = false,
+                    incrementCount = false
+                )
                 _nativeLookupState.update { prev ->
                     prev.copy(
                         isLoading = false,
@@ -1072,7 +1131,9 @@ class JamabandiViewModel(
             PortalErrorCode.HTTP_RATE_LIMITED -> "The portal rate-limited requests (HTTP 429). Wait before retrying."
             PortalErrorCode.HTTP_SERVER_ERROR -> "The government portal returned a server error (HTTP 5xx)."
             PortalErrorCode.REDIRECT_REJECTED -> "Portal redirect was rejected because it looped or targeted an unapproved host."
-            PortalErrorCode.SESSION_EXPIRED -> "Your portal session expired or returned an error page. Tap Reset Session to start fresh."
+            PortalErrorCode.SESSION_EXPIRED -> raw.ifBlank {
+                "Your portal session expired or returned an error page. Tap Reset Session or Open Official Portal."
+            }
             PortalErrorCode.CAPTCHA_REQUIRED -> "CAPTCHA verification is required by jamabandi.nic.in before proceeding."
             PortalErrorCode.CAPTCHA_REJECTED -> "The portal rejected the CAPTCHA entry. Refresh the image and enter the new code."
             PortalErrorCode.PORTAL_MAINTENANCE -> "The official portal appears to be temporarily undergoing maintenance."

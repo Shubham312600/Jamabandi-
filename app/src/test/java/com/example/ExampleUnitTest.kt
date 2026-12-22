@@ -289,4 +289,83 @@ class ExampleUnitTest {
         assertFalse(com.example.ui.components.resolvePanelSwipeKeepOpen(progress = 0.90f, velocityPxPerSec = -500f))
         assertFalse(com.example.ui.components.resolvePanelSwipeKeepOpen(progress = 0.60f, velocityPxPerSec = 0f))
     }
+
+    @Test
+    fun parseDocumentToPage_extractsPostBackTargetAndNakalLinks() {
+        val html = """
+            <html>
+              <head><title>Jamabandi Nakal</title></head>
+              <body>
+                <form id="aspnetForm" method="post" action="NakalRecord.aspx">
+                  <input type="hidden" name="__VIEWSTATE" value="abc123" />
+                  <select name="ctl00${'$'}ContentPlaceHolder1${'$'}ddlDistrict" onchange="javascript:setTimeout(&quot;__doPostBack('ctl00${'$'}ContentPlaceHolder1${'$'}ddlDistrict','')&quot;, 0)">
+                    <option value="-1">--Select--</option>
+                    <option value="19" selected="selected">Palwal</option>
+                  </select>
+                  <table>
+                    <tr><th></th><th>Khewat</th><th>Khatoni</th></tr>
+                    <tr>
+                      <td><a href="javascript:void(0);" onclick="window.open('/land records/Nakal Report.aspx?khewat=2895','_blank');">Nakal</a></td>
+                      <td>2895</td>
+                      <td>2938</td>
+                    </tr>
+                    <tr>
+                      <td><a href="javascript:__doPostBack('ctl00${'$'}gvResults','Select${'$'}1')">Nakal PostBack</a></td>
+                      <td>2896</td>
+                      <td>2939</td>
+                    </tr>
+                  </table>
+                </form>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val doc = org.jsoup.Jsoup.parse(html, "https://jamabandi.nic.in/land%20records/NakalRecord.aspx")
+        val page = AspNetPortalClient.parseDocumentToPage(
+            doc = doc,
+            currentUrl = "https://jamabandi.nic.in/land%20records/NakalRecord.aspx",
+            fetchCaptchaImage = false
+        )
+
+        val select = page.selectFields.first()
+        assertTrue(select.triggersPostBack)
+        assertEquals("ctl00\$ContentPlaceHolder1\$ddlDistrict", select.postBackTarget)
+        assertEquals("", select.postBackArgument)
+
+        val rowLinks = page.tables.first().rowLinks
+        assertEquals(2, rowLinks.size)
+        assertEquals(
+            "https://jamabandi.nic.in/land%20records/Nakal%20Report.aspx?khewat=2895",
+            rowLinks[0].url
+        )
+        assertFalse(rowLinks[0].isPostBack)
+
+        assertTrue(rowLinks[1].isPostBack)
+        assertEquals("ctl00\$gvResults", rowLinks[1].postBackTarget)
+        assertEquals("Select\$1", rowLinks[1].postBackArgument)
+    }
+
+    @Test
+    fun isPortalErrorPage_acceptsWideNakalForm10ReportWithoutControls() {
+        val nakalReportHtml = """
+            <html>
+              <head><title>Jamabandi Nakal</title></head>
+              <body>
+                <h2>जमाबंदी नकल</h2>
+                <p>पटवारी कानूनगो फॉर्म न. 10</p>
+                <table>
+                  <tr><th>खेवट</th><th>खतौनी</th><th>खसरा</th><th>रकबा</th></tr>
+                  <tr><td>2896</td><td>2939</td><td>1//17/1</td><td>5-1 चाही</td></tr>
+                </table>
+              </body>
+            </html>
+        """.trimIndent()
+        val doc = org.jsoup.Jsoup.parse(nakalReportHtml)
+        assertFalse(
+            AspNetPortalClient.isPortalErrorPage(
+                doc,
+                "https://jamabandi.nic.in/land%20records/Nakal%20Report.aspx"
+            )
+        )
+    }
 }

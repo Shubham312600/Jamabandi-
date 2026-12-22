@@ -18,7 +18,9 @@ data class FormSelectField(
     val label: String,
     val options: List<SelectOption>,
     val selectedValue: String,
-    val triggersPostBack: Boolean
+    val triggersPostBack: Boolean,
+    val postBackTarget: String = "",
+    val postBackArgument: String = ""
 )
 
 data class FormRadioOption(
@@ -56,7 +58,10 @@ data class FormSubmitButton(
 
 data class ParsedActionLink(
     val label: String,
-    val url: String
+    val url: String,
+    val isPostBack: Boolean = false,
+    val postBackTarget: String = "",
+    val postBackArgument: String = ""
 )
 
 data class ParsedResultTable(

@@ -85,6 +85,7 @@ import com.example.data.portal.FormRadioGroup
 import com.example.data.portal.FormRadioOption
 import com.example.data.portal.FormSelectField
 import com.example.data.portal.FormSubmitButton
+import com.example.data.portal.ParsedActionLink
 import com.example.data.portal.ParsedResultTable
 import com.example.data.portal.PortalSection
 import com.example.data.portal.SelectOption
@@ -116,6 +117,7 @@ fun NativeLookupScreen(
     onSubmitForm: (FormSubmitButton) -> Unit,
     onExportPdf: () -> Unit,
     onOpenInWebView: (String, PortalSection) -> Unit,
+    onOpenActionLink: (ParsedActionLink) -> Unit,
     onSelectFetchMode: (FetchMode) -> Unit,
     onRunDiagnostics: () -> Unit,
     onImportDocument: (fileName: String, content: String, sizeBytes: Long) -> Unit,
@@ -394,7 +396,7 @@ fun NativeLookupScreen(
                                     doc.tables.forEach { tbl ->
                                         ParsedResultTableCard(
                                             table = tbl,
-                                            onOpenLink = { url -> onOpenInWebView(url, uiState.section) }
+                                            onOpenActionLink = onOpenActionLink
                                         )
                                     }
                                 } else {
@@ -774,26 +776,32 @@ fun NativeLookupScreen(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = uiState.errorMessage ?: page.serverNotice.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f)
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 if (!uiState.errorMessage.isNullOrBlank()) {
-                                    Row {
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         TextButton(onClick = onResyncApi) {
                                             Text(strings.resyncApiAction)
                                         }
                                         TextButton(onClick = onReloadPage) {
                                             Text(strings.retryConnection)
+                                        }
+                                        TextButton(
+                                            onClick = { onOpenInWebView(uiState.targetUrl, uiState.section) }
+                                        ) {
+                                            Text(strings.lookupOpenWebViewCta)
                                         }
                                     }
                                 }
@@ -1101,7 +1109,7 @@ fun NativeLookupScreen(
                     items(page.tables) { table ->
                         ParsedResultTableCard(
                             table = table,
-                            onOpenLink = { url -> onOpenInWebView(url, uiState.section) }
+                            onOpenActionLink = onOpenActionLink
                         )
                     }
                 } else {
@@ -1150,7 +1158,7 @@ fun NativeLookupScreen(
                             ) {
                                 page.actionLinks.forEach { link ->
                                     AssistChip(
-                                        onClick = { onOpenInWebView(link.url, uiState.section) },
+                                        onClick = { onOpenActionLink(link) },
                                         label = { Text(link.label) },
                                         leadingIcon = {
                                             Icon(
@@ -1175,7 +1183,7 @@ fun NativeLookupScreen(
 @Composable
 private fun ParsedResultTableCard(
     table: ParsedResultTable,
-    onOpenLink: (String) -> Unit
+    onOpenActionLink: (ParsedActionLink) -> Unit
 ) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -1267,7 +1275,7 @@ private fun ParsedResultTableCard(
                 ) {
                     table.rowLinks.forEach { link ->
                         AssistChip(
-                            onClick = { onOpenLink(link.url) },
+                            onClick = { onOpenActionLink(link) },
                             label = { Text(link.label) },
                             leadingIcon = {
                                 Icon(

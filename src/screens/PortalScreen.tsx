@@ -363,7 +363,7 @@ export function PortalScreen({
             data-testid="portal-embed-iframe"
             title="Jamabandi Haryana Official Website"
             src={frameSrc}
-            sandbox="allow-forms allow-scripts allow-popups allow-downloads"
+            sandbox="allow-forms allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"
             onLoad={() => setLoadedKey(frameKey)}
             onError={() => setLoadedKey(frameKey)}
             className="block h-[calc(100vh-230px)] min-h-[560px] w-full border-0"

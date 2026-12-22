@@ -112,6 +112,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     var activePdfRecord by remember { mutableStateOf<SavedRecordEntity?>(null) }
     var lastLoadedRequestId by remember { mutableLongStateOf(0L) }
     var reloadNonce by remember { mutableLongStateOf(0L) }
+    var popupCloseNonce by remember { mutableLongStateOf(0L) }
     var browserState by remember { mutableStateOf(PortalBrowserSnapshot()) }
 
     val portalWebView = remember {
@@ -126,13 +127,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             val webViewRef = this
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
-                setAcceptThirdPartyCookies(webViewRef, true)
+                setAcceptThirdPartyCookies(webViewRef, false)
             }
             setBackgroundColor(AndroidColor.WHITE)
             settings.apply {
                 javaScriptEnabled = true
                 javaScriptCanOpenWindowsAutomatically = true
-                setSupportMultipleWindows(false)
+                setSupportMultipleWindows(true)
                 domStorageEnabled = true
                 databaseEnabled = true
                 cacheMode = WebSettings.LOAD_NO_CACHE
@@ -150,6 +151,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             }
         }
     }
+    var activePortalWebView by remember { mutableStateOf(portalWebView) }
 
     DisposableEffect(portalWebView) {
         onDispose {
@@ -194,7 +196,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         viewModel.resetSessionAndCaptchaToken(strings.sessionTokenResetToast) {
             portalWebView.post {
                 CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(portalWebView, true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(portalWebView, false)
                 portalWebView.loadUrl(targetUrl)
             }
         }
@@ -238,7 +240,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     }
                 }
                 DrawerAction.PRINT -> {
-                    if (browserState.hasLoadError || portalWebView.url.isNullOrBlank()) {
+                    if (browserState.hasLoadError || activePortalWebView.url.isNullOrBlank()) {
                         scope.launch {
                             snackbarHostState.showSnackbar(strings.portalPageNotReadyToast)
                         }
@@ -246,13 +248,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         navigateToRoute(ROUTE_PORTAL)
                         PortalPdfEngine.printLiveWebView(
                             context = context,
-                            webView = portalWebView,
+                            webView = activePortalWebView,
                             jobName = browserState.pageTitle.ifBlank { strings.headerTitle }
                         )
                     }
                 }
                 DrawerAction.PDF -> {
-                    if (browserState.hasLoadError || portalWebView.url.isNullOrBlank()) {
+                    if (browserState.hasLoadError || activePortalWebView.url.isNullOrBlank()) {
                         scope.launch {
                             snackbarHostState.showSnackbar(strings.portalPageNotReadyToast)
                         }
@@ -313,12 +315,14 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     ) {
         if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP) {
             navigateToRoute(ROUTE_PORTAL)
+        } else if (browserState.hasPopupOpen) {
+            popupCloseNonce = System.currentTimeMillis()
         } else if (portalWebView.canGoBack()) {
             portalWebView.goBack()
         }
     }
 
-    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || browserState.canGoBack
+    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || browserState.canGoBack || browserState.hasPopupOpen
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -345,6 +349,8 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     onBackClick = {
                         if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP) {
                             navigateToRoute(ROUTE_PORTAL)
+                        } else if (browserState.hasPopupOpen) {
+                            popupCloseNonce = System.currentTimeMillis()
                         } else if (portalWebView.canGoBack()) {
                             portalWebView.goBack()
                         }
@@ -391,8 +397,10 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         desktopViewport = desktopViewport,
                         isPortalVisible = currentRoute == ROUTE_PORTAL,
                         lastLoadedRequestId = lastLoadedRequestId,
+                        popupCloseNonce = popupCloseNonce,
                         onMarkRequestHandled = { lastLoadedRequestId = it },
                         onBrowserStateChanged = { browserState = it },
+                        onActiveWebViewChanged = { activePortalWebView = it },
                         onPortalDownload = { url, userAgent, contentDisposition, mimeType, section ->
                             viewModel.handlePortalFileDownload(
                                 context = context,
@@ -464,6 +472,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     navigateToRoute(ROUTE_PORTAL)
                                     viewModel.launchPortalSection(section, explicitUrl = url)
                                 },
+                                onOpenActionLink = { link ->
+                                    viewModel.submitNativeActionLink(link) { url, section ->
+                                        AspNetPortalClient.syncCookiesToWebView(url)
+                                        navigateToRoute(ROUTE_PORTAL)
+                                        viewModel.launchPortalSection(section, explicitUrl = url)
+                                    }
+                                },
                                 onSelectFetchMode = viewModel::selectFetchMode,
                                 onRunDiagnostics = viewModel::runDiagnostics,
                                 onImportDocument = viewModel::importLocalDocument,
@@ -527,7 +542,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     showSavePdfDialog = false
                     viewModel.captureCurrentPageToPdf(
                         context = context,
-                        webView = portalWebView,
+                        webView = activePortalWebView,
                         title = title,
                         recordType = type,
                         district = district,

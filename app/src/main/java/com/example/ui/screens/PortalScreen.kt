@@ -11,9 +11,12 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.http.SslError
 import android.os.Build
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -53,7 +56,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
@@ -61,6 +66,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -90,6 +96,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -105,8 +112,15 @@ data class PortalBrowserSnapshot(
     val canGoBack: Boolean = false,
     val isLoading: Boolean = true,
     val hasLoadError: Boolean = false,
-    val hasSuccessfulLoad: Boolean = false
+    val hasSuccessfulLoad: Boolean = false,
+    val hasPopupOpen: Boolean = false
 )
+
+private sealed interface PortalJsDialog {
+    data class Alert(val message: String, val result: JsResult) : PortalJsDialog
+    data class Confirm(val message: String, val result: JsResult) : PortalJsDialog
+    data class Prompt(val message: String, val defaultValue: String, val result: JsPromptResult) : PortalJsDialog
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -118,8 +132,10 @@ fun PortalScreen(
     desktopViewport: Boolean,
     isPortalVisible: Boolean,
     lastLoadedRequestId: Long,
+    popupCloseNonce: Long,
     onMarkRequestHandled: (Long) -> Unit,
     onBrowserStateChanged: (PortalBrowserSnapshot) -> Unit,
+    onActiveWebViewChanged: (WebView) -> Unit,
     onPortalDownload: (
         url: String,
         userAgent: String,
@@ -144,15 +160,79 @@ fun PortalScreen(
     var isDeviceOnline by remember { mutableStateOf(isNetworkCurrentlyAvailable(context)) }
     var viewAttached by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentUrl, pageTitle, canGoBack, isLoading, hasLoadError, hasSuccessfulLoad) {
+    var popupWebView by remember { mutableStateOf<WebView?>(null) }
+    var popupUrl by remember { mutableStateOf("") }
+    var popupTitle by remember { mutableStateOf("Nakal Report") }
+    var popupProgress by remember { mutableIntStateOf(0) }
+    var popupLoading by remember { mutableStateOf(false) }
+    var activeJsDialog by remember { mutableStateOf<PortalJsDialog?>(null) }
+
+    val closePopup: () -> Unit = {
+        val closing = popupWebView
+        popupWebView = null
+        popupUrl = ""
+        popupTitle = "Nakal Report"
+        popupProgress = 0
+        popupLoading = false
+        closing?.let { pv ->
+            runCatching {
+                pv.stopLoading()
+                (pv.parent as? ViewGroup)?.removeView(pv)
+                pv.destroy()
+            }
+        }
+        onActiveWebViewChanged(webView)
+    }
+
+    LaunchedEffect(popupCloseNonce) {
+        if (popupCloseNonce > 0L && popupWebView != null) {
+            val pv = popupWebView
+            if (pv != null && pv.canGoBack()) {
+                pv.goBack()
+            } else {
+                closePopup()
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeJsDialog?.let { dlg ->
+                runCatching {
+                    when (dlg) {
+                        is PortalJsDialog.Alert -> dlg.result.cancel()
+                        is PortalJsDialog.Confirm -> dlg.result.cancel()
+                        is PortalJsDialog.Prompt -> dlg.result.cancel()
+                    }
+                }
+            }
+            activeJsDialog = null
+            popupWebView?.let { pv ->
+                runCatching {
+                    pv.stopLoading()
+                    (pv.parent as? ViewGroup)?.removeView(pv)
+                    pv.destroy()
+                }
+            }
+            popupWebView = null
+        }
+    }
+
+    LaunchedEffect(popupWebView) {
+        onActiveWebViewChanged(popupWebView ?: webView)
+    }
+
+    LaunchedEffect(currentUrl, pageTitle, canGoBack, isLoading, hasLoadError, hasSuccessfulLoad, popupWebView, popupUrl, popupTitle, popupLoading) {
+        val activePopup = popupWebView
         onBrowserStateChanged(
             PortalBrowserSnapshot(
-                currentUrl = currentUrl,
-                pageTitle = pageTitle,
-                canGoBack = canGoBack,
-                isLoading = isLoading,
-                hasLoadError = hasLoadError,
-                hasSuccessfulLoad = hasSuccessfulLoad
+                currentUrl = if (activePopup != null && popupUrl.isNotBlank()) popupUrl else currentUrl,
+                pageTitle = if (activePopup != null && popupTitle.isNotBlank()) popupTitle else pageTitle,
+                canGoBack = canGoBack || activePopup != null,
+                isLoading = if (activePopup != null) popupLoading else isLoading,
+                hasLoadError = if (activePopup != null) false else hasLoadError,
+                hasSuccessfulLoad = hasSuccessfulLoad || activePopup != null,
+                hasPopupOpen = activePopup != null
             )
         )
     }
@@ -218,12 +298,15 @@ fun PortalScreen(
 
     LaunchedEffect(isPortalVisible) {
         webView.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
+        popupWebView?.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
         if (isPortalVisible) {
             webView.onResume()
+            popupWebView?.onResume()
             webView.resumeTimers()
             canGoBack = webView.canGoBack()
         } else {
             webView.onPause()
+            popupWebView?.onPause()
         }
     }
 
@@ -233,7 +316,8 @@ fun PortalScreen(
             useWideViewPort = desktopViewport
             loadWithOverviewMode = desktopViewport
             javaScriptCanOpenWindowsAutomatically = true
-            setSupportMultipleWindows(false)
+            setSupportMultipleWindows(true)
+            domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
             userAgentString = WebSettings.getDefaultUserAgent(context)
@@ -249,6 +333,7 @@ fun PortalScreen(
         if (!viewAttached) return@LaunchedEffect
         if (portalCommand.requestId != lastLoadedRequestId || webView.url == null) {
             onMarkRequestHandled(portalCommand.requestId)
+            closePopup()
             hasLoadError = false
             loadErrorDetail = null
             isLoading = true
@@ -268,27 +353,164 @@ fun PortalScreen(
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(webView, false)
         }
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val uri = request.url
-                val host = uri.host?.lowercase().orEmpty()
-                val scheme = uri.scheme?.lowercase().orEmpty()
-                if (scheme == "about" || scheme == "data" || scheme == "blob") {
+        fun handlePortalUrl(view: WebView, request: WebResourceRequest): Boolean {
+            val uri = request.url
+            val host = uri.host?.lowercase().orEmpty()
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            if (scheme == "about" || scheme == "data" || scheme == "blob") {
+                return false
+            }
+            if (scheme == "http" || scheme == "https") {
+                if (host.endsWith("jamabandi.nic.in") ||
+                    host.endsWith("nic.in") ||
+                    host.endsWith("haryana.gov.in")
+                ) {
                     return false
                 }
-                if (scheme == "http" || scheme == "https") {
-                    if (host.endsWith("jamabandi.nic.in") ||
-                        host.endsWith("nic.in") ||
-                        host.endsWith("haryana.gov.in")
-                    ) {
-                        return false
-                    }
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    }
-                    return true
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                 }
                 return true
+            }
+            return true
+        }
+
+        fun createPopupWebView(): WebView {
+            // Destroy any existing popup before creating a new one
+            popupWebView?.let { old ->
+                runCatching {
+                    old.stopLoading()
+                    (old.parent as? ViewGroup)?.removeView(old)
+                    old.destroy()
+                }
+            }
+            return WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(AndroidColor.WHITE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                }
+                val popupRef = this
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(popupRef, false)
+                }
+                settings.apply {
+                    javaScriptEnabled = true
+                    javaScriptCanOpenWindowsAutomatically = true
+                    setSupportMultipleWindows(true)
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    @Suppress("DEPRECATION")
+                    saveFormData = false
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                    setSupportZoom(true)
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    // Wide desktop-fit viewport so wide Nakal (Form No. 10) tables fit & zoom smoothly
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    userAgentString = WebSettings.getDefaultUserAgent(context)
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        return handlePortalUrl(view, request)
+                    }
+
+                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                        popupLoading = true
+                        if (!url.isNullOrBlank() && url != "about:blank") {
+                            popupUrl = url
+                        }
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        popupLoading = false
+                        popupProgress = 100
+                        if (!url.isNullOrBlank() && url != "about:blank") {
+                            popupUrl = url
+                        }
+                        popupTitle = view.title?.takeIf { it.isNotBlank() && it != "about:blank" } ?: "Nakal Report"
+                        runCatching { CookieManager.getInstance().flush() }
+                    }
+
+                    override fun onReceivedSslError(
+                        view: WebView?,
+                        handler: SslErrorHandler?,
+                        error: SslError?
+                    ) {
+                        handler?.cancel()
+                        popupLoading = false
+                    }
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        popupProgress = newProgress
+                        popupLoading = newProgress < 100
+                    }
+
+                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                        if (!title.isNullOrBlank() && title != "about:blank") {
+                            popupTitle = title
+                        }
+                    }
+
+                    override fun onCloseWindow(window: WebView?) {
+                        closePopup()
+                    }
+
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: Message?
+                    ): Boolean {
+                        // Reuse the popup WebView for nested target="_blank" links
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        transport.webView = popupRef
+                        resultMsg.sendToTarget()
+                        return true
+                    }
+
+                    override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                        if (result == null) return false
+                        activeJsDialog = PortalJsDialog.Alert(message.orEmpty(), result)
+                        return true
+                    }
+
+                    override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                        if (result == null) return false
+                        activeJsDialog = PortalJsDialog.Confirm(message.orEmpty(), result)
+                        return true
+                    }
+
+                    override fun onJsPrompt(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        defaultValue: String?,
+                        result: JsPromptResult?
+                    ): Boolean {
+                        if (result == null) return false
+                        activeJsDialog = PortalJsDialog.Prompt(message.orEmpty(), defaultValue.orEmpty(), result)
+                        return true
+                    }
+                }
+                setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+                    onPortalDownload(url, userAgent, contentDisposition, mimetype, portalCommand.section)
+                }
+            }
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                return handlePortalUrl(view, request)
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -371,6 +593,48 @@ fun PortalScreen(
                 if (newProgress >= 80) {
                     showBrandedLoading = false
                 }
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val newPopup = createPopupWebView()
+                popupUrl = ""
+                popupTitle = "Nakal Report"
+                popupProgress = 10
+                popupLoading = true
+                popupWebView = newPopup
+                transport.webView = newPopup
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                if (result == null) return false
+                activeJsDialog = PortalJsDialog.Alert(message.orEmpty(), result)
+                return true
+            }
+
+            override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                if (result == null) return false
+                activeJsDialog = PortalJsDialog.Confirm(message.orEmpty(), result)
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?
+            ): Boolean {
+                if (result == null) return false
+                activeJsDialog = PortalJsDialog.Prompt(message.orEmpty(), defaultValue.orEmpty(), result)
+                return true
             }
         }
 
@@ -528,6 +792,183 @@ fun PortalScreen(
                             }
                         }
                     }
+
+                    // Popup window viewer (e.g. Jamabandi Nakal Form No. 10 / target="_blank" / window.open)
+                    popupWebView?.let { activePopup ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("portal_popup_overlay"),
+                            color = MaterialTheme.colorScheme.surface
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = closePopup,
+                                            modifier = Modifier.testTag("portal_popup_close_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = strings.cancelLabel,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = popupTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (popupUrl.isNotBlank()) {
+                                                Text(
+                                                    text = popupUrl,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (popupUrl.startsWith("http")) {
+                                            IconButton(
+                                                onClick = { onOpenExternal(popupUrl) },
+                                                modifier = Modifier.testTag("portal_popup_open_external")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                    contentDescription = strings.portalOpenExternal,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (popupLoading) {
+                                    LinearProgressIndicator(
+                                        progress = { (popupProgress / 100f).coerceIn(0.06f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.5.dp),
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        trackColor = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                }
+                                AndroidView(
+                                    factory = {
+                                        (activePopup.parent as? ViewGroup)?.removeView(activePopup)
+                                        activePopup.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
+                                        activePopup
+                                    },
+                                    update = { view ->
+                                        view.visibility = if (isPortalVisible) View.VISIBLE else View.GONE
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .testTag("portal_popup_webview")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Native Material dialogs for jamabandi.nic.in JS alerts/confirms/prompts (e.g. Invalid Captcha)
+        activeJsDialog?.let { dlg ->
+            when (dlg) {
+                is PortalJsDialog.Alert -> {
+                    AlertDialog(
+                        onDismissRequest = {
+                            runCatching { dlg.result.confirm() }
+                            activeJsDialog = null
+                        },
+                        title = { Text(strings.headerTitle) },
+                        text = { Text(dlg.message) },
+                        confirmButton = {
+                            Button(onClick = {
+                                runCatching { dlg.result.confirm() }
+                                activeJsDialog = null
+                            }) {
+                                Text("OK")
+                            }
+                        }
+                    )
+                }
+                is PortalJsDialog.Confirm -> {
+                    AlertDialog(
+                        onDismissRequest = {
+                            runCatching { dlg.result.cancel() }
+                            activeJsDialog = null
+                        },
+                        title = { Text(strings.headerTitle) },
+                        text = { Text(dlg.message) },
+                        confirmButton = {
+                            Button(onClick = {
+                                runCatching { dlg.result.confirm() }
+                                activeJsDialog = null
+                            }) {
+                                Text("OK")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                runCatching { dlg.result.cancel() }
+                                activeJsDialog = null
+                            }) {
+                                Text(strings.cancelLabel)
+                            }
+                        }
+                    )
+                }
+                is PortalJsDialog.Prompt -> {
+                    var promptValue by remember(dlg) { mutableStateOf(dlg.defaultValue) }
+                    AlertDialog(
+                        onDismissRequest = {
+                            runCatching { dlg.result.cancel() }
+                            activeJsDialog = null
+                        },
+                        title = { Text(strings.headerTitle) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (dlg.message.isNotBlank()) Text(dlg.message)
+                                OutlinedTextField(
+                                    value = promptValue,
+                                    onValueChange = { promptValue = it },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                runCatching { dlg.result.confirm(promptValue) }
+                                activeJsDialog = null
+                            }) {
+                                Text("OK")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                runCatching { dlg.result.cancel() }
+                                activeJsDialog = null
+                            }) {
+                                Text(strings.cancelLabel)
+                            }
+                        }
+                    )
                 }
             }
         }

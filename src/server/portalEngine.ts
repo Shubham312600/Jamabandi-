@@ -560,7 +560,7 @@ function cleanIdentifierLabel(raw: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-function resolveAbsUrl(baseUrl: string, relative?: string | null): string | null {
+export function resolveAbsUrl(baseUrl: string, relative?: string | null): string | null {
   if (!relative) return null;
   const trimmed = relative.trim();
   if (
@@ -573,7 +573,9 @@ function resolveAbsUrl(baseUrl: string, relative?: string | null): string | null
     return null;
   }
   try {
-    return new URL(trimmed, baseUrl).toString();
+    const safeBase = baseUrl.replace(/ /g, '%20');
+    const safeRel = trimmed.replace(/ /g, '%20');
+    return new URL(safeRel, safeBase).toString();
   } catch {
     return null;
   }
@@ -1519,11 +1521,17 @@ export async function parseHtmlToPage(
         dataRows.push(cells);
       }
       $(tr)
-        .find('a[href]')
+        .find('a')
         .each((___, a) => {
-          const abs = resolveAbsUrl(currentUrl, $(a).attr('href'));
+          const el = $(a);
+          const rawHref = el.attr('href') || '';
+          const onclick = el.attr('onclick') || '';
+          const winOpenMatch = /window\.open\(\s*['"]([^'"]+)['"]/i.exec(`${rawHref} ${onclick}`);
+          const abs = winOpenMatch
+            ? resolveAbsUrl(currentUrl, winOpenMatch[1])
+            : resolveAbsUrl(currentUrl, rawHref);
           if (abs) {
-            rowLinks.push({ label: $(a).text().trim() || 'Open', url: abs });
+            rowLinks.push({ label: el.text().trim() || 'Open', url: abs });
           }
         });
     });
@@ -1543,13 +1551,20 @@ export async function parseHtmlToPage(
     }
   });
 
-  // Actionable PDF / Deed / Print links discovered on page
+  // Actionable PDF / Deed / Print / window.open Nakal links discovered on page
   const actionLinks: ParsedActionLink[] = [];
   const seenActionUrls = new Set<string>();
-  $('a[href$=".pdf" i], a[href*="ShowDeed" i], a[href*="Nakal" i], a[href*="Print" i]').each((_, el) => {
+  $(
+    'a[href$=".pdf" i], a[href*="ShowDeed" i], a[href*="Nakal" i], a[href*="Print" i], a[onclick*="window.open" i], a[href*="window.open" i]',
+  ).each((_, el) => {
     if (actionLinks.length >= 20) return;
     const a = $(el);
-    const abs = resolveAbsUrl(currentUrl, a.attr('href'));
+    const rawHref = a.attr('href') || '';
+    const onclick = a.attr('onclick') || '';
+    const winOpenMatch = /window\.open\(\s*['"]([^'"]+)['"]/i.exec(`${rawHref} ${onclick}`);
+    const abs = winOpenMatch
+      ? resolveAbsUrl(currentUrl, winOpenMatch[1])
+      : resolveAbsUrl(currentUrl, rawHref);
     const label = a.text().replace(/\s+/g, ' ').trim();
     if (abs && abs.startsWith('http') && label.length >= 2 && label.length <= 60 && !seenActionUrls.has(abs)) {
       seenActionUrls.add(abs);
@@ -1949,6 +1964,13 @@ if(typeof XMLHttpRequest!=='undefined'){
     var args=Array.prototype.slice.call(arguments);
     args[1]=toProxy(url,m==='POST');
     return origOpen.apply(this,args);
+  };
+}
+if(typeof window.open==='function'){
+  var origWinOpen=window.open;
+  window.open=function(url,name,specs){
+    var nextUrl=typeof url==='string'?toProxy(url,true):url;
+    return origWinOpen.call(this,nextUrl,name,specs);
   };
 }
 try{
