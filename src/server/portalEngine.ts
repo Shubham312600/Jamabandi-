@@ -1365,90 +1365,6 @@ export async function parseHtmlToPage(
     return cleanIdentifierLabel(name);
   };
 
-  const doPostBackRegex = /__doPostBack\(\s*['"]([^'"]*)['"]\s*,\s*['"]([^'"]*)['"]\s*\)/i;
-  const searchActionKeywordRegex =
-    /(search|submit|view|show|check|nakal|owner|khewat|khasra|mutation|date|proceed|jamabandi|detail|find|get)/i;
-
-  const extractRadioOptionLabel = (
-    radio: cheerio.Cheerio<any>,
-    id: string,
-    value: string,
-  ): string => {
-    const direct = findLabelForId(id);
-    if (direct) return direct;
-    const wrapped = radio.closest('label').text().replace(/\s+/g, ' ').trim();
-    if (wrapped) return wrapped;
-    const nextEl = radio.next();
-    if (nextEl.length) {
-      const tag = (nextEl.prop('tagName') || '').toLowerCase();
-      if (['label', 'span', 'b', 'strong'].includes(tag)) {
-        const text = nextEl.text().replace(/\s+/g, ' ').trim();
-        if (text) return text;
-      }
-    }
-    let sib = radio[0]?.nextSibling ?? null;
-    while (sib) {
-      const text = ($(sib).text() || '').replace(/\s+/g, ' ').trim();
-      if (text) return text;
-      const tag = (sib as any).tagName ? String((sib as any).tagName).toLowerCase() : '';
-      if (['br', 'input', 'select', 'tr', 'td'].includes(tag)) break;
-      sib = sib.nextSibling ?? null;
-    }
-    return cleanIdentifierLabel(value);
-  };
-
-  const resolveRadioGroupLabel = (
-    firstRadio: cheerio.Cheerio<any>,
-    name: string,
-    optionLabelsLower: Set<string>,
-  ): string => {
-    const container = firstRadio.closest('table, fieldset, div.form-group, div.row');
-    if (container.length && (container.prop('tagName') || '').toLowerCase() === 'fieldset') {
-      const legend = container.find('legend').first().text().replace(/\s+/g, ' ').trim();
-      if (legend) return legend;
-    }
-    const prevEl = container.prev();
-    if (prevEl.length) {
-      const prevTag = (prevEl.prop('tagName') || '').toLowerCase();
-      if (['label', 'span', 'strong', 'b', 'h3', 'h4', 'p', 'div'].includes(prevTag)) {
-        const prevText = prevEl.text().replace(/\s+/g, ' ').trim().replace(/[:*\s]+$/, '');
-        if (prevText && prevText.length <= 48 && !optionLabelsLower.has(prevText.toLowerCase())) {
-          return prevText;
-        }
-      }
-    }
-    const outerRow = container.parent().closest('tr, div.form-group, div.row');
-    if (outerRow.length) {
-      const candidate = outerRow
-        .find('label, th, span[id*="lbl" i], td:first-child')
-        .first()
-        .text()
-        .replace(/\s+/g, ' ')
-        .trim()
-        .replace(/[:*\s]+$/, '');
-      if (
-        candidate &&
-        candidate.length <= 48 &&
-        !optionLabelsLower.has(candidate.toLowerCase()) &&
-        !Array.from(optionLabelsLower).some(
-          (opt) => candidate.toLowerCase().includes(opt) && candidate.length > opt.length * 2,
-        )
-      ) {
-        return candidate;
-      }
-    }
-    const fallback = resolveFieldLabel(firstRadio, (firstRadio.attr('id') || '').trim(), name);
-    if (optionLabelsLower.has(fallback.toLowerCase())) {
-      const hasSearchCue =
-        /(search|rbl|select)/i.test(name) ||
-        Array.from(optionLabelsLower).some(
-          (opt) => opt.includes('owner') || opt.includes('khasra') || opt.includes('khewat'),
-        );
-      return hasSearchCue ? 'Search By' : cleanIdentifierLabel(name);
-    }
-    return fallback;
-  };
-
   const selectFields: FormSelectField[] = [];
   scope.find('select').each((_, el) => {
     const sel = $(el);
@@ -1467,7 +1383,6 @@ export async function parseHtmlToPage(
     if (options.length === 0) return;
     const selectedValue = (options.find((o) => o.selected) ?? options[0]).value;
     const onChange = sel.attr('onchange') || '';
-    const pbMatch = doPostBackRegex.exec(onChange);
     selectFields.push({
       name,
       id,
@@ -1475,26 +1390,37 @@ export async function parseHtmlToPage(
       options,
       selectedValue,
       triggersPostBack: onChange.toLowerCase().includes('__dopostback'),
-      postBackTarget: pbMatch ? pbMatch[1] : undefined,
-      postBackArgument: pbMatch ? pbMatch[2] : undefined,
     });
   });
 
   const radioMap = new Map<string, { firstEl: cheerio.Cheerio<any>; options: FormRadioOption[] }>();
-  scope.find('input').each((_, el) => {
+  const radioCandidates = scope.find('input').filter((_, el) => (($(el).attr('type') || '').toLowerCase() === 'radio'));
+  const radioNodes = radioCandidates.length > 0
+    ? radioCandidates
+    : $('input').filter((_, el) => (($(el).attr('type') || '').toLowerCase() === 'radio'));
+  radioNodes.each((_, el) => {
     const radio = $(el);
-    if ((radio.attr('type') || '').toLowerCase() !== 'radio') return;
+    const style = (radio.attr('style') || '').toLowerCase().replace(/\s+/g, '');
+    if (style.includes('display:none') || style.includes('visibility:hidden')) return;
     const name = (radio.attr('name') || '').trim();
     if (!name) return;
     const id = (radio.attr('id') || '').trim();
     const value = radio.attr('value') ?? '';
     const checked = radio.attr('checked') !== undefined;
-    const snippet = `${radio.attr('onclick') || ''} ${radio.attr('onchange') || ''} ${radio.parent().attr('onclick') || ''}`;
+    const snippet = `${radio.attr('onclick') || ''} ${radio.attr('onchange') || ''}`;
     const triggersPostBack = snippet.toLowerCase().includes('__dopostback');
-    const pbMatch = doPostBackRegex.exec(snippet);
+    const pbMatch = snippet.match(/__doPostBack\(\s*['"]([^'"]*)['"]/i);
     const postBackTarget = pbMatch ? pbMatch[1] : '';
-    const postBackArgument = pbMatch ? pbMatch[2] : '';
-    const optLabel = extractRadioOptionLabel(radio, id, value);
+    const nextEl = radio.next();
+    const nextTag = nextEl.prop('tagName')?.toLowerCase() || '';
+    const siblingText =
+      (nextTag === 'label' || nextTag === 'span')
+        ? nextEl.text().replace(/\s+/g, ' ').trim()
+        : (el.nextSibling && el.nextSibling.type === 'text'
+            ? String(el.nextSibling.data || '').replace(/\s+/g, ' ').trim()
+            : '');
+    const wrappedLabel = radio.closest('label').text().replace(/\s+/g, ' ').trim();
+    const optLabel = findLabelForId(id) || wrappedLabel || siblingText || cleanIdentifierLabel(value);
     if (!radioMap.has(name)) {
       radioMap.set(name, { firstEl: radio, options: [] });
     }
@@ -1504,19 +1430,51 @@ export async function parseHtmlToPage(
       checked,
       triggersPostBack,
       postBackTarget,
-      postBackArgument,
     });
   });
 
-  const radioGroups: FormRadioGroup[] = Array.from(radioMap.entries()).map(([name, info]) => {
-    const optLabelsLower = new Set(info.options.map((o) => o.label.toLowerCase()));
-    return {
-      name,
-      label: resolveRadioGroupLabel(info.firstEl, name, optLabelsLower),
-      options: info.options,
-      selectedValue: (info.options.find((o) => o.checked) ?? info.options[0])?.value || '',
-    };
-  });
+  const resolveRadioGroupLabel = (
+    firstRadio: cheerio.Cheerio<any>,
+    name: string,
+    options: FormRadioOption[],
+  ): string => {
+    const optionLabels = new Set(options.map((o) => o.label.trim().toLowerCase()));
+    const radioTable = firstRadio.closest('table');
+    const hasMultiRadioTable = radioTable.length > 0 && radioTable.find('input[type="radio" i]').length > 1;
+    const anchor = hasMultiRadioTable ? radioTable : firstRadio;
+    const prevText = anchor.prev().text().replace(/\s+/g, ' ').trim().replace(/[:*\s]+$/, '');
+    if (prevText && prevText.length <= 50 && !optionLabels.has(prevText.toLowerCase())) {
+      return prevText;
+    }
+    const row = anchor.parent().closest('tr, div.form-group, div.row, fieldset');
+    if (row.length) {
+      const legend = row.find('legend').first().text().replace(/\s+/g, ' ').trim();
+      if (legend && legend.length <= 50 && !optionLabels.has(legend.toLowerCase())) {
+        return legend;
+      }
+      let matched = '';
+      row.find('label, th, span[id*="lbl" i], td:first-child').each((_, candidate) => {
+        const cand = $(candidate);
+        if (hasMultiRadioTable && cand.parents('table').is(radioTable)) return;
+        const txt = cand.text().replace(/\s+/g, ' ').trim().replace(/[:*\s]+$/, '');
+        if (txt && txt.length <= 50 && !optionLabels.has(txt.toLowerCase())) {
+          matched = txt;
+          return false;
+        }
+        return undefined;
+      });
+      if (matched) return matched;
+    }
+    const fallback = cleanIdentifierLabel(name);
+    return optionLabels.has(fallback.toLowerCase()) ? 'Search By' : fallback;
+  };
+
+  const radioGroups: FormRadioGroup[] = Array.from(radioMap.entries()).map(([name, info]) => ({
+    name,
+    label: resolveRadioGroupLabel(info.firstEl, name, info.options),
+    options: info.options,
+    selectedValue: (info.options.find((o) => o.checked) ?? info.options[0])?.value || '',
+  }));
 
   const textFields: FormTextField[] = [];
   scope.find('input').each((_, el) => {
@@ -1565,17 +1523,21 @@ export async function parseHtmlToPage(
     }
   });
 
-  // Also capture ASP.NET postback submit/search-mode controls (anchor links, button inputs)
-  $('a[href*="__doPostBack"], a[onclick*="__doPostBack"], input[type="button"][onclick*="__doPostBack"], button[onclick*="__doPostBack"]').each((_, el) => {
+  // Also capture ASP.NET postback submit anchor buttons (Search/Submit/View/Show/Check/Nakal)
+  $('a[href*="__doPostBack"]').each((_, el) => {
     const link = $(el);
-    const snippet = `${link.attr('href') || ''} ${link.attr('onclick') || ''}`;
-    const match = doPostBackRegex.exec(snippet);
+    const href = link.attr('href') || '';
+    const match = /__doPostBack\(\s*'([^']*)'\s*,\s*'([^']*)'\s*\)/i.exec(href);
     if (!match) return;
     const target = match[1];
     const arg = match[2];
     if (captchaRefreshControl && target === captchaRefreshControl.target) return;
-    const label = (link.text() || link.attr('value') || '').replace(/\s+/g, ' ').trim();
-    if (label.length >= 2 && label.length <= 45 && searchActionKeywordRegex.test(label)) {
+    const label = link.text().replace(/\s+/g, ' ').trim();
+    if (
+      label.length >= 2 &&
+      label.length <= 40 &&
+      /(search|submit|view|show|check|nakal)/i.test(label)
+    ) {
       const key = `pb:${target}:${arg}`;
       if (!seenBtns.has(key)) {
         seenBtns.add(key);
@@ -2145,6 +2107,7 @@ window.addEventListener('message',function(ev){
   var active=false,armed=false,cancelled=false,sx=0,sy=0,oy=0;
   function send(phase,dy){try{window.parent.postMessage({type:'jamabandi:pull-refresh',phase:phase,dy:dy||0},location.origin);}catch(e){}}
   window.addEventListener('touchstart',function(ev){
+    if(document.getElementById('__jb_sel_overlay')){cancelled=true;return;}
     if(ev.touches.length!==1){cancelled=true;if(active){active=false;armed=false;send('cancel',0);}return;}
     active=false;armed=false;
     var scrollTop=window.pageYOffset||document.documentElement.scrollTop||document.body.scrollTop||0;
@@ -2152,6 +2115,7 @@ window.addEventListener('message',function(ev){
     sx=ev.touches[0].clientX;sy=ev.touches[0].clientY;
   },{passive:true});
   window.addEventListener('touchmove',function(ev){
+    if(document.getElementById('__jb_sel_overlay')){cancelled=true;if(active){active=false;armed=false;send('cancel',0);}return;}
     if(ev.touches.length!==1){cancelled=true;if(active){active=false;armed=false;send('cancel',0);}return;}
     if(cancelled)return;
     var cx=ev.touches[0].clientX,cy=ev.touches[0].clientY;
@@ -2175,6 +2139,118 @@ window.addEventListener('message',function(ev){
     if(active){send('cancel',0);}
     active=false;armed=false;
   },{passive:true});
+})();
+(function(){
+  if(window.__jbSelectPickerReady)return;
+  window.__jbSelectPickerReady=true;
+  var CHUNK=150;
+  function getLabel(sel){
+    if(sel.id){var lb=document.querySelector('label[for="'+sel.id.replace(/"/g,'\\\\"')+'"]');if(lb&&lb.textContent)return lb.textContent.trim();}
+    var row=sel.closest&&sel.closest('tr,div.form-group,div.row');
+    if(row){var l=row.querySelector('label,th,span[id*="lbl" i]');if(l&&l.textContent&&l.textContent.trim().length<=60)return l.textContent.replace(/[:*\\s]+$/,'').trim();}
+    var raw=(sel.getAttribute('aria-label')||sel.name||'Select Option').split('$').pop().split('_').pop().replace(/^ddl/,'');
+    return raw.replace(/([a-z])([A-Z])/g,'$1 $2').trim()||'Select Option';
+  }
+  function closeOverlay(){var ex=document.getElementById('__jb_sel_overlay');if(ex&&ex.parentNode)ex.parentNode.removeChild(ex);}
+  function openPicker(sel){
+    closeOverlay();
+    var opts=sel.options;
+    if(!opts||!opts.length)return;
+    var items=[];
+    for(var i=0;i<opts.length;i++){items.push({i:i,t:(opts[i].text||'').replace(/\\s+/g,' ').trim(),v:opts[i].value,d:!!opts[i].disabled});}
+    var overlay=document.createElement('div');
+    overlay.id='__jb_sel_overlay';
+    overlay.setAttribute('data-jb-select-overlay','1');
+    overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(6,29,69,0.58);display:flex;align-items:flex-end;justify-content:center;padding:12px;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;color-scheme:light;';
+    var sheet=document.createElement('div');
+    sheet.style.cssText='width:100%;max-width:520px;max-height:80vh;background:#ffffff;color:#111827;border-radius:16px;box-shadow:0 18px 48px rgba(0,0,0,0.35);display:flex;flex-direction:column;overflow:hidden;border:1px solid #d1d5db;';
+    var hdr=document.createElement('div');
+    hdr.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px;background:#f3f6f4;border-bottom:1px solid #e5e7eb;';
+    var titleWrap=document.createElement('div');
+    titleWrap.style.cssText='min-width:0;flex:1;';
+    var ttl=document.createElement('div');
+    ttl.textContent=getLabel(sel);
+    ttl.style.cssText='font-size:15px;font-weight:700;color:#145a32;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    var sub=document.createElement('div');
+    sub.style.cssText='font-size:12px;color:#4b5563;margin-top:2px;';
+    titleWrap.appendChild(ttl);titleWrap.appendChild(sub);
+    var closeBtn=document.createElement('button');
+    closeBtn.type='button';closeBtn.textContent='Close';
+    closeBtn.style.cssText='padding:6px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#ffffff;color:#111827;font-size:13px;font-weight:600;cursor:pointer;';
+    closeBtn.onclick=closeOverlay;
+    hdr.appendChild(titleWrap);hdr.appendChild(closeBtn);
+    sheet.appendChild(hdr);
+    var search=null;
+    if(items.length>8){
+      var sw=document.createElement('div');
+      sw.style.cssText='padding:10px 14px;border-bottom:1px solid #e5e7eb;background:#ffffff;';
+      search=document.createElement('input');
+      search.type='search';search.placeholder='Search '+items.length+' options...';
+      search.setAttribute('autocomplete','off');
+      search.style.cssText='width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #145a32;border-radius:10px;font-size:15px;background:#ffffff;color:#111827;outline:none;';
+      sw.appendChild(search);sheet.appendChild(sw);
+    }
+    var list=document.createElement('div');
+    list.style.cssText='flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 8px;background:#ffffff;';
+    sheet.appendChild(list);overlay.appendChild(sheet);
+    var filtered=items,shown=0;
+    function render(reset){
+      if(reset){list.innerHTML='';shown=0;}
+      var q=search?(search.value||'').trim().toLowerCase():'';
+      if(reset){filtered=q?items.filter(function(it){return it.t.toLowerCase().indexOf(q)!==-1;}):items;}
+      var end=Math.min(shown+CHUNK,filtered.length);
+      var frag=document.createDocumentFragment();
+      var oldMore=list.querySelector('[data-jb-more]');if(oldMore)oldMore.remove();
+      for(var k=shown;k<end;k++){
+        var it=filtered[k];
+        var row=document.createElement('button');
+        row.type='button';row.disabled=it.d;
+        var active=sel.selectedIndex===it.i;
+        row.style.cssText='width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:12px 12px;margin:2px 0;border-radius:10px;border:1px solid '+(active?'#145a32':'transparent')+';background:'+(active?'#e8f5ee':'#ffffff')+';color:'+(it.d?'#9ca3af':'#111827')+';font-size:15px;font-weight:'+(active?'700':'400')+';cursor:pointer;';
+        var sp=document.createElement('span');sp.textContent=it.t||it.v;sp.style.cssText='flex:1;word-break:break-word;';
+        row.appendChild(sp);
+        if(active){var mk=document.createElement('span');mk.textContent='✓';mk.style.cssText='color:#145a32;font-weight:800;';row.appendChild(mk);}
+        (function(idx,val){
+          row.onclick=function(){
+            var prev=sel.selectedIndex;
+            closeOverlay();
+            sel.selectedIndex=idx;sel.value=val;
+            if(prev!==idx){
+              sel.dispatchEvent(new Event('input',{bubbles:true}));
+              sel.dispatchEvent(new Event('change',{bubbles:true}));
+            }
+          };
+        })(it.i,it.v);
+        frag.appendChild(row);
+      }
+      shown=end;
+      if(filtered.length===0){
+        var em=document.createElement('div');em.textContent='No matching options found.';
+        em.style.cssText='padding:24px 12px;text-align:center;color:#6b7280;font-size:14px;';
+        frag.appendChild(em);
+      }else if(shown<filtered.length){
+        var more=document.createElement('button');more.type='button';more.setAttribute('data-jb-more','1');
+        more.textContent='Show more ('+(filtered.length-shown)+' remaining)';
+        more.style.cssText='width:100%;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #145a32;background:#f0fdf4;color:#145a32;font-size:14px;font-weight:700;cursor:pointer;';
+        more.onclick=function(){render(false);};
+        frag.appendChild(more);
+      }
+      list.appendChild(frag);
+      sub.textContent=q?(filtered.length+' matching of '+items.length+' options'):(items.length+' options'+(shown<filtered.length?' (showing '+shown+')':''));
+    }
+    render(true);
+    if(search){
+      var dt=null;
+      search.addEventListener('input',function(){clearTimeout(dt);dt=setTimeout(function(){render(true);},90);});
+    }
+    overlay.addEventListener('click',function(ev){if(ev.target===overlay)closeOverlay();});
+    document.body.appendChild(overlay);
+    if(search&&items.length>8){setTimeout(function(){try{search.focus();}catch(e){}},60);}
+  }
+  function shouldIntercept(sel){return sel&&sel.tagName==='SELECT'&&!sel.multiple&&!sel.disabled&&sel.options&&sel.options.length>0&&(sel.size||0)<=1;}
+  document.addEventListener('mousedown',function(ev){var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;if(shouldIntercept(sel)){ev.preventDefault();}},true);
+  document.addEventListener('click',function(ev){var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;if(shouldIntercept(sel)){ev.preventDefault();ev.stopPropagation();openPicker(sel);}},true);
+  document.addEventListener('keydown',function(ev){if(ev.key==='Escape'){closeOverlay();return;}var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;if(shouldIntercept(sel)&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();openPicker(sel);}},true);
 })();
 })();</script>`;
 

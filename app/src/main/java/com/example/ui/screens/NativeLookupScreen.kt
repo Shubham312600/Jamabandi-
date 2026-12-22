@@ -13,8 +13,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -98,7 +96,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NativeLookupScreen(
     strings: AppStrings,
@@ -484,8 +481,8 @@ fun NativeLookupScreen(
                 }
             }
 
-            // Loading / Postback Indicator
-            if (uiState.isLoading || uiState.isPostingBack) {
+            // Loading / Postback Indicator (Backend Fetch mode only)
+            if (uiState.fetchMode == FetchMode.BACKEND_INTEGRATION && (uiState.isLoading || uiState.isPostingBack)) {
                 item {
                     OutlinedCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -673,8 +670,8 @@ fun NativeLookupScreen(
                 }
             }
 
-            // Live Parsed ASP.NET Form
-            val page = uiState.page
+            // Live Parsed ASP.NET Form (Backend Fetch mode only)
+            val page = if (uiState.fetchMode == FetchMode.BACKEND_INTEGRATION) uiState.page else null
             if (page != null) {
                 val latencyLabel = if (page.fetchDurationMs > 0L) {
                     val secs = page.fetchDurationMs / 1000.0
@@ -877,7 +874,50 @@ fun NativeLookupScreen(
                                     }
                                 }
 
-                                // Radio Button Groups (Search By Owner / Khewat / Khasra / Mutation Date)
+                                // Progressive step hint while cascading dropdowns have not yet unlocked Search By options
+                                val regularFieldsCount = page.textFields.count { !it.isCaptchaField }
+                                if (page.radioGroups.isEmpty() && regularFieldsCount == 0 && page.selectFields.isNotEmpty()) {
+                                    val steps = if (uiState.section == PortalSection.NAKAL) {
+                                        listOf("District", "Tehsil", "Village", "Year", "Owner / Khewat / Khasra")
+                                    } else {
+                                        listOf("Select filters above", "Search options unlock next")
+                                    }
+                                    val activeStepIdx = (page.selectFields.size - 1).coerceIn(0, steps.lastIndex)
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("lookup_cascading_steps_hint")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Search options unlock step by step",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = steps.mapIndexed { idx, label ->
+                                                    if (idx == activeStepIdx) "[$label]" else label
+                                                }.joinToString(" → "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+                                            )
+                                            Text(
+                                                text = "Select a value above to load the next options (By Owner Name, Khewat, Khasra, Mutation Date) directly from jamabandi.nic.in.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Radio Button Groups (Search By Owner / Khewat / Khasra etc.)
                                 page.radioGroups.forEach { group ->
                                     val selectedRadio = uiState.radioValues[group.name] ?: group.selectedValue
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -886,10 +926,11 @@ fun NativeLookupScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        FlowRow(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             group.options.forEach { opt ->
                                                 FilterChip(
@@ -899,23 +940,6 @@ fun NativeLookupScreen(
                                                 )
                                             }
                                         }
-                                    }
-                                }
-
-                                // Guided cascading note when search-mode options are not yet unlocked by the server
-                                if (uiState.section == PortalSection.NAKAL && page.radioGroups.isEmpty() && page.tables.isEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "Search options (By Owner Name, Khewat, Khasra, Date of Mutation) appear after jamabandi.nic.in loads District, Tehsil, Village, and Jamabandi Year above.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                        )
                                     }
                                 }
 
@@ -1347,6 +1371,9 @@ private fun SearchableOptionPickerDialog(
                         placeholder = { Text(searchHint) },
                         leadingIcon = {
                             Icon(imageVector = Icons.Filled.Search, contentDescription = null)
+                        },
+                        supportingText = {
+                            Text("${filtered.size} of ${options.size} options")
                         },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()

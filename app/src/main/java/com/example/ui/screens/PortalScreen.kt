@@ -133,6 +133,201 @@ private sealed interface PortalJsDialog {
     data class Prompt(val message: String, val defaultValue: String, val result: JsPromptResult) : PortalJsDialog
 }
 
+/**
+ * Safe, zero-bridge in-page searchable <select> picker overlay injected ONLY into allowlisted
+ * HTTPS jamabandi.nic.in pages. Fixes Android WebView's native single-row/dark popup bug on
+ * massive ASP.NET dropdowns (e.g., 13,800+ Khasra numbers) while preserving standard DOM
+ * input/change events so ASP.NET __doPostBack works natively without reading cookies or secrets.
+ */
+internal val PORTAL_SELECT_PICKER_JS: String = """
+(function(){
+  if(window.__jbSelectPickerReady)return;
+  window.__jbSelectPickerReady=true;
+  var CHUNK=150;
+  var touchStartX=0,touchStartY=0,touchMoved=false;
+  function getLabel(sel){
+    if(sel.id){
+      var esc=sel.id.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
+      var lb=document.querySelector('label[for="'+esc+'"]');
+      if(lb&&lb.textContent&&lb.textContent.trim())return lb.textContent.trim();
+    }
+    var row=sel.closest&&sel.closest('tr,div.form-group,div.row');
+    if(row){
+      var l=row.querySelector('label,th,span[id*="lbl" i]');
+      if(l&&l.textContent&&l.textContent.trim().length<=60){
+        return l.textContent.replace(/[:*\s]+$/,'').trim();
+      }
+    }
+    var raw=(sel.getAttribute('aria-label')||sel.name||'Select Option').split('$').pop().split('_').pop().replace(/^ddl/,'');
+    return raw.replace(/([a-z])([A-Z])/g,'$1 $2').trim()||'Select Option';
+  }
+  function closeOverlay(){
+    var ex=document.getElementById('__jb_sel_overlay');
+    if(ex&&ex.parentNode)ex.parentNode.removeChild(ex);
+  }
+  function openPicker(sel){
+    closeOverlay();
+    var opts=sel.options;
+    if(!opts||!opts.length)return;
+    var items=[];
+    for(var i=0;i<opts.length;i++){
+      items.push({i:i,t:(opts[i].text||'').replace(/\s+/g,' ').trim(),v:opts[i].value,d:!!opts[i].disabled});
+    }
+    var overlay=document.createElement('div');
+    overlay.id='__jb_sel_overlay';
+    overlay.setAttribute('data-jb-select-overlay','1');
+    overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(6,29,69,0.62);display:flex;align-items:flex-end;justify-content:center;padding:10px;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;color-scheme:light;';
+    var sheet=document.createElement('div');
+    sheet.style.cssText='width:100%;max-width:540px;max-height:82vh;background:#ffffff;color:#111827;border-radius:16px;box-shadow:0 18px 48px rgba(0,0,0,0.4);display:flex;flex-direction:column;overflow:hidden;border:1px solid #d1d5db;';
+    var hdr=document.createElement('div');
+    hdr.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px;background:#f3f6f4;border-bottom:1px solid #e5e7eb;';
+    var titleWrap=document.createElement('div');
+    titleWrap.style.cssText='min-width:0;flex:1;';
+    var ttl=document.createElement('div');
+    ttl.textContent=getLabel(sel);
+    ttl.style.cssText='font-size:15px;font-weight:700;color:#145a32;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    var sub=document.createElement('div');
+    sub.style.cssText='font-size:12px;color:#4b5563;margin-top:2px;';
+    titleWrap.appendChild(ttl);titleWrap.appendChild(sub);
+    var closeBtn=document.createElement('button');
+    closeBtn.type='button';closeBtn.textContent='Close';
+    closeBtn.style.cssText='padding:7px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#ffffff;color:#111827;font-size:13px;font-weight:600;cursor:pointer;';
+    closeBtn.onclick=closeOverlay;
+    hdr.appendChild(titleWrap);hdr.appendChild(closeBtn);
+    sheet.appendChild(hdr);
+    var search=null;
+    if(items.length>8){
+      var sw=document.createElement('div');
+      sw.style.cssText='padding:10px 14px;border-bottom:1px solid #e5e7eb;background:#ffffff;';
+      search=document.createElement('input');
+      search.type='search';
+      search.placeholder='Search '+items.length+' options...';
+      search.setAttribute('autocomplete','off');
+      search.setAttribute('autocorrect','off');
+      search.setAttribute('autocapitalize','off');
+      search.setAttribute('spellcheck','false');
+      search.style.cssText='width:100%;box-sizing:border-box;padding:11px 12px;border:1.5px solid #145a32;border-radius:10px;font-size:15px;background:#ffffff;color:#111827;outline:none;';
+      sw.appendChild(search);sheet.appendChild(sw);
+    }
+    var list=document.createElement('div');
+    list.style.cssText='flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:6px 8px;background:#ffffff;';
+    sheet.appendChild(list);overlay.appendChild(sheet);
+    var filtered=items,shown=0;
+    function render(reset){
+      if(reset){list.innerHTML='';shown=0;}
+      var q=search?(search.value||'').trim().toLowerCase():'';
+      if(reset){
+        filtered=q?items.filter(function(it){return it.t.toLowerCase().indexOf(q)!==-1;}):items;
+      }
+      var end=Math.min(shown+CHUNK,filtered.length);
+      var frag=document.createDocumentFragment();
+      var oldMore=list.querySelector('[data-jb-more]');
+      if(oldMore&&oldMore.parentNode)oldMore.parentNode.removeChild(oldMore);
+      for(var k=shown;k<end;k++){
+        var it=filtered[k];
+        var row=document.createElement('button');
+        row.type='button';row.disabled=it.d;
+        var active=sel.selectedIndex===it.i;
+        row.style.cssText='width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:12px 12px;margin:2px 0;border-radius:10px;border:1px solid '+(active?'#145a32':'#eef2f0')+';background:'+(active?'#e8f5ee':'#ffffff')+';color:'+(it.d?'#9ca3af':'#111827')+';font-size:15px;font-weight:'+(active?'700':'400')+';cursor:pointer;';
+        var sp=document.createElement('span');
+        sp.textContent=it.t||it.v;
+        sp.style.cssText='flex:1;word-break:break-word;';
+        row.appendChild(sp);
+        if(active){
+          var mk=document.createElement('span');
+          mk.textContent='\u2713';
+          mk.style.cssText='color:#145a32;font-weight:800;';
+          row.appendChild(mk);
+        }
+        (function(idx,val){
+          row.onclick=function(){
+            var prev=sel.selectedIndex;
+            closeOverlay();
+            sel.selectedIndex=idx;
+            sel.value=val;
+            if(prev!==idx){
+              sel.dispatchEvent(new Event('input',{bubbles:true}));
+              sel.dispatchEvent(new Event('change',{bubbles:true}));
+            }
+          };
+        })(it.i,it.v);
+        frag.appendChild(row);
+      }
+      shown=end;
+      if(filtered.length===0){
+        var em=document.createElement('div');
+        em.textContent='No matching options found.';
+        em.style.cssText='padding:24px 12px;text-align:center;color:#6b7280;font-size:14px;';
+        frag.appendChild(em);
+      }else if(shown<filtered.length){
+        var more=document.createElement('button');
+        more.type='button';
+        more.setAttribute('data-jb-more','1');
+        more.textContent='Show more ('+(filtered.length-shown)+' remaining)';
+        more.style.cssText='width:100%;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #145a32;background:#f0fdf4;color:#145a32;font-size:14px;font-weight:700;cursor:pointer;';
+        more.onclick=function(){render(false);};
+        frag.appendChild(more);
+      }
+      list.appendChild(frag);
+      sub.textContent=q?(filtered.length+' matching of '+items.length+' options'):(items.length+' options'+(shown<filtered.length?' (showing '+shown+')':''));
+    }
+    render(true);
+    if(search){
+      var dt=null;
+      search.addEventListener('input',function(){
+        clearTimeout(dt);
+        dt=setTimeout(function(){render(true);},80);
+      });
+    }
+    overlay.addEventListener('click',function(ev){if(ev.target===overlay)closeOverlay();});
+    document.body.appendChild(overlay);
+    if(search&&items.length>8){setTimeout(function(){try{search.focus();}catch(e){}},60);}
+  }
+  function shouldIntercept(sel){
+    return sel&&sel.tagName==='SELECT'&&!sel.multiple&&!sel.disabled&&sel.options&&sel.options.length>0&&(sel.size||0)<=1;
+  }
+  document.addEventListener('touchstart',function(ev){
+    if(ev.touches&&ev.touches.length===1){
+      touchStartX=ev.touches[0].clientX;touchStartY=ev.touches[0].clientY;touchMoved=false;
+    }
+  },{passive:true,capture:true});
+  document.addEventListener('touchmove',function(ev){
+    if(ev.touches&&ev.touches.length===1){
+      var dx=Math.abs(ev.touches[0].clientX-touchStartX);
+      var dy=Math.abs(ev.touches[0].clientY-touchStartY);
+      if(dx>10||dy>10)touchMoved=true;
+    }
+  },{passive:true,capture:true});
+  document.addEventListener('mousedown',function(ev){
+    var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;
+    if(shouldIntercept(sel)){ev.preventDefault();}
+  },true);
+  document.addEventListener('click',function(ev){
+    if(touchMoved){touchMoved=false;return;}
+    var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;
+    if(shouldIntercept(sel)){
+      ev.preventDefault();
+      ev.stopPropagation();
+      openPicker(sel);
+    }
+  },true);
+  document.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape'){closeOverlay();return;}
+    var sel=ev.target&&ev.target.closest?ev.target.closest('select'):null;
+    if(shouldIntercept(sel)&&(ev.key==='Enter'||ev.key===' ')){
+      ev.preventDefault();
+      openPicker(sel);
+    }
+  },true);
+})();
+""".trimIndent()
+
+private fun installPortalSelectPicker(view: WebView, url: String?) {
+    if (!url.isNullOrBlank() && PortalUrlPolicy.isAllowedPortalUrl(url)) {
+        runCatching { view.evaluateJavascript(PORTAL_SELECT_PICKER_JS, null) }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun PortalScreen(
@@ -518,6 +713,7 @@ fun PortalScreen(
                             popupUrl = url
                         }
                         popupTitle = view.title?.takeIf { it.isNotBlank() && it != "about:blank" } ?: "Nakal Report"
+                        installPortalSelectPicker(view, url ?: view.url)
                         runCatching { CookieManager.getInstance().flush() }
                     }
 
@@ -621,6 +817,7 @@ fun PortalScreen(
                 if (!url.isNullOrBlank()) currentUrl = url
                 pageTitle = view.title?.takeIf { it.isNotBlank() } ?: "Jamabandi Haryana"
                 canGoBack = view.canGoBack()
+                installPortalSelectPicker(view, url ?: view.url)
                 runCatching { CookieManager.getInstance().flush() }
             }
 

@@ -243,12 +243,12 @@ object AspNetPortalClient {
     suspend fun runPortalDiagnostics(targetUrl: String): PortalDiagnosticsReport = withContext(Dispatchers.IO) {
         val startedAll = System.currentTimeMillis()
         val stages = mutableListOf<DiagnosticStageResult>()
-        val safeTarget = PortalUrlPolicy.validatePortalUrl(targetUrl)
-        val parsed = safeTarget?.toHttpUrlOrNull()
-        val host = PortalUrlPolicy.normalizeHost(parsed?.host)
-        val port = parsed?.port?.takeIf { it > 0 } ?: 443
+        val safeTargetRaw = PortalUrlPolicy.validatePortalUrl(targetUrl)
+        val parsedRaw = safeTargetRaw?.toHttpUrlOrNull()
+        val host = PortalUrlPolicy.normalizeHost(parsedRaw?.host)
+        val port = parsedRaw?.port?.takeIf { it > 0 } ?: 443
 
-        if (safeTarget == null || parsed == null) {
+        if (safeTargetRaw == null || parsedRaw == null) {
             recordDiagnostic(
                 stage = "diagnostics_init",
                 rawUrl = targetUrl,
@@ -275,9 +275,8 @@ object AspNetPortalClient {
                 )
             )
         }
-
-        val verifiedTarget: String = safeTarget
-        val verifiedParsed = parsed
+        val safeTarget: String = safeTargetRaw
+        val parsed = parsedRaw
 
         // Stage 1: DNS
         val dnsStart = System.currentTimeMillis()
@@ -390,7 +389,7 @@ object AspNetPortalClient {
         }
 
         // Stage 3: Strict TLS handshake (default system trust + HTTPS hostname verification)
-        if (verifiedParsed.scheme == "https") {
+        if (parsed.scheme == "https") {
             val tlsStart = System.currentTimeMillis()
             try {
                 Socket().use { rawSocket ->
@@ -452,7 +451,7 @@ object AspNetPortalClient {
             .followSslRedirects(false)
             .build()
 
-        var hopUrl: String = verifiedTarget
+        var hopUrl: String = safeTarget
         val visitedDiagHops = hashSetOf<String>()
         var redirects = 0
         var finalStatus: Int? = null
@@ -1724,7 +1723,8 @@ object AspNetPortalClient {
             if (options.isEmpty()) return@forEach
             val selectedVal = options.firstOrNull { it.selected }?.value ?: options.first().value
             val onChange = selectEl.attr("onchange")
-            val pbMatch = DO_POSTBACK_REGEX.find(onChange)
+            val pbMatch = Regex("__doPostBack\\(\\s*'([^']*)'\\s*,\\s*'([^']*)'\\s*\\)", RegexOption.IGNORE_CASE)
+                .find(onChange)
             val label = resolveFieldLabel(doc, selectEl, id, name)
             selectFields.add(
                 FormSelectField(
@@ -1740,41 +1740,50 @@ object AspNetPortalClient {
             )
         }
 
-        // 3. Radio button groups (e.g. Search By Owner Name / Khewat / Khasra / Date of Mutation)
+        // 3. Radio button groups (handles ASP.NET RadioButtonList tables, wrapped labels, single/double quotes)
         val radioMap = linkedMapOf<String, MutableList<FormRadioOption>>()
         val radioElements = linkedMapOf<String, Element>()
-        formScope.select("input[type=radio i]").forEach { radio ->
+        val radioNodes = formScope.select("input[type=radio i]").ifEmpty { doc.select("input[type=radio i]") }
+        val postBackRegex = Regex("__doPostBack\\(\\s*['\"]([^'\"]*)['\"]", RegexOption.IGNORE_CASE)
+        radioNodes.forEach { radio ->
             val name = radio.attr("name").trim()
             if (name.isBlank()) return@forEach
+            val style = radio.attr("style").lowercase().replace(" ", "")
+            if (style.contains("display:none") || style.contains("visibility:hidden")) return@forEach
             val id = radio.attr("id").trim()
             val value = radio.attr("value")
             val checked = radio.hasAttr("checked")
-            val postBackSnippet = listOf(
-                radio.attr("onclick"),
-                radio.attr("onchange"),
-                radio.parent()?.attr("onclick").orEmpty()
-            ).joinToString(" ")
+            val postBackSnippet = radio.attr("onclick") + " " + radio.attr("onchange")
             val triggersPostBack = postBackSnippet.contains("__doPostBack", ignoreCase = true)
-            val pbMatch = DO_POSTBACK_REGEX.find(postBackSnippet)
-            val postBackTarget = pbMatch?.groupValues?.getOrNull(1).orEmpty()
-            val postBackArgument = pbMatch?.groupValues?.getOrNull(2).orEmpty()
-            val optionLabel = extractRadioOptionLabel(doc, radio, id, value)
+            val postBackTarget = postBackRegex
+                .find(postBackSnippet)
+                ?.groupValues
+                ?.getOrNull(1)
+                .orEmpty()
+            val optionLabel = findLabelForId(doc, id)?.text()?.replace(Regex("\\s+"), " ")?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: radio.closest("label")?.text()?.replace(Regex("\\s+"), " ")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                ?: radio.nextElementSibling()?.takeIf { it.tagName() in setOf("label", "span") }
+                    ?.text()?.replace(Regex("\\s+"), " ")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                ?: radio.nextSibling()?.toString()?.replace(Regex("<[^>]+>"), "")?.replace(Regex("\\s+"), " ")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                ?: cleanIdentifierLabel(value)
             radioMap.getOrPut(name) { mutableListOf() }.add(
                 FormRadioOption(
                     value = value,
                     label = optionLabel,
                     checked = checked,
                     triggersPostBack = triggersPostBack,
-                    postBackTarget = postBackTarget,
-                    postBackArgument = postBackArgument
+                    postBackTarget = postBackTarget
                 )
             )
             radioElements.putIfAbsent(name, radio)
         }
         val radioGroups = radioMap.map { (name, opts) ->
             val selected = opts.firstOrNull { it.checked }?.value ?: opts.firstOrNull()?.value.orEmpty()
-            val optionLabels = opts.map { it.label.lowercase() }.toSet()
-            val label = radioElements[name]?.let { resolveRadioGroupLabel(doc, it, name, optionLabels) }
+            val label = radioElements[name]?.let { resolveRadioGroupLabel(doc, it, name, opts) }
                 ?: cleanIdentifierLabel(name)
             FormRadioGroup(
                 name = name,
@@ -1828,15 +1837,22 @@ object AspNetPortalClient {
                 submitButtons.add(FormSubmitButton(name = name, value = value, label = label))
             }
         }
-        doc.select("a[href*=__doPostBack], a[onclick*=__doPostBack], input[type=button i][onclick*=__doPostBack], button[onclick*=__doPostBack]").forEach { link ->
-            val snippet = "${link.attr("href")} ${link.attr("onclick")}"
-            val match = DO_POSTBACK_REGEX.find(snippet)
+        doc.select("a[href*=__doPostBack]").forEach { link ->
+            val href = link.attr("href")
+            val match = Regex("__doPostBack\\('([^']*)','([^']*)'\\)").find(href)
             if (match != null) {
                 val target = match.groupValues[1]
                 val arg = match.groupValues[2]
                 if (captchaRefreshControl != null && target == captchaRefreshControl.first) return@forEach
-                val label = link.text().ifBlank { link.attr("value") }.replace(Regex("\\s+"), " ").trim()
-                if (label.length in 2..45 && SEARCH_ACTION_KEYWORD_REGEX.containsMatchIn(label)) {
+                val label = link.text().trim()
+                if (label.length in 2..40 &&
+                    (label.contains("search", ignoreCase = true) ||
+                        label.contains("submit", ignoreCase = true) ||
+                        label.contains("view", ignoreCase = true) ||
+                        label.contains("show", ignoreCase = true) ||
+                        label.contains("check", ignoreCase = true) ||
+                        label.contains("nakal", ignoreCase = true))
+                ) {
                     val key = "pb:$target:$arg"
                     if (seenButtons.add(key)) {
                         submitButtons.add(
@@ -1975,7 +1991,8 @@ object AspNetPortalClient {
                 (descriptor.contains("cap") && (descriptor.contains("new") || descriptor.contains("img") || descriptor.contains("btn")))
             if (!looksLikeRefresh) continue
 
-            val pbMatch = DO_POSTBACK_REGEX.find("$href $onclick")
+            val pbMatch = Regex("__doPostBack\\(\\s*'([^']*)'\\s*,\\s*'([^']*)'\\s*\\)")
+                .find("$href $onclick")
             if (pbMatch != null) {
                 return pbMatch.groupValues[1] to pbMatch.groupValues[2]
             }
@@ -2098,7 +2115,8 @@ object AspNetPortalClient {
         val rawHref = a.attr("href").trim()
         val onclick = a.attr("onclick").trim()
 
-        val pbMatch = DO_POSTBACK_REGEX.find("$rawHref $onclick")
+        val pbMatch = Regex("__doPostBack\\(\\s*'([^']*)'\\s*,\\s*'([^']*)'\\s*\\)", RegexOption.IGNORE_CASE)
+            .find("$rawHref $onclick")
         if (pbMatch != null) {
             return ParsedActionLink(
                 label = label,
@@ -2143,6 +2161,45 @@ object AspNetPortalClient {
         return doc.select("label[for]").firstOrNull { it.attr("for") == id }
     }
 
+    private fun resolveRadioGroupLabel(
+        doc: Document,
+        firstRadio: Element,
+        name: String,
+        options: List<FormRadioOption>
+    ): String {
+        val optionLabelsLower = options.map { it.label.trim().lowercase() }.toSet()
+        // If inside an ASP.NET RadioButtonList table, inspect outside the radio table for the group caption
+        val radioTable = firstRadio.closest("table")
+        val searchAnchor = if (radioTable != null && radioTable.select("input[type=radio i]").size > 1) {
+            radioTable
+        } else {
+            firstRadio
+        }
+        val prevSibling = searchAnchor.previousElementSibling()
+        if (prevSibling != null) {
+            val prevText = prevSibling.text().replace(Regex("\\s+"), " ").trim().trimEnd(':', '*', ' ')
+            if (prevText.isNotBlank() && prevText.length <= 50 && prevText.lowercase() !in optionLabelsLower) {
+                return prevText
+            }
+        }
+        val parentRow = searchAnchor.parent()?.closest("tr, div.form-group, div.row, fieldset")
+        if (parentRow != null) {
+            val legend = parentRow.selectFirst("legend")?.text()?.replace(Regex("\\s+"), " ")?.trim()
+            if (!legend.isNullOrBlank() && legend.length <= 50 && legend.lowercase() !in optionLabelsLower) {
+                return legend
+            }
+            val labelEl = parentRow.select("label, th, span[id*=lbl i], td:first-child")
+                .firstOrNull { candidate ->
+                    val insideRadioTable = radioTable != null && candidate.parents().any { it === radioTable }
+                    val txt = candidate.text().replace(Regex("\\s+"), " ").trim().trimEnd(':', '*', ' ')
+                    !insideRadioTable && txt.isNotBlank() && txt.length <= 50 && txt.lowercase() !in optionLabelsLower
+                }
+            val text = labelEl?.text()?.replace(Regex("\\s+"), " ")?.trim()?.trimEnd(':', '*', ' ').orEmpty()
+            if (text.isNotBlank()) return text
+        }
+        return cleanIdentifierLabel(name).takeUnless { it.lowercase() in optionLabelsLower } ?: "Search By"
+    }
+
     private fun resolveFieldLabel(doc: Document, el: Element, id: String, name: String): String {
         findLabelForId(doc, id)?.text()?.replace(Regex("\\s+"), " ")?.trim()
             ?.takeIf { it.isNotBlank() }?.let { return it }
@@ -2172,84 +2229,7 @@ object AspNetPortalClient {
             .ifBlank { "Option" }
     }
 
-    private fun extractRadioOptionLabel(doc: Document, radio: Element, id: String, value: String): String {
-        findLabelForId(doc, id)?.text()?.replace(Regex("\\s+"), " ")?.trim()
-            ?.takeIf { it.isNotBlank() }?.let { return it }
-        // Wrapped <label><input type="radio" /> By Owner Name</label>
-        radio.closest("label")?.text()?.replace(Regex("\\s+"), " ")?.trim()
-            ?.takeIf { it.isNotBlank() }?.let { return it }
-        // Adjacent non-blank element sibling (e.g. <span>By Khasra</span> or <label>)
-        radio.nextElementSibling()?.takeIf { it.tagName() in setOf("label", "span", "b", "strong") }
-            ?.text()?.replace(Regex("\\s+"), " ")?.trim()
-            ?.takeIf { it.isNotBlank() }?.let { return it }
-        // Walk next sibling nodes skipping whitespace text nodes
-        var sib = radio.nextSibling()
-        while (sib != null) {
-            val cleaned = sib.toString().replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
-            if (cleaned.isNotBlank()) return cleaned
-            if (sib is Element && sib.tagName() in setOf("br", "input", "select", "tr", "td")) break
-            sib = sib.nextSibling()
-        }
-        return cleanIdentifierLabel(value)
-    }
-
-    private fun resolveRadioGroupLabel(
-        doc: Document,
-        firstRadio: Element,
-        name: String,
-        optionLabelsLower: Set<String>
-    ): String {
-        val container = firstRadio.closest("table, fieldset, div.form-group, div.row")
-        if (container != null && container.tagName() == "fieldset") {
-            container.selectFirst("legend")?.text()?.replace(Regex("\\s+"), " ")?.trim()
-                ?.takeIf { it.isNotBlank() }?.let { return it }
-        }
-        val prevSiblingLabel = container?.previousElementSibling()
-            ?.takeIf { it.tagName() in setOf("label", "span", "strong", "b", "h3", "h4", "p", "div") }
-            ?.text()?.replace(Regex("\\s+"), " ")?.trim()?.trimEnd(':', '*', ' ')
-        if (!prevSiblingLabel.isNullOrBlank() && prevSiblingLabel.length <= 48 &&
-            prevSiblingLabel.lowercase() !in optionLabelsLower
-        ) {
-            return prevSiblingLabel
-        }
-        val outerRow = container?.parent()?.closest("tr, div.form-group, div.row")
-        if (outerRow != null) {
-            val candidate = outerRow.selectFirst("label, th, span[id*=lbl i], td:first-child")
-                ?.text()?.replace(Regex("\\s+"), " ")?.trim()?.trimEnd(':', '*', ' ')
-            if (!candidate.isNullOrBlank() && candidate.length <= 48 &&
-                candidate.lowercase() !in optionLabelsLower &&
-                !optionLabelsLower.any { candidate.lowercase().contains(it) && candidate.length > it.length * 2 }
-            ) {
-                return candidate
-            }
-        }
-        val fallback = resolveFieldLabel(doc, firstRadio, firstRadio.attr("id"), name)
-        return if (fallback.lowercase() in optionLabelsLower) {
-            if (name.contains("search", ignoreCase = true) ||
-                name.contains("rbl", ignoreCase = true) ||
-                name.contains("select", ignoreCase = true) ||
-                optionLabelsLower.any { it.contains("owner") || it.contains("khasra") || it.contains("khewat") }
-            ) {
-                "Search By"
-            } else {
-                cleanIdentifierLabel(name)
-            }
-        } else {
-            fallback
-        }
-    }
-
     private fun extractOrigin(url: String): String {
         return PortalUrlPolicy.extractOrigin(url)
     }
-
-    private val DO_POSTBACK_REGEX = Regex(
-        """__doPostBack\(\s*['"]([^'"]*)['"]\s*,\s*['"]([^'"]*)['"]\s*\)""",
-        RegexOption.IGNORE_CASE
-    )
-
-    private val SEARCH_ACTION_KEYWORD_REGEX = Regex(
-        """(search|submit|view|show|check|nakal|owner|khewat|khasra|mutation|date|proceed|jamabandi|detail|find|get)""",
-        RegexOption.IGNORE_CASE
-    )
 }

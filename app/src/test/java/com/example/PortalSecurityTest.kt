@@ -407,4 +407,51 @@ class PortalSecurityTest {
         assertFalse(seenHeaders[1].keys.any { it.equals("Origin", ignoreCase = true) })
         assertFalse(seenHeaders[1].keys.any { it.equals("Referer", ignoreCase = true) })
     }
+
+    @Test
+    fun parseDocumentToPage_extractsAspNetRadioButtonListSearchOptions() {
+        val html = """
+            <html>
+              <head><title>Jamabandi Nakal</title></head>
+              <body>
+                <form id="aspnetForm" method="post" action="NakalRecord.aspx">
+                  <input type="hidden" name="__VIEWSTATE" value="VS1" />
+                  <table>
+                    <tr>
+                      <td><span id="lblSearchBy">Search By</span></td>
+                      <td>
+                        <table id="ctl00_ContentPlaceHolder1_rblSearchBy">
+                          <tr>
+                            <td><input id="rbl_0" type="radio" name="ctl00${'$'}ContentPlaceHolder1${'$'}rblSearchBy" value="owner" checked="checked" onclick="javascript:setTimeout(&quot;__doPostBack('ctl00${'$'}ContentPlaceHolder1${'$'}rblSearchBy${'$'}0','')&quot;, 0)" /><label for="rbl_0">By Owner Name</label></td>
+                            <td><input id="rbl_1" type="radio" name="ctl00${'$'}ContentPlaceHolder1${'$'}rblSearchBy" value="khewat" onclick="__doPostBack(&quot;ctl00${'$'}ContentPlaceHolder1${'$'}rblSearchBy${'$'}1&quot;,&quot;&quot;)" /><label for="rbl_1">By Khewat</label></td>
+                            <td><label><input id="rbl_2" type="radio" name="ctl00${'$'}ContentPlaceHolder1${'$'}rblSearchBy" value="khasra" />By Khasra / Survey No</label></td>
+                          </tr>
+                        </table>
+                      </td>
+                    </tr>
+                  </table>
+                </form>
+              </body>
+            </html>
+        """.trimIndent()
+        val url = "https://jamabandi.nic.in/land%20records/NakalRecord.aspx"
+        val page = AspNetPortalClient.parseDocumentToPage(Jsoup.parse(html, url), url, fetchCaptchaImage = false)
+
+        assertEquals(1, page.radioGroups.size)
+        val group = page.radioGroups.first()
+        assertEquals("Search By", group.label)
+        assertEquals("owner", group.selectedValue)
+        assertEquals(listOf("By Owner Name", "By Khewat", "By Khasra / Survey No"), group.options.map { it.label })
+        assertTrue(group.options[0].triggersPostBack)
+        assertEquals("ctl00\$ContentPlaceHolder1\$rblSearchBy\$0", group.options[0].postBackTarget)
+        assertTrue(group.options[1].triggersPostBack)
+        assertEquals("ctl00\$ContentPlaceHolder1\$rblSearchBy\$1", group.options[1].postBackTarget)
+    }
+
+    @Test
+    fun runPortalDiagnostics_rejectsUnsafeUrl() = runTest {
+        val report = AspNetPortalClient.runPortalDiagnostics("http://jamabandi.nic.in/")
+        assertFalse(report.overallOk)
+        assertEquals(PortalErrorCode.UNSAFE_DESTINATION, report.primaryErrorCode)
+    }
 }

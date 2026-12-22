@@ -287,52 +287,62 @@ test('classifyPortalError maps UNSAFE_DESTINATION and SUBMISSION_UNCERTAIN as no
   assert.equal(unsafe.retryable, false);
 });
 
-test('parseHtmlToPage extracts RadioButtonList search modes, wrapped/sibling labels, and double-quoted __doPostBack', async () => {
-  const session = getOrCreateSession('sess_sec_radio_001').session;
+test('parseHtmlToPage extracts ASP.NET RadioButtonList search options and group label cleanly', async () => {
+  const { session } = getOrCreateSession();
+  const url = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
   const html = `
     <html>
       <head><title>Jamabandi Nakal</title></head>
       <body>
         <form id="aspnetForm" method="post" action="NakalRecord.aspx">
-          <input type="hidden" name="__VIEWSTATE" value="vs123" />
-          <select name="ctl00$ddlVillage" onchange="__doPostBack(&quot;ctl00$ddlVillage&quot;,&quot;argV&quot;)">
-            <option value="-1">--Select--</option>
-            <option value="73" selected="selected">Palwal</option>
-          </select>
-          <table id="ctl00_rblSelect">
+          <input type="hidden" name="__VIEWSTATE" value="VS1" />
+          <table>
             <tr>
-              <td><label><input type="radio" name="ctl00$rblSelect" value="owner" checked="checked" onclick="__doPostBack('ctl00$rblSelect$0','m0')" /> By Owner Name</label></td>
-              <td><input type="radio" name="ctl00$rblSelect" value="khewat" id="rbl_1" /> <label for="rbl_1">By Khewat</label></td>
-              <td><input type="radio" name="ctl00$rblSelect" value="khasra" /><span>By Khasra</span></td>
-              <td><input type="radio" name="ctl00$rblSelect" value="mutation" /> By Date of Mutation</td>
+              <td><span id="lblSearchBy">Search By</span></td>
+              <td>
+                <table id="ctl00_ContentPlaceHolder1_rblSearchBy">
+                  <tr>
+                    <td><input id="rbl_0" type="radio" name="ctl00$ContentPlaceHolder1$rblSearchBy" value="owner" checked="checked" onclick="javascript:setTimeout(&quot;__doPostBack('ctl00$ContentPlaceHolder1$rblSearchBy$0','')&quot;, 0)" /><label for="rbl_0">By Owner Name</label></td>
+                    <td><input id="rbl_1" type="radio" name="ctl00$ContentPlaceHolder1$rblSearchBy" value="khewat" onclick="__doPostBack(&quot;ctl00$ContentPlaceHolder1$rblSearchBy$1&quot;,&quot;&quot;)" /><label for="rbl_1">By Khewat</label></td>
+                    <td><label><input id="rbl_2" type="radio" name="ctl00$ContentPlaceHolder1$rblSearchBy" value="khasra" />By Khasra / Survey No</label></td>
+                  </tr>
+                </table>
+              </td>
             </tr>
           </table>
-          <input type="button" value="Search by Owner" onclick="__doPostBack('ctl00$btnOwner','go')" />
         </form>
       </body>
     </html>
   `;
-  const page = await parseHtmlToPage(
-    session,
-    html,
-    'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
-    0,
-    false,
-  );
-  assert.equal(page.selectFields[0].triggersPostBack, true);
-  assert.equal(page.selectFields[0].postBackTarget, 'ctl00$ddlVillage');
-  assert.equal(page.selectFields[0].postBackArgument, 'argV');
-
+  const page = await parseHtmlToPage(session, html, url, 10, false);
   assert.equal(page.radioGroups.length, 1);
-  assert.equal(page.radioGroups[0].label, 'Search By');
+  const group = page.radioGroups[0];
+  assert.equal(group.label, 'Search By');
+  assert.equal(group.selectedValue, 'owner');
   assert.deepEqual(
-    page.radioGroups[0].options.map((o) => o.label),
-    ['By Owner Name', 'By Khewat', 'By Khasra', 'By Date of Mutation'],
+    group.options.map((o) => o.label),
+    ['By Owner Name', 'By Khewat', 'By Khasra / Survey No'],
   );
-  assert.equal(page.radioGroups[0].selectedValue, 'owner');
-  assert.equal(page.radioGroups[0].options[0].triggersPostBack, true);
-  assert.equal(page.radioGroups[0].options[0].postBackTarget, 'ctl00$rblSelect$0');
-  assert.equal(page.radioGroups[0].options[0].postBackArgument, 'm0');
-  assert.ok(page.submitButtons.some((b) => b.isPostBackLink && b.label === 'Search by Owner'));
+  assert.equal(group.options[0].triggersPostBack, true);
+  assert.equal(group.options[0].postBackTarget, 'ctl00$ContentPlaceHolder1$rblSearchBy$0');
+  assert.equal(group.options[1].triggersPostBack, true);
+  assert.equal(group.options[1].postBackTarget, 'ctl00$ContentPlaceHolder1$rblSearchBy$1');
+});
+
+test('rewriteHtmlForEmbed emits syntactically valid runtimeShim with searchable select overlay', () => {
+  const rewritten = rewriteHtmlForEmbed(
+    '<html><head><title>Test</title></head><body><select id="ddlKhasra"><option value="1">1//17/2</option></select></body></html>',
+    'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+    'test-session-12345',
+  );
+  const match = /<script data-jamabandi-shim="1">([\s\S]*?)<\/script>/.exec(rewritten);
+  assert.ok(match, 'Expected data-jamabandi-shim script tag');
+  const scriptBody = match[1];
+  // Verify the emitted JS parses cleanly with zero escaped-regex mistakes
+  assert.doesNotThrow(() => new Function(scriptBody));
+  assert.ok(scriptBody.includes('__jb_sel_overlay'));
+  assert.ok(scriptBody.includes('__jbSelectPickerReady'));
+  assert.ok(scriptBody.includes('Show more ('));
+  assert.ok(!scriptBody.includes('JavascriptInterface'));
 });
 

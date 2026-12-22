@@ -575,8 +575,8 @@ export function LiveLookupScreen({
         onCancelRetry={onCancelRetryQueue}
       />
 
-      {/* Loading / Postback Bar */}
-      {(isLoading || isPostingBack) && (
+      {/* Loading / Postback Bar (Backend Fetch mode only) */}
+      {fetchMode === 'backend_integration' && (isLoading || isPostingBack) && (
         <div className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
           <p className="text-xs font-semibold text-[var(--color-primary)]">
             {isLoading ? strings.lookupLoadingPage : strings.lookupPostBackProgress}
@@ -639,8 +639,8 @@ export function LiveLookupScreen({
         </div>
       )}
 
-      {/* Dynamic ASP.NET Form Card */}
-      {page && (
+      {/* Dynamic ASP.NET Form Card (Backend Fetch mode only) */}
+      {fetchMode === 'backend_integration' && page && (
         <div className="space-y-5 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5">
           {/* Cascading Selects */}
           {page.selectFields.length > 0 && (
@@ -673,6 +673,27 @@ export function LiveLookupScreen({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Cascading step indicator while Search By options await server postback */}
+          {page.radioGroups.length === 0 && nonCaptchaTextFields.length === 0 && page.selectFields.length > 0 && (
+            <div
+              data-testid="lookup-cascading-steps-hint"
+              className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-secondary-container)]/50 px-3.5 py-2.5 text-xs text-[var(--color-on-secondary-container)]"
+            >
+              <p className="font-semibold">Search options unlock step by step</p>
+              <p className="mt-0.5 opacity-90">
+                {sectionId === 'nakal'
+                  ? ['District', 'Tehsil', 'Village', 'Year', 'Owner / Khewat / Khasra']
+                      .map((step, idx) =>
+                        idx === Math.min(Math.max(0, page.selectFields.length - 1), 4)
+                          ? `[${step}]`
+                          : step,
+                      )
+                      .join(' → ')
+                  : 'Select a filter above to load the next options from jamabandi.nic.in.'}
+              </p>
             </div>
           )}
 
