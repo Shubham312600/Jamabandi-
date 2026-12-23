@@ -69,6 +69,13 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all { test ->
+        // Robolectric downloads its Android runtime independently of Gradle's
+        // dependency repositories. Use Google's Maven Central mirror here so
+        // CI does not depend on repo1.maven.org, which can return HTTP 429.
+        test.systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://maven-central.storage-download.googleapis.com/maven2/"
+        )
         test.testLogging {
           events(TestLogEvent.FAILED, TestLogEvent.SKIPPED)
           exceptionFormat = TestExceptionFormat.FULL
