@@ -14,6 +14,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -613,7 +615,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     )
 
-                    AnimatedVisibility(
+                    SafeAnimatedVisibility(
                         visible = currentRoute == ROUTE_HOME,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -654,7 +656,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         )
                     }
 
-                    AnimatedVisibility(
+                    SafeAnimatedVisibility(
                         visible = currentRoute == ROUTE_LOOKUP,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -743,7 +745,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     }
 
-                    AnimatedVisibility(
+                    SafeAnimatedVisibility(
                         visible = currentRoute == ROUTE_AI,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -813,7 +815,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     }
 
-                    AnimatedVisibility(
+                    SafeAnimatedVisibility(
                         visible = currentRoute == ROUTE_GUIDE,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -994,5 +996,22 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 onClose = { activePdfRecord = null }
             )
         }
+    }
+}
+
+
+@Composable
+private fun SafeAnimatedVisibility(
+    visible: Boolean,
+    enter: EnterTransition,
+    exit: ExitTransition = ExitTransition.None,
+    content: @Composable () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = enter,
+        exit = exit
+    ) {
+        content()
     }
 }
