@@ -444,7 +444,16 @@ export function SettingsScreen({
                   {tokenState.hasActiveSessionCookie
                     ? strings.sessionCookieActiveLabel
                     : strings.sessionCookieNoneLabel}
-                  {` · CAPTCHA: ${tokenState.captchaState ?? 'not_requested'}`}
+                  {` · CAPTCHA: ${(() => {
+                    const st = tokenState.captchaState ?? 'not_requested';
+                    const isHi = language === 'hi';
+                    if (st === 'available') return isHi ? 'उपलब्ध' : 'Available';
+                    if (st === 'not_required') return isHi ? 'आवश्यक नहीं' : 'Not required';
+                    if (st === 'missing') return isHi ? 'अनुपलब्ध' : 'Missing';
+                    if (st === 'unavailable') return isHi ? 'उपलब्ध नहीं' : 'Unavailable';
+                    if (st === 'not_requested') return isHi ? 'अनुरोध नहीं' : 'Not requested';
+                    return st.replace(/_/g, ' ');
+                  })()}`}
                 </p>
               </div>
             </div>

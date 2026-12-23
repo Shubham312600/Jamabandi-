@@ -100,6 +100,7 @@ export function App() {
     persona?: 'land_guide' | 'simple_citizen';
     autoFocus?: boolean;
     openAttachmentPicker?: boolean;
+    focusSection?: 'extract' | 'compare';
   } | null>(null);
   const [sessionId] = useState<string>(() => loadOrCreateSessionId());
   const [presets] = useState(() => loadPlotPresets());
@@ -395,7 +396,7 @@ export function App() {
   );
 
   const loadLookupModule = useCallback(
-    async (sectionId: PortalSectionId, explicitUrl?: string, forceFresh = false) => {
+    async (sectionId: PortalSectionId, explicitUrl?: string, forceFresh = false): Promise<boolean> => {
       const seq = ++requestSeqRef.current;
       const canonicalUrl = resolvePortalUrl(sectionId, discoveredMenu);
       const targetUrl =
@@ -419,7 +420,7 @@ export function App() {
         });
         setBackendReachable(true);
         const data = (await res.json()) as PortalPageResponse & { error?: string };
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current) return false;
         if (res.status === 403) {
           sessionTokenRef.current = null;
         }
@@ -444,7 +445,7 @@ export function App() {
           setRetryCountdownSeconds(null);
           saveBrowserPageSnapshot(sectionId, targetUrl, data.page);
           applyServerPage(data.page, data.tokenState, { resetTimer: true });
-          return;
+          return true;
         }
         // Server returned a stale cached snapshot preview while portal is busy/down
         if (data.page && prefs.autoFallbackSnapshot) {
@@ -463,7 +464,7 @@ export function App() {
           if (prefs.autoQueueOnTraffic) {
             queueAutoRetryFor(sectionId, targetUrl, false);
           }
-          return;
+          return false;
         }
         // Client-side offline browser snapshot fallback
         if (prefs.autoFallbackSnapshot) {
@@ -487,7 +488,7 @@ export function App() {
             if (prefs.autoQueueOnTraffic) {
               queueAutoRetryFor(sectionId, targetUrl, false);
             }
-            return;
+            return false;
           }
         }
         setLookupPage(null);
@@ -501,8 +502,9 @@ export function App() {
         if (prefs.autoQueueOnTraffic && !forceFresh && res.status !== 403) {
           queueAutoRetryFor(sectionId, targetUrl, false);
         }
+        return false;
       } catch (err) {
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current) return false;
         setBackendReachable(false);
         const errMsg = err instanceof Error ? err.message : strings.lookupErrorTitle;
         if (prefs.autoFallbackSnapshot) {
@@ -524,7 +526,7 @@ export function App() {
             if (prefs.autoQueueOnTraffic) {
               queueAutoRetryFor(sectionId, targetUrl, false);
             }
-            return;
+            return false;
           }
         }
         setLookupPage(null);
@@ -534,6 +536,7 @@ export function App() {
         if (prefs.autoQueueOnTraffic && !forceFresh) {
           queueAutoRetryFor(sectionId, targetUrl, false);
         }
+        return false;
       } finally {
         if (seq === requestSeqRef.current) {
           setIsLookupLoading(false);
@@ -553,7 +556,7 @@ export function App() {
     ],
   );
 
-  const handleResyncApi = useCallback(async () => {
+  const handleResyncApi = useCallback(async (): Promise<boolean> => {
     const seq = ++requestSeqRef.current;
     const targetUrl = resolvePortalUrl(lookupSection, discoveredMenu);
     setIsLookupLoading(true);
@@ -567,7 +570,7 @@ export function App() {
       });
       setBackendReachable(true);
       const data = (await res.json()) as PortalPageResponse & { error?: string };
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return false;
       if (res.status === 403) sessionTokenRef.current = null;
       if (data.sessionToken) sessionTokenRef.current = data.sessionToken;
       if (data.sessionStatus) setSessionStatus(data.sessionStatus);
@@ -587,7 +590,7 @@ export function App() {
           setTextValues({});
         }
         setLookupError(data.errorMessage || data.error || strings.lookupErrorTitle);
-        return;
+        return false;
       }
       setLookupResilience(data.resilience ?? { source: 'live', attempts: 1, circuitState: 'closed' });
       setLookupErrorCode(null);
@@ -597,10 +600,12 @@ export function App() {
       saveBrowserPageSnapshot(lookupSection, targetUrl, data.page);
       applyServerPage(data.page, data.tokenState, { resetTimer: true });
       showToast(strings.resyncApiSuccessToast);
+      return true;
     } catch (err) {
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return false;
       setBackendReachable(false);
       setLookupError(err instanceof Error ? err.message : strings.lookupErrorTitle);
+      return false;
     } finally {
       if (seq === requestSeqRef.current) {
         setIsLookupLoading(false);
@@ -1028,8 +1033,9 @@ export function App() {
     }
   };
 
-  const handleRunDiagnostics = useCallback(async () => {
-    const targetUrl = resolvePortalUrl(lookupSection, discoveredMenu);
+  const handleRunDiagnostics = useCallback(async (moduleId?: PortalSectionId): Promise<boolean> => {
+    const activeModule = moduleId ?? lookupSection;
+    const targetUrl = resolvePortalUrl(activeModule, discoveredMenu);
     setIsRunningDiagnostics(true);
     try {
       const healthRes = await fetch('/api/portal/health').catch(() => null);
@@ -1038,7 +1044,7 @@ export function App() {
       const res = await fetch('/api/portal/diagnostics', {
         method: 'POST',
         headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ url: targetUrl, moduleId: lookupSection }),
+        body: JSON.stringify({ url: targetUrl, moduleId: activeModule }),
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
@@ -1053,8 +1059,10 @@ export function App() {
         setLookupErrorCode(null);
         setLookupErrorStage(null);
       }
+      return true;
     } catch (err) {
       setLookupError(err instanceof Error ? err.message : strings.lookupErrorTitle);
+      return false;
     } finally {
       setIsRunningDiagnostics(false);
     }
@@ -1288,7 +1296,7 @@ export function App() {
   }, [vaultRecords]);
 
   const syncWithCloud = useCallback(
-    async (userId: string, pushLocal = true) => {
+    async (userId: string, pushLocal = true): Promise<boolean> => {
       setIsSyncingCloud(true);
       setCloudSyncError(null);
       try {
@@ -1321,13 +1329,13 @@ export function App() {
           for (const rec of toPush) {
             await saveCloudRecordMeta(userId, rec);
           }
-          await saveCloudPreferences(userId, currentPrefs);
         }
 
         const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         setCloudSyncStatus(
           `Synced ${mergedRecords.length} record(s) and ${cloudPicked.length} Picker link(s) at ${timeLabel}.`,
         );
+        return true;
       } catch (err) {
         if (isQuotaExceededError(err)) {
           setCloudSyncError(
@@ -1338,6 +1346,7 @@ export function App() {
             err instanceof Error ? 'Cloud sync could not complete right now. Please try again.' : 'Cloud sync error.',
           );
         }
+        return false;
       } finally {
         setIsSyncingCloud(false);
       }
@@ -1535,8 +1544,10 @@ export function App() {
       setAuthNotice('Sign in with Google to sync with Firebase.');
       return;
     }
-    await syncWithCloud(authUser.uid, true);
-    showToast('Cloud sync completed');
+    const ok = await syncWithCloud(authUser.uid, true);
+    if (ok) {
+      showToast('Cloud sync completed');
+    }
   }, [authUser, showToast, syncWithCloud]);
 
   const handleSaveLookupPdfToDrive = useCallback(async () => {
@@ -1626,7 +1637,11 @@ export function App() {
               setActiveTab('ai');
             }}
             onOpenAiNakal={() => {
-              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal' });
+              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal', focusSection: 'extract' });
+              setActiveTab('ai');
+            }}
+            onOpenAiCompare={() => {
+              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal', focusSection: 'compare' });
               setActiveTab('ai');
             }}
             onOpenAiTools={() => {
@@ -1638,7 +1653,19 @@ export function App() {
               void loadLookupModule(section);
             }}
             onOpenWebPortal={() => setActiveTab('portal')}
-            onOpenLandGuide={() => setActiveTab('tools')}
+            onOpenLandGuide={() => {
+              setAiLaunchIntent({
+                id: Date.now(),
+                subTab: 'chat',
+                persona: 'land_guide',
+                draft:
+                  prefs.language === 'hi'
+                    ? 'हरियाणा भूमि रिकॉर्ड शब्द (जमाबंदी, नकल, खेवट, खतौनी, खसरा, इंतकाल, गिरदावरी) आसान चरणों में समझाएं।'
+                    : 'Explain Haryana land record terms (Jamabandi, Nakal, Khewat, Khatauni, Khasra, Mutation, Girdawari) in simple steps.',
+                autoFocus: true,
+              });
+              setActiveTab('ai');
+            }}
             onOpenVaultRecord={(recordId) => {
               setSelectedVaultRecordId(recordId);
               setAiLaunchIntent({ id: Date.now(), subTab: 'nakal' });
@@ -1772,18 +1799,10 @@ export function App() {
               onSelectDropdownOption: (field, value) => {
                 void handleSelectDropdownChange(field, value);
               },
-              onRunDiagnostics: async () => {
-                await handleRunDiagnostics();
-                return true;
-              },
-              onRefreshPortalPage: async (moduleId) => {
-                await loadLookupModule(moduleId ?? lookupSection, undefined, true);
-                return true;
-              },
-              onResyncSession: async () => {
-                await handleResyncApi();
-                return true;
-              },
+              onRunDiagnostics: (moduleId) => handleRunDiagnostics(moduleId),
+              onRefreshPortalPage: (moduleId) =>
+                loadLookupModule(moduleId ?? lookupSection, undefined, true),
+              onResyncSession: () => handleResyncApi(),
               onExportCurrentResultPdf: () => {
                 if (!lookupPage?.tables || lookupPage.tables.length === 0) return false;
                 handleExportLookupPdf();

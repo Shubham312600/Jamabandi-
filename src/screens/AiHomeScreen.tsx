@@ -35,6 +35,7 @@ interface AiHomeScreenProps {
     openAttachmentPicker?: boolean;
   }) => void;
   onOpenAiNakal: () => void;
+  onOpenAiCompare?: () => void;
   onOpenAiTools: () => void;
   onOpenSmartFetch: (section: PortalSectionId) => void;
   onOpenWebPortal: () => void;
@@ -61,6 +62,7 @@ export function AiHomeScreen({
   vaultRecords,
   onOpenAiChat,
   onOpenAiNakal,
+  onOpenAiCompare,
   onOpenAiTools,
   onOpenSmartFetch,
   onOpenWebPortal,
@@ -275,7 +277,7 @@ export function AiHomeScreen({
                 testId: 'home-action-compare',
                 label: isHindi ? 'रिकॉर्ड\nतुलना' : 'Compare\nRecords',
                 icon: Scale,
-                onClick: onOpenAiNakal,
+                onClick: onOpenAiCompare ?? onOpenAiNakal,
               },
               {
                 id: 'ask',

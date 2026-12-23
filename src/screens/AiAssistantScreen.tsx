@@ -93,6 +93,7 @@ interface AiAssistantScreenProps {
     persona?: AiPersonaId;
     autoFocus?: boolean;
     openAttachmentPicker?: boolean;
+    focusSection?: 'extract' | 'compare';
   } | null;
 }
 
@@ -176,6 +177,100 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+async function parseJsonSafe<T>(res: Response): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  const raw = await res.text();
+  if (!raw) {
+    return { ok: false, error: `Empty server response (HTTP ${res.status}).` };
+  }
+  try {
+    return { ok: true, data: JSON.parse(raw) as T };
+  } catch {
+    return { ok: false, error: `Server returned an unexpected response (HTTP ${res.status}).` };
+  }
+}
+
+function renderInlineFormatting(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return (
+        <strong key={i} className="font-semibold">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+      return (
+        <em key={i} className="italic opacity-90">
+          {tok.slice(1, -1)}
+        </em>
+      );
+    }
+    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      return (
+        <code key={i} className="rounded bg-black/10 px-1 py-0.5 text-[11px] dark:bg-white/10">
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={i}>{tok}</React.Fragment>;
+  });
+}
+
+function renderFormattedMessage(text: string): React.ReactNode {
+  const lines = text.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let listItems: React.ReactNode[] = [];
+
+  const flushList = (key: string) => {
+    if (listItems.length > 0) {
+      blocks.push(
+        <ul key={key} className="my-1 ml-4 list-disc space-y-0.5">
+          {listItems}
+        </ul>,
+      );
+      listItems = [];
+    }
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`ul_${idx}`);
+      return;
+    }
+    if (/^-{3,}$/.test(line)) {
+      flushList(`ul_${idx}`);
+      blocks.push(<hr key={`hr_${idx}`} className="my-1.5 border-[var(--color-outline)]" />);
+      return;
+    }
+    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      flushList(`ul_${idx}`);
+      blocks.push(
+        <p key={`h_${idx}`} className="mt-1 font-bold text-[var(--color-on-surface)]">
+          {renderInlineFormatting(headingMatch[1])}
+        </p>,
+      );
+      return;
+    }
+    const bulletMatch = line.match(/^(?:[-*•])\s+(.+)$/);
+    if (bulletMatch) {
+      listItems.push(<li key={`li_${idx}`}>{renderInlineFormatting(bulletMatch[1])}</li>);
+      return;
+    }
+    flushList(`ul_${idx}`);
+    blocks.push(
+      <p key={`p_${idx}`} className="whitespace-pre-wrap">
+        {renderInlineFormatting(rawLine)}
+      </p>,
+    );
+  });
+  flushList('ul_end');
+
+  return <div className="space-y-1">{blocks}</div>;
+}
+
 export function AiAssistantScreen({
   language,
   appContext,
@@ -244,7 +339,11 @@ export function AiAssistantScreen({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const extractFileInputRef = useRef<HTMLInputElement | null>(null);
+  const extractConsentRef = useRef<HTMLInputElement | null>(null);
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const pendingAutoRunResultsRef = useRef<Record<string, AiToolExecutionResult[]>>({});
 
   const [lastLaunchIntentId, setLastLaunchIntentId] = useState<number | null>(null);
   if (launchIntent && launchIntent.id !== lastLaunchIntentId) {
@@ -261,10 +360,38 @@ export function AiAssistantScreen({
   }
 
   useEffect(() => {
-    if (!launchIntent?.openAttachmentPicker) return;
-    const timer = window.setTimeout(() => fileInputRef.current?.click(), 120);
-    return () => window.clearTimeout(timer);
+    if (!launchIntent) return;
+    const timers: number[] = [];
+    if (launchIntent.openAttachmentPicker) {
+      timers.push(window.setTimeout(() => fileInputRef.current?.click(), 120));
+    }
+    if (launchIntent.autoFocus && (!launchIntent.subTab || launchIntent.subTab === 'chat')) {
+      timers.push(window.setTimeout(() => chatInputRef.current?.focus(), 80));
+    }
+    if (launchIntent.subTab === 'nakal' && launchIntent.focusSection) {
+      const targetId =
+        launchIntent.focusSection === 'compare' ? 'nakal-compare' : 'nakal-extract';
+      timers.push(
+        window.setTimeout(() => {
+          document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120),
+      );
+    }
+    return () => {
+      for (const t of timers) window.clearTimeout(t);
+    };
   }, [launchIntent]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore stop errors on unmount
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
@@ -432,6 +559,11 @@ export function AiAssistantScreen({
 
       if (!turnToken || results.length === 0) return;
 
+      const bufferedAutoRun = pendingAutoRunResultsRef.current[turnToken] ?? [];
+      delete pendingAutoRunResultsRef.current[turnToken];
+      const mergedToolResults =
+        bufferedAutoRun.length > 0 ? [...bufferedAutoRun, ...results] : results;
+
       setIsSending(true);
       try {
         const res = await fetch('/api/ai/continue', {
@@ -439,14 +571,27 @@ export function AiAssistantScreen({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             turnStateToken: turnToken,
-            toolResults: results,
+            toolResults: mergedToolResults,
             persona,
             model: selectedModel,
             appContext,
             memoryNotes: memoryEnabled ? memoryItems : [],
           }),
         });
-        const data = (await res.json()) as AiChatApiResponse;
+        const parsed = await parseJsonSafe<AiChatApiResponse>(res);
+        if (!parsed.ok) {
+          appendMessage({
+            id: `msg_err_${Date.now()}`,
+            role: 'assistant',
+            text: parsed.error,
+            persona,
+            createdAtMillis: Date.now(),
+            error: 'AI_INVALID_RESPONSE',
+          });
+          setActiveTurnToken(null);
+          return;
+        }
+        const data = parsed.data;
         if (!data.ok) {
           appendMessage({
             id: `msg_err_${Date.now()}`,
@@ -533,7 +678,16 @@ export function AiAssistantScreen({
           memoryNotes: memoryEnabled ? memoryItems : [],
         }),
       });
-      const data = (await res.json()) as AiChatApiResponse;
+      const parsed = await parseJsonSafe<AiChatApiResponse>(res);
+      if (!parsed.ok) {
+        appendMessage(
+          makeChatMessage('msg_err', 'assistant', parsed.error, persona, {
+            error: 'AI_INVALID_RESPONSE',
+          }),
+        );
+        return;
+      }
+      const data = parsed.data;
       if (!data.ok) {
         appendMessage(
           makeChatMessage(
@@ -564,9 +718,23 @@ export function AiAssistantScreen({
       if (autoRunnable.length > 0 && needsApproval.length === 0) {
         await runToolBatchAndContinue(data.turnStateToken ?? null, autoRunnable);
       } else if (autoRunnable.length > 0) {
+        const autoResults: AiToolExecutionResult[] = [];
         for (const call of autoRunnable) {
           const result = await executeJamabandiTool(call.name, call.arguments, runtime, call.callId);
+          autoResults.push(result);
           setExecutedIds((prev) => ({ ...prev, [call.callId]: result }));
+        }
+        appendMessage(
+          makeChatMessage(
+            'msg_tools',
+            'assistant',
+            autoResults.map((r) => `${r.ok ? '✓' : '✕'} ${r.summary}`).join('\n'),
+            persona,
+            { toolResults: autoResults },
+          ),
+        );
+        if (data.turnStateToken) {
+          pendingAutoRunResultsRef.current[data.turnStateToken] = autoResults;
         }
       }
     } catch {
@@ -595,23 +763,28 @@ export function AiAssistantScreen({
 
   const handleVoiceToggle = () => {
     setVoiceNote(null);
+    if (isListening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+      setIsListening(false);
+      return;
+    }
+    type SpeechRecInstance = {
+      lang: string;
+      interimResults: boolean;
+      onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+      onerror: () => void;
+      onend: () => void;
+      start: () => void;
+      stop: () => void;
+    };
     const w = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
+      SpeechRecognition?: new () => SpeechRecInstance;
+      webkitSpeechRecognition?: new () => SpeechRecInstance;
     };
     const Rec = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!Rec) {
@@ -622,6 +795,7 @@ export function AiAssistantScreen({
       const rec = new Rec();
       rec.lang = language === 'hi' ? 'hi-IN' : 'en-IN';
       rec.interimResults = false;
+      recognitionRef.current = rec;
       setIsListening(true);
       rec.onresult = (event) => {
         const transcript = event.results?.[0]?.[0]?.transcript ?? '';
@@ -630,15 +804,35 @@ export function AiAssistantScreen({
         }
       };
       rec.onerror = () => {
+        recognitionRef.current = null;
         setVoiceNote('Voice recognition stopped or microphone permission was denied.');
         setIsListening(false);
       };
-      rec.onend = () => setIsListening(false);
+      rec.onend = () => {
+        recognitionRef.current = null;
+        setIsListening(false);
+      };
       rec.start();
     } catch {
+      recognitionRef.current = null;
       setVoiceNote('Could not start voice dictation.');
       setIsListening(false);
     }
+  };
+
+  const handleOpenExtractPicker = () => {
+    if (!extractConsent) {
+      setExtractError(
+        language === 'hi'
+          ? 'फ़ाइल चुनने से पहले कृपया नीचे सहमति बॉक्स पर टिक करें।'
+          : 'Please tick the consent box below before choosing a Nakal PDF or image.',
+      );
+      document.getElementById('nakal-extract')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.setTimeout(() => extractConsentRef.current?.focus(), 180);
+      return;
+    }
+    setExtractError(null);
+    extractFileInputRef.current?.click();
   };
 
   const handleExtractNakalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -677,11 +871,16 @@ export function AiAssistantScreen({
           },
         }),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseJsonSafe<{
         ok: boolean;
         document?: NakalStructuredDocument;
         errorMessage?: string;
-      };
+      }>(res);
+      if (!parsed.ok) {
+        setExtractError(parsed.error);
+        return;
+      }
+      const data = parsed.data;
       if (!data.ok || !data.document) {
         setExtractError(data.errorMessage || 'Extraction failed.');
         return;
@@ -1044,7 +1243,11 @@ export function AiAssistantScreen({
                           : 'border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)]'
                     }`}
                   >
-                    <p className="whitespace-pre-wrap">{msg.text}</p>
+                    {msg.role === 'assistant' ? (
+                      renderFormattedMessage(msg.text)
+                    ) : (
+                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                    )}
                     {msg.attachments && msg.attachments.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {msg.attachments.map((att) => (
@@ -1202,6 +1405,7 @@ export function AiAssistantScreen({
                         {att.name} ({formatBytes(att.sizeBytes)})
                         <button
                           type="button"
+                          aria-label={`Remove ${att.name}`}
                           onClick={() =>
                             setAttachments((prev) => prev.filter((item) => item.id !== att.id))
                           }
@@ -1254,6 +1458,7 @@ export function AiAssistantScreen({
                   {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                 </button>
                 <textarea
+                  ref={chatInputRef}
                   rows={1}
                   data-testid="ai-chat-input"
                   value={draftInput}
@@ -1305,7 +1510,7 @@ export function AiAssistantScreen({
             </button>
             <button
               type="button"
-              onClick={() => extractFileInputRef.current?.click()}
+              onClick={handleOpenExtractPicker}
               className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4 text-left transition hover:border-[#20C7C2]"
             >
               <ClipboardList className="mb-2 h-6 w-6 text-[#0B4A9E] dark:text-[#20C7C2]" />
@@ -1314,8 +1519,14 @@ export function AiAssistantScreen({
                 Upload a PDF or photo (≤5 MB) for structured review & unclear-row flags.
               </p>
             </button>
-            <a
-              href="#nakal-compare"
+            <button
+              type="button"
+              onClick={() =>
+                document.getElementById('nakal-compare')?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                })
+              }
               className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4 text-left transition hover:border-[#20C7C2]"
             >
               <GitCompare className="mb-2 h-6 w-6 text-[#0B4A9E] dark:text-[#20C7C2]" />
@@ -1323,12 +1534,13 @@ export function AiAssistantScreen({
               <p className="mt-1 text-[11px] text-[var(--color-on-surface-variant)]">
                 Highlight differences across two saved Vault records safely.
               </p>
-            </a>
+            </button>
             <button
               type="button"
               onClick={() => {
                 setSubTab('chat');
                 setDraftInput('Explain my selected Jamabandi Nakal owners, shares, and Khasra entries carefully.');
+                window.setTimeout(() => chatInputRef.current?.focus(), 80);
               }}
               className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4 text-left transition hover:border-[#20C7C2]"
             >
@@ -1341,7 +1553,10 @@ export function AiAssistantScreen({
           </div>
 
           {/* Read Nakal Structured Extractor */}
-          <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
+          <div
+            id="nakal-extract"
+            className="scroll-mt-20 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4"
+          >
             <h2 className="text-sm font-bold text-[var(--color-on-surface)]">
               Read Nakal (PDF / Image Structured Extraction)
             </h2>
@@ -1350,9 +1565,13 @@ export function AiAssistantScreen({
             </p>
             <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-[var(--color-on-surface)]">
               <input
+                ref={extractConsentRef}
                 type="checkbox"
                 checked={extractConsent}
-                onChange={(e) => setExtractConsent(e.target.checked)}
+                onChange={(e) => {
+                  setExtractConsent(e.target.checked);
+                  if (e.target.checked) setExtractError(null);
+                }}
               />
               I consent to send the selected file (max 5 MB) to the server Gemini AI for extraction.
             </label>
@@ -1367,7 +1586,7 @@ export function AiAssistantScreen({
               <button
                 type="button"
                 disabled={extracting}
-                onClick={() => extractFileInputRef.current?.click()}
+                onClick={handleOpenExtractPicker}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2344] px-4 py-2 text-xs font-bold text-[#20C7C2] hover:bg-[#12345e] disabled:opacity-50"
               >
                 <FileSearch className="h-4 w-4" />
@@ -1496,7 +1715,10 @@ export function AiAssistantScreen({
           </div>
 
           {/* Compare Records */}
-          <div id="nakal-compare" className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
+          <div
+            id="nakal-compare"
+            className="scroll-mt-20 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4"
+          >
             <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--color-on-surface)]">
               <GitCompare className="h-4 w-4 text-[#20C7C2]" />
               Compare Saved Vault Records
@@ -1661,6 +1883,23 @@ export function AiAssistantScreen({
               type="text"
               value={newMemoryText}
               onChange={(e) => setNewMemoryText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  const text = newMemoryText.trim();
+                  if (!text) return;
+                  setMemoryItems((prev) => [
+                    {
+                      id: `mem_${Date.now()}`,
+                      category: newMemoryCategory,
+                      text: text.slice(0, 200),
+                      createdAtMillis: Date.now(),
+                    },
+                    ...prev,
+                  ]);
+                  setNewMemoryText('');
+                }
+              }}
               placeholder="e.g. Prefer Kanal & Marla units in replies"
               className="min-w-[200px] flex-1 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-xs"
             />
@@ -1704,6 +1943,7 @@ export function AiAssistantScreen({
                     </div>
                     <button
                       type="button"
+                      aria-label={`Delete memory note: ${item.text}`}
                       onClick={() => setMemoryItems((prev) => prev.filter((m) => m.id !== item.id))}
                       className="text-[var(--color-on-surface-variant)] hover:text-red-500"
                     >

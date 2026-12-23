@@ -282,7 +282,13 @@ function mapAiError(err: unknown): { errorCode: string; errorMessage: string } {
       errorMessage: 'The server Gemini API key was rejected or lacks permission.',
     };
   }
-  if (status === 404 || lower.includes('not found') || lower.includes('model')) {
+  if (
+    status === 404 ||
+    lower.includes('not found') ||
+    lower.includes('unknown model') ||
+    lower.includes('invalid model') ||
+    lower.includes('model not supported')
+  ) {
     return {
       errorCode: 'AI_MODEL_NOT_FOUND',
       errorMessage: 'Selected Gemini model is currently unavailable.',
@@ -504,11 +510,14 @@ export async function runAiChatTurn(
       });
     }
 
+    const needsApprovalCount = pendingCalls.filter((c) => c.requiresConfirmation || c.riskTier >= 2).length;
     const baseReply = typeof response.output_text === 'string' ? response.output_text.trim() : '';
     const reply =
       baseReply ||
       (pendingCalls.length > 0
-        ? 'I prepared the requested action(s). Review any approval cards below before execution.'
+        ? needsApprovalCount > 0
+          ? 'I prepared the requested action(s). Review any approval cards below before execution.'
+          : 'Running requested read-only tool(s)...'
         : validationErrors.length > 0
           ? `Blocked invalid tool request(s): ${validationErrors.join(' ')}`
           : 'No response text was returned by the model. Please try rephrasing your question.');
@@ -667,11 +676,12 @@ export async function continueAiToolTurn(
           ? 'Additional tool step(s) prepared. Review below before running.'
           : 'Tool execution finished.';
 
+    const thoughtSummary = extractThoughtSummary(steps);
     return {
       ok: true,
       model,
       reply,
-      ...(extractThoughtSummary(steps) ? { thoughtSummary: extractThoughtSummary(steps) } : {}),
+      ...(thoughtSummary ? { thoughtSummary } : {}),
       ...(pendingCalls.length > 0 ? { pendingToolCalls: pendingCalls, turnStateToken: nextTurnToken } : {}),
     };
   } catch (err) {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
@@ -34,6 +34,16 @@ interface UtilitiesScreenProps {
 }
 
 type UtilityTab = 'stamp' | 'convert' | 'measure' | 'history';
+
+function createHistoryEntry(
+  entry: Omit<UtilityHistoryEntry, 'id' | 'createdAtIso'>,
+): UtilityHistoryEntry {
+  return {
+    ...entry,
+    id: `calc_${Date.now()}`,
+    createdAtIso: new Date().toISOString(),
+  };
+}
 
 const ALL_UNITS: LandUnit[] = ['acre', 'kanal', 'marla', 'sq_yd', 'sq_ft', 'sq_m', 'hectare', 'bigha'];
 
@@ -83,6 +93,15 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
   const [history, setHistory] = useState<UtilityHistoryEntry[]>(() => loadCalculationHistory());
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Stamp Duty state
   const [propertyValueInput, setPropertyValueInput] = useState('');
@@ -103,7 +122,7 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
   const [shapes, setShapes] = useState<PlotMeasurementShape[]>([
     {
       id: 'shape_1',
-      label: isHi ? 'भूखंड A' : 'Plot A',
+      label: 'Plot A',
       operation: 'add',
       mode: 'dimensions',
       lengthInput: '',
@@ -155,19 +174,35 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
   );
 
   const showNotice = (msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast(msg);
-    setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  };
+
+  const hasAnyMeasureInput = shapes.some(
+    (s) => s.lengthInput.trim().length > 0 || s.widthInput.trim().length > 0 || s.areaInput.trim().length > 0,
+  );
+
+  const shapeDisplayLabel = (shape: PlotMeasurementShape, idx: number): string => {
+    if (idx === 0 && shape.id === 'shape_1') {
+      return isHi ? 'भूखंड A' : 'Plot A';
+    }
+    if (isHi && shape.label.startsWith('Plot ')) {
+      return `भूखंड ${shape.label.slice(5)}`;
+    }
+    if (!isHi && shape.label.startsWith('भूखंड ')) {
+      return `Plot ${shape.label.slice(6)}`;
+    }
+    return shape.label;
   };
 
   const pushHistory = (entry: Omit<UtilityHistoryEntry, 'id' | 'createdAtIso'>) => {
-    const next: UtilityHistoryEntry[] = [
-      {
-        ...entry,
-        id: `calc_${Date.now()}`,
-        createdAtIso: new Date().toISOString(),
-      },
-      ...history,
-    ].slice(0, 50);
+    const next: UtilityHistoryEntry[] = [createHistoryEntry(entry), ...history].slice(0, 50);
     setHistory(next);
     saveCalculationHistory(next);
     showNotice(isHi ? 'इतिहास में सहेजा गया।' : 'Saved to calculation history.');
@@ -617,7 +652,9 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
           </div>
 
           {!conversion.valid ? (
-            <p className="text-xs font-medium text-[var(--color-error)]">{conversion.error}</p>
+            <p className="text-xs font-medium text-[var(--color-error)]">
+              {localizeStampMessage(conversion.error || 'Enter a valid positive number.', isHi)}
+            </p>
           ) : (
             <div className="space-y-3">
               <div className="grid gap-2 sm:grid-cols-2">
@@ -672,13 +709,19 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
           </p>
 
           <div className="space-y-3">
-            {shapes.map((shape, idx) => (
+            {shapes.map((shape, idx) => {
+              const displayLabel = shapeDisplayLabel(shape, idx);
+              const shapeHasInput =
+                shape.lengthInput.trim().length > 0 ||
+                shape.widthInput.trim().length > 0 ||
+                shape.areaInput.trim().length > 0;
+              return (
               <div
                 key={shape.id}
                 className="space-y-2.5 rounded-lg border border-[var(--color-outline-variant)] bg-[var(--color-background)] p-3.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[var(--color-on-surface)]">{shape.label}</span>
+                  <span className="text-xs font-bold text-[var(--color-on-surface)]">{displayLabel}</span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -704,7 +747,7 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
                     {shapes.length > 1 && (
                       <button
                         type="button"
-                        aria-label={isHi ? `${shape.label} हटाएं` : `Remove ${shape.label}`}
+                        aria-label={isHi ? `${displayLabel} हटाएं` : `Remove ${displayLabel}`}
                         onClick={() => setShapes((prev) => prev.filter((_, i) => i !== idx))}
                         className="rounded-md p-1.5 text-[var(--color-error)] hover:bg-[var(--color-error-container)]"
                       >
@@ -757,40 +800,51 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
                     <option value="m">{isHi ? 'मीटर (m)' : 'Metres (m)'}</option>
                   </select>
                 </div>
-                {measurement.errors[shape.id] && (
+                {hasAnyMeasureInput && (shapeHasInput || idx > 0) && measurement.errors[shape.id] && (
                   <p className="text-[11px] font-medium text-[var(--color-error)]">
-                    {measurement.errors[shape.id]}
+                    {isHi
+                      ? `${displayLabel}: कृपया मान्य धनात्मक लंबाई और चौड़ाई दर्ज करें।`
+                      : measurement.errors[shape.id]}
                   </p>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              setShapes((prev) => [
-                ...prev,
-                {
-                  id: `shape_${Date.now()}`,
-                  label: isHi ? `भूखंड ${prev.length + 1}` : `Plot ${prev.length + 1}`,
-                  operation: 'add',
-                  mode: 'dimensions',
-                  lengthInput: '',
-                  widthInput: '',
-                  linearUnit: 'ft',
-                  areaInput: '',
-                  areaUnit: 'sq_yd',
-                },
-              ])
-            }
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:border-[var(--color-primary)]"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isHi ? 'भूखंड / आकृति जोड़ें' : 'Add Plot / Shape'}</span>
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setShapes((prev) => [
+                  ...prev,
+                  {
+                    id: `shape_${Date.now()}`,
+                    label: `Plot ${prev.length + 1}`,
+                    operation: 'add',
+                    mode: 'dimensions',
+                    lengthInput: '',
+                    widthInput: '',
+                    linearUnit: 'ft',
+                    areaInput: '',
+                    areaUnit: 'sq_yd',
+                  },
+                ])
+              }
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-surface)] hover:border-[var(--color-primary)]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isHi ? 'भूखंड / आकृति जोड़ें' : 'Add Plot / Shape'}</span>
+            </button>
+          </div>
 
-          {measurement.isNegativeNetArea ? (
+          {!hasAnyMeasureInput ? (
+            <p className="text-xs text-[var(--color-on-surface-variant)]">
+              {isHi
+                ? 'कुल अनुमानित क्षेत्रफल देखने के लिए लंबाई और चौड़ाई दर्ज करें।'
+                : 'Enter length and width dimensions above to calculate the rough total area.'}
+            </p>
+          ) : measurement.isNegativeNetArea ? (
             <p className="text-xs font-semibold text-[var(--color-error)]">
               {isHi
                 ? `कुल क्षेत्रफल ऋणात्मक है (${measurement.totalSqMeters.toFixed(2)} m²)। घटाए गए आकार की जांच करें।`
@@ -798,18 +852,41 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
             </p>
           ) : (
             measurement.valid && (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {(['sq_m', 'sq_yd', 'sq_ft', 'marla', 'kanal', 'acre'] as LandUnit[]).map((u) => (
-                  <div
-                    key={u}
-                    className="flex justify-between rounded-lg border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3.5 py-2 text-xs"
-                  >
-                    <span className="text-[var(--color-on-surface-variant)]">{unitLabel(u)}</span>
-                    <span className="font-bold tabular-nums text-[var(--color-on-surface)]">
-                      {measurement.convertedTotals[u].toFixed(3)}
-                    </span>
-                  </div>
-                ))}
+              <div className="space-y-3">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(['sq_m', 'sq_yd', 'sq_ft', 'marla', 'kanal', 'acre'] as LandUnit[]).map((u) => (
+                    <div
+                      key={u}
+                      className="flex justify-between rounded-lg border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3.5 py-2 text-xs"
+                    >
+                      <span className="text-[var(--color-on-surface-variant)]">{unitLabel(u)}</span>
+                      <span className="font-bold tabular-nums text-[var(--color-on-surface)]">
+                        {measurement.convertedTotals[u].toFixed(3)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  data-testid="measure-save-history-btn"
+                  onClick={() =>
+                    pushHistory({
+                      kind: 'plot_measurement',
+                      title: isHi
+                        ? `कच्ची माप (${shapes.length} आकृति)`
+                        : `Rough Plot Measurement (${shapes.length} shape${shapes.length > 1 ? 's' : ''})`,
+                      summary: `${measurement.convertedTotals.sq_yd.toFixed(2)} sq yd | ${measurement.convertedTotals.sq_ft.toFixed(2)} sq ft | ${measurement.convertedTotals.marla.toFixed(3)} marla | ${measurement.totalSqMeters.toFixed(2)} sq m`,
+                      inputsSnapshot: {
+                        Shapes: String(shapes.length),
+                        TotalSqMeters: measurement.totalSqMeters.toFixed(3),
+                        TotalSqYards: measurement.convertedTotals.sq_yd.toFixed(3),
+                      },
+                    })
+                  }
+                  className="whitespace-nowrap rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--color-on-primary)] transition-opacity hover:opacity-95"
+                >
+                  {isHi ? 'इतिहास में सहेजें' : 'Save to History'}
+                </button>
               </div>
             )
           )}
