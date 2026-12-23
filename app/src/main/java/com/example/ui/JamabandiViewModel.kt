@@ -657,7 +657,7 @@ class JamabandiViewModel(
 
             if (field.triggersPostBack) {
                 val latestState = _nativeLookupState.value
-                val latestPage = latestState.page ?: page
+                val latestPage = latestState.page ?: resetPage
                 // Do not send a doomed ASP.NET postback when showing offline cached bootstrap without __VIEWSTATE
                 if (latestPage.hiddenFields.isEmpty()) {
                     openNativeLookup(
