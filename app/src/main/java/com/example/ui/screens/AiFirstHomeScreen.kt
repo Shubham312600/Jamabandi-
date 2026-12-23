@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
@@ -243,7 +246,7 @@ fun AiFirstHomeScreen(
                 ) {
                     // 1. Jamabandi AI Assistant Card
                     item {
-                        SafeAnimatedVisibility(
+                        SafeSafeVisibility(
                             visible = entered,
                             enter = fadeIn(tween(260)) + slideInVertically(tween(300)) { it / 8 }
                         ) {
@@ -337,7 +340,7 @@ fun AiFirstHomeScreen(
 
                     // 2. Recent Activity Card
                     item {
-                        SafeAnimatedVisibility(
+                        SafeSafeVisibility(
                             visible = entered,
                             enter = fadeIn(tween(300, delayMillis = 70)) +
                                 slideInVertically(tween(340, delayMillis = 70)) { it / 6 }
@@ -612,7 +615,7 @@ fun AiFirstHomeScreen(
             Dialog(onDismissRequest = { showAllActivity = false }) {
                 var modalVisible by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { modalVisible = true }
-                SafeAnimatedVisibility(
+                SafeSafeVisibility(
                     visible = modalVisible,
                     enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.93f)
                 ) {
@@ -851,17 +854,35 @@ private fun HomeActivityRow(
 
 
 @Composable
-private fun SafeAnimatedVisibility(
+private fun SafeSafeVisibility(
     visible: Boolean,
     enter: EnterTransition,
     exit: ExitTransition = ExitTransition.None,
     content: @Composable () -> Unit
 ) {
-    AnimatedVisibility(
+    SafeVisibility(
         visible = visible,
         enter = enter,
         exit = exit
     ) {
         content()
     }
+}
+
+
+@Composable
+private fun SafeVisibility(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable AnimatedVisibilityScope.() -> Unit
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = enter,
+        exit = exit,
+        content = content
+    )
 }
