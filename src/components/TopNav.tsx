@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Calculator, Globe, Landmark, Languages, Settings, Zap } from 'lucide-react';
+import { Calculator, Globe, Landmark, Languages, Settings, Sparkles, Zap } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 
-export type WebTab = 'portal' | 'lookup' | 'tools' | 'settings';
+export type WebTab = 'portal' | 'lookup' | 'ai' | 'tools' | 'settings';
 
 interface TopNavProps {
   activeTab: WebTab;
@@ -19,9 +19,10 @@ export function TopNav({
 }: TopNavProps) {
   const [emblemFailed, setEmblemFailed] = useState(false);
 
-  const navItems: { id: WebTab; label: string; icon: typeof Globe }[] = [
+  const navItems: { id: WebTab; label: string; icon: typeof Globe; accent?: boolean }[] = [
     { id: 'portal', label: strings.navPortal, icon: Globe },
     { id: 'lookup', label: strings.navLookup, icon: Zap },
+    { id: 'ai', label: strings.navAi, icon: Sparkles, accent: true },
     { id: 'tools', label: strings.navTools, icon: Calculator },
     { id: 'settings', label: strings.navSettings, icon: Settings },
   ];
@@ -67,17 +68,29 @@ export function TopNav({
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => onSelectTab(item.id)}
                   className={`relative flex items-center gap-2 whitespace-nowrap shrink-0 px-3.5 text-sm font-semibold transition-colors ${
-                    isActive
-                      ? 'text-[var(--color-primary)]'
-                      : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
+                    item.accent
+                      ? isActive
+                        ? 'text-[#0B4A9E] dark:text-[#20C7C2]'
+                        : 'text-[#0E7490] hover:text-[#0B4A9E] dark:text-[#20C7C2]'
+                      : isActive
+                        ? 'text-[var(--color-primary)]'
+                        : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {item.accent ? (
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-[#0B4A9E] to-[#20C7C2] text-white shadow-sm">
+                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    </span>
+                  ) : (
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
                   <span>{item.label}</span>
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-2 bottom-0 h-0.5 rounded-t-full bg-[var(--color-primary)]"
+                      className={`absolute inset-x-2 bottom-0 h-0.5 rounded-t-full ${
+                        item.accent ? 'bg-[#20C7C2]' : 'bg-[var(--color-primary)]'
+                      }`}
                     />
                   )}
                 </button>
@@ -103,12 +116,27 @@ export function TopNav({
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Primary"
-        className="no-print fixed inset-x-0 bottom-0 z-30 h-14 border-t border-[var(--color-outline)] bg-[var(--color-surface)] md:hidden"
+        className="no-print fixed inset-x-0 bottom-0 z-30 h-16 border-t border-[var(--color-outline)] bg-[var(--color-surface)] md:hidden"
       >
         <div className="mx-auto flex h-full max-w-lg items-center justify-around px-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
+            if (item.accent) {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`mobile-nav-${item.id}`}
+                  aria-current={isActive ? 'page' : undefined}
+                  aria-label={item.label}
+                  onClick={() => onSelectTab(item.id)}
+                  className="-mt-4 flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-full border-2 border-[var(--color-surface)] bg-gradient-to-br from-[#0B4A9E] to-[#20C7C2] text-white shadow-lg transition-transform active:scale-95"
+                >
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                </button>
+              );
+            }
             return (
               <button
                 key={item.id}

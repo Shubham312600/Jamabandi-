@@ -28,9 +28,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
@@ -75,6 +77,9 @@ import com.example.ui.components.JamabandiSwipeDrawerOverlay
 import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.RateAppUnavailableDialog
 import com.example.ui.components.drawerActionToPortalSection
+import com.example.ai.AiRepository
+import com.example.ai.ToolExecutionResult
+import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.NativeLookupScreen
 import com.example.ui.screens.PdfReaderScreen
@@ -86,6 +91,7 @@ import kotlinx.coroutines.launch
 
 const val ROUTE_PORTAL = "portal"
 const val ROUTE_LOOKUP = "lookup"
+const val ROUTE_AI = "ai"
 const val ROUTE_GUIDE = "guide"
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -109,6 +115,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val plotPresets by viewModel.plotPresets.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
+    val aiRepository = remember { AiRepository(baseUrlProvider = { "" }) }
     var currentRoute by rememberSaveable { mutableStateOf(ROUTE_PORTAL) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var showSavePdfDialog by remember { mutableStateOf(false) }
@@ -343,6 +350,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 tag = "nav_lookup"
             ),
             AppBottomDestination(
+                route = ROUTE_AI,
+                label = strings.navAi,
+                selectedIcon = Icons.Filled.AutoAwesome,
+                unselectedIcon = Icons.Outlined.AutoAwesome,
+                tag = "nav_ai"
+            ),
+            AppBottomDestination(
                 route = ROUTE_GUIDE,
                 label = strings.navSettings,
                 selectedIcon = Icons.Filled.Settings,
@@ -361,9 +375,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             !showRateUnavailableDialog &&
             !showPrivacyDialog &&
             activePdfRecord == null &&
-            (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || browserState.canGoBack)
+            (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI || browserState.canGoBack)
     ) {
-        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP) {
+        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI) {
             navigateToRoute(ROUTE_PORTAL)
         } else if (browserState.hasPopupOpen) {
             popupCloseNonce = System.currentTimeMillis()
@@ -372,7 +386,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         }
     }
 
-    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || browserState.canGoBack || browserState.hasPopupOpen
+    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI || browserState.canGoBack || browserState.hasPopupOpen
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -397,7 +411,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     homeContentDescription = strings.headerHomeDesc,
                     menuContentDescription = strings.headerMenuDesc,
                     onBackClick = {
-                        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP) {
+                        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI) {
                             navigateToRoute(ROUTE_PORTAL)
                         } else if (browserState.hasPopupOpen) {
                             popupCloseNonce = System.currentTimeMillis()
@@ -589,6 +603,53 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 onShowMessage = { msg ->
                                     scope.launch {
                                         snackbarHostState.showSnackbar(msg)
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    if (currentRoute == ROUTE_AI) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
+                            AiAssistantScreen(
+                                aiRepository = aiRepository,
+                                languageCode = language.code,
+                                currentPageRevision = nativeLookupState.lastLiveSuccessAtMillis ?: 0L,
+                                onOpenSmartFetchNakal = {
+                                    navigateToRoute(ROUTE_LOOKUP)
+                                    viewModel.openNativeLookup(PortalSection.NAKAL)
+                                },
+                                onOpenWebPortal = {
+                                    navigateToRoute(ROUTE_PORTAL)
+                                },
+                                onShowMessage = { msg ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                                onExecuteLocalTool = { toolName, args, callId ->
+                                    when (toolName) {
+                                        "navigate_to_screen" -> {
+                                            when (args.optString("screen")) {
+                                                "portal" -> navigateToRoute(ROUTE_PORTAL)
+                                                "lookup" -> navigateToRoute(ROUTE_LOOKUP)
+                                                "settings" -> navigateToRoute(ROUTE_GUIDE)
+                                                else -> navigateToRoute(ROUTE_AI)
+                                            }
+                                            ToolExecutionResult(callId, true, toolName, "Navigated to ${args.optString("screen")}.")
+                                        }
+                                        "request_captcha_from_user",
+                                        "fetch_jamabandi_nakal",
+                                        "submit_portal_lookup" -> {
+                                            navigateToRoute(ROUTE_LOOKUP)
+                                            viewModel.openNativeLookup(PortalSection.NAKAL)
+                                            ToolExecutionResult(callId, true, toolName, "Opened Smart Fetch for manual user confirmation and CAPTCHA.", requiresUserAction = true)
+                                        }
+                                        else -> ToolExecutionResult(callId, false, toolName, "This tool requires running inside the companion web app or approved local bridge.", errorCode = "UNSUPPORTED_LOCAL")
                                     }
                                 }
                             )

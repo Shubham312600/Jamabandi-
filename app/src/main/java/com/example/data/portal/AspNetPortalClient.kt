@@ -88,7 +88,7 @@ object AspNetPortalClient {
 
     private const val WARM_NAKAL_TTL_MS = 45_000L
     private val DO_POST_BACK_REGEX =
-        Regex("__doPostBack\\(\\s*['\"]([^'\"]*)['\"]\\s*(?:,\\s*['\"]([^'\"]*)['\"])?\\s*\\)", RegexOption.IGNORE_CASE)
+        Regex("__doPostBack\\(\\s*\\\\?['\"]([^'\"\\\\]*)\\\\?['\"]\\s*(?:,\\s*\\\\?['\"]([^'\"\\\\]*)\\\\?['\"])?\\s*\\)", RegexOption.IGNORE_CASE)
     const val UNCERTAIN_POST_MESSAGE =
         "The portal connection was interrupted. We cannot confirm whether the request was processed. Return to the portal page and check its current state before submitting again."
 
@@ -1817,7 +1817,7 @@ object AspNetPortalClient {
         // 3. Radio button groups (handles ASP.NET RadioButtonList tables, wrapped labels, single/double quotes)
         val radioMap = linkedMapOf<String, MutableList<FormRadioOption>>()
         val radioElements = linkedMapOf<String, Element>()
-        val radioNodes = formScope.select("input[type=radio]").ifEmpty { doc.select("input[type=radio]") }
+        val radioNodes = formScope.select("input[type=radio i]").ifEmpty { doc.select("input[type=radio i]") }
         radioNodes.forEach { radio ->
             val name = radio.attr("name").trim()
             if (name.isBlank()) return@forEach
@@ -1826,7 +1826,8 @@ object AspNetPortalClient {
             val id = radio.attr("id").trim()
             val value = radio.attr("value")
             val checked = radio.hasAttr("checked")
-            val postBackSnippet = radio.attr("onclick") + " " + radio.attr("onchange")
+            val parentSnippet = "${radio.parent()?.attr("onclick").orEmpty()} ${radio.parent()?.attr("onchange").orEmpty()}"
+            val postBackSnippet = "${radio.attr("onclick")} ${radio.attr("onchange")} $parentSnippet"
             val triggersPostBack = postBackSnippet.contains("__doPostBack", ignoreCase = true)
             val postBackMatch = DO_POST_BACK_REGEX.find(postBackSnippet)
             val postBackTarget = postBackMatch?.groupValues?.getOrNull(1).orEmpty()
@@ -2072,7 +2073,8 @@ object AspNetPortalClient {
             fetchDurationMs = fetchDurationMs,
             tables = parsedTables,
             actionLinks = actionLinks,
-            serverNotice = notice
+            serverNotice = notice,
+            rawHtml = if (parsedTables.isNotEmpty() && html.length <= 400_000) html else ""
         )
     }
 

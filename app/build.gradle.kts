@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.jamabandiharyana.mvrkpx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 48
-    versionName = "1.1.46"
+    versionCode = 49
+    versionName = "1.1.47"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -99,6 +99,9 @@ secrets {
   ignoreList.add("REQUIRE_EXTERNAL_SESSION_STORE")
   ignoreList.add("SESSION_TTL_MINUTES")
   ignoreList.add("PORTAL_REQUEST_TIMEOUT_MS")
+  ignoreList.add("GEMINI_API_KEY")
+  ignoreList.add("AI_REQUIRE_AUTH")
+  ignoreList.add("AI_AUTH_TOKEN")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

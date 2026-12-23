@@ -92,7 +92,8 @@ data class NativePortalPage(
     val oldestCachedAtMillis: Long? = null,
     val tables: List<ParsedResultTable>,
     val actionLinks: List<ParsedActionLink>,
-    val serverNotice: String?
+    val serverNotice: String?,
+    val rawHtml: String = ""
 )
 
 enum class CaptchaState {

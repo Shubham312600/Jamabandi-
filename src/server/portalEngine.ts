@@ -1490,7 +1490,7 @@ export async function parseHtmlToPage(
     const checked = radio.attr('checked') !== undefined;
     const snippet = `${radio.attr('onclick') || ''} ${radio.attr('onchange') || ''}`;
     const triggersPostBack = snippet.toLowerCase().includes('__dopostback');
-    const pbMatch = snippet.match(/__doPostBack\(\s*['"]([^'"]*)['"]/i);
+    const pbMatch = snippet.match(/__doPostBack\(\s*\\?['"]([^'"\\]*)\\?['"]\s*(?:,\s*\\?['"]([^'"\\]*)\\?['"])?/i);
     const postBackTarget = pbMatch ? pbMatch[1] : '';
     const nextEl = radio.next();
     const nextTag = nextEl.prop('tagName')?.toLowerCase() || '';

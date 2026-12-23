@@ -813,7 +813,24 @@ fun NativeLookupScreen(
                                         val pHay = "${prev.label} ${prev.id} ${prev.name}".lowercase()
                                         !(pHay.contains("language") || pHay.contains("lang") || pHay.contains("भाषा"))
                                     }
-                                    val waitingForParent = !isLangField && hasPriorNonLang && selectField.options.size <= 1
+                                    val isKhasraOrRecordField = fieldHay.contains("khasra") ||
+                                        fieldHay.contains("khesra") ||
+                                        fieldHay.contains("murabba") ||
+                                        fieldHay.contains("mustatil") ||
+                                        fieldHay.contains("killa") ||
+                                        fieldHay.contains("survey") ||
+                                        fieldHay.contains("khewat") ||
+                                        fieldHay.contains("khatoni") ||
+                                        fieldHay.contains("khatauni") ||
+                                        fieldHay.contains("खसरा") ||
+                                        fieldHay.contains("मुरब्बा") ||
+                                        fieldHay.contains("मुस्ततील") ||
+                                        fieldHay.contains("खेवट") ||
+                                        fieldHay.contains("खतौनी")
+                                    val waitingForParent = !isLangField &&
+                                        !isKhasraOrRecordField &&
+                                        hasPriorNonLang &&
+                                        selectField.options.isEmpty()
                                     val fieldIcon = when {
                                         fieldHay.contains("district") || fieldHay.contains("dist") || fieldHay.contains("dname") || fieldHay.contains("जिला") -> Icons.Filled.AccountBalance
                                         fieldHay.contains("tehsil") || fieldHay.contains("teh") || fieldHay.contains("tname") || fieldHay.contains("तहसील") -> Icons.Filled.LocationOn

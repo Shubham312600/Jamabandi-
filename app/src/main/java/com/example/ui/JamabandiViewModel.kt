@@ -22,6 +22,7 @@ import com.example.data.portal.FormRadioOption
 import com.example.data.portal.FormSelectField
 import com.example.data.portal.FormSubmitButton
 import com.example.data.portal.ImportedDocumentResult
+import com.example.data.portal.NakalReportParser
 import com.example.data.portal.NativePortalPage
 import com.example.data.portal.ParsedActionLink
 import com.example.data.portal.ParsedResultTable
@@ -107,10 +108,10 @@ class JamabandiViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val saveFolderUri: StateFlow<String?> = preferences.saveFolderUriFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val saveFolderPath: StateFlow<String?> = preferences.saveFolderPathFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private var lastFallbackExport: Triple<File, String, String>? = null
 
@@ -1073,15 +1074,65 @@ class JamabandiViewModel(
         viewModelScope.launch {
             _isCapturingPdf.value = true
             try {
-                val title = page.pageTitle.ifBlank { "Jamabandi ${current.section.name}" }
-                val hints = buildLookupMetadataHints(page, current.selectValues)
+                var targetPage = page
+                val hints = buildLookupMetadataHints(targetPage, current.selectValues)
+
+                // If the current page is only the compact search index table (e.g. Col 1 | Khewat | Khatoni),
+                // automatically follow the Nakal detail link so the exported PDF contains full land details.
+                if (isIndexOnlyNakalTable(targetPage, hints)) {
+                    val detailLink = findNakalDetailLink(targetPage)
+                    if (detailLink != null) {
+                        val fetchedResult = if (detailLink.isPostBack) {
+                            AspNetPortalClient.submitPostBack(
+                                page = targetPage,
+                                eventTarget = detailLink.postBackTarget,
+                                eventArgument = detailLink.postBackArgument,
+                                selectValues = current.selectValues,
+                                radioValues = current.radioValues,
+                                textValues = current.textValues,
+                                submitButton = null,
+                                fetchCaptchaImage = false,
+                                sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                            )
+                        } else if (detailLink.url.startsWith("https://", ignoreCase = true)) {
+                            AspNetPortalClient.loadFormPage(
+                                url = detailLink.url,
+                                fetchCaptchaImage = false,
+                                forceFresh = true
+                            )
+                        } else {
+                            Result.failure(IllegalArgumentException("Unsupported Nakal link"))
+                        }
+
+                        fetchedResult.getOrNull()?.let { fetchedPage ->
+                            if (fetchedPage.tables.isNotEmpty() || fetchedPage.rawHtml.isNotBlank()) {
+                                targetPage = fetchedPage
+                                applyPostBackResult(Result.success(fetchedPage), previousPage = page)
+                            }
+                        }
+                    }
+                    // Guard against exporting a misleading 1-row index table as a complete Nakal PDF.
+                    if (isIndexOnlyNakalTable(targetPage, buildLookupMetadataHints(targetPage, current.selectValues))) {
+                        _events.emit(
+                            UiEvent.ShowMessage(
+                                message = "This is only the search summary row (Khewat/Khatoni). Tap the 'Nakal' link inside the table or use Open in Web Portal to load the full record before saving.",
+                                openVaultAction = false
+                            )
+                        )
+                        return@launch
+                    }
+                }
+
+                val finalHints = buildLookupMetadataHints(targetPage, current.selectValues)
+                val title = targetPage.pageTitle.ifBlank { "Jamabandi ${current.section.name}" }
                 val result = PortalPdfEngine.renderNativeTablesToPdf(
                     context = context,
                     title = title,
-                    sourceUrl = page.currentUrl,
-                    tables = page.tables,
-                    serverNotice = page.serverNotice,
-                    metadataHints = hints
+                    sourceUrl = targetPage.currentUrl,
+                    tables = targetPage.tables,
+                    serverNotice = targetPage.serverNotice,
+                    metadataHints = finalHints,
+                    rawHtml = targetPage.rawHtml
                 )
                 result.fold(
                     onSuccess = { (file, sizeBytes, report) ->
@@ -1103,7 +1154,7 @@ class JamabandiViewModel(
                                 khewatNumber = report.primaryKhewat,
                                 khasraNumber = report.primaryKhasra,
                                 ownerName = report.primaryOwner,
-                                sourceUrl = page.currentUrl,
+                                sourceUrl = targetPage.currentUrl,
                                 localFilePath = file.absolutePath,
                                 fileSizeBytes = sizeBytes
                             )
@@ -1158,6 +1209,42 @@ class JamabandiViewModel(
             } finally {
                 _isCapturingPdf.value = false
             }
+        }
+    }
+
+    private fun isIndexOnlyNakalTable(
+        page: NativePortalPage,
+        metadataHints: Map<String, String>
+    ): Boolean {
+        if (page.tables.isEmpty()) return false
+        if (page.rawHtml.isNotBlank()) {
+            val parsed = NakalReportParser.parseHtml(
+                html = page.rawHtml,
+                sourceUrl = page.currentUrl.ifBlank { "https://jamabandi.nic.in/" },
+                fallbackTitle = page.pageTitle,
+                metadataHints = metadataHints
+            )
+            if (parsed != null && parsed.isStructuredNakal && (parsed.mainRows.isNotEmpty() || parsed.landDetails.isNotEmpty())) {
+                return false
+            }
+        }
+        val allCompact = page.tables.all { it.headers.size <= 4 }
+        val mentionsIndexColumns = page.tables.any { table ->
+            val joinedHeaders = table.headers.joinToString(" ").lowercase()
+            joinedHeaders.contains("khewat") || joinedHeaders.contains("khatoni") ||
+                joinedHeaders.contains("khatauni") || joinedHeaders.contains("खेवट") ||
+                joinedHeaders.contains("खतौनी")
+        }
+        val hasNakalAction = findNakalDetailLink(page) != null
+        return allCompact && mentionsIndexColumns && hasNakalAction
+    }
+
+    private fun findNakalDetailLink(page: NativePortalPage): ParsedActionLink? {
+        val candidates = page.tables.flatMap { it.rowLinks } + page.actionLinks
+        return candidates.firstOrNull { link ->
+            val lbl = link.label.trim().lowercase()
+            lbl == "nakal" || lbl.contains("nakal") || lbl.contains("नकल") ||
+                lbl.contains("view") || lbl.contains("print") || lbl.contains("देखें")
         }
     }
 
@@ -1339,7 +1426,16 @@ class JamabandiViewModel(
                         isPostingBack = false,
                         page = finalPage,
                         selectValues = resolvedSelects,
-                        radioValues = finalPage.radioGroups.associate { it.name to it.selectedValue },
+                        radioValues = finalPage.radioGroups.associate { grp ->
+                            val prevVal = prev.radioValues[grp.name].orEmpty()
+                            val hasExplicitChecked = grp.options.any { it.checked }
+                            val resolved = when {
+                                hasExplicitChecked && grp.selectedValue.isNotBlank() -> grp.selectedValue
+                                prevVal.isNotBlank() && grp.options.any { it.value == prevVal } -> prevVal
+                                else -> grp.selectedValue
+                            }
+                            grp.name to resolved
+                        },
                         textValues = finalPage.textFields.associate { field ->
                             val existing = if (field.isCaptchaField && captchaRejected) "" else prev.textValues[field.name]
                             field.name to (field.value.ifBlank { existing.orEmpty() })

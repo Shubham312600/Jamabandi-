@@ -38,13 +38,31 @@ import {
   warmupNakalForSession,
 } from './src/server/portalEngine.ts';
 
+import {
+  continueAiToolTurn,
+  extractNakalDocument,
+  getAiStatus,
+  isAiKeyConfigured,
+  runAiChatTurn,
+  runAiDraft,
+  verifyAiAuthHeader,
+} from './src/server/aiAgent.ts';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 app.disable('x-powered-by');
 app.use(securityHeadersMiddleware);
-app.use(express.json({ limit: '1mb' }));
+app.use('/api/ai', express.json({ limit: '24mb' }));
+const defaultJsonParser = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/ai')) {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 function sanitizeFieldRecord(input: unknown): Record<string, string> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
@@ -92,6 +110,7 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 
 const portalRateLimiter = createRateLimiter(60, 60_000);
 const diagnosticsRateLimiter = createRateLimiter(12, 60_000);
+const aiRateLimiter = createRateLimiter(20, 60_000);
 
 function readCookieValue(req: express.Request, name: string): string | undefined {
   const header = req.header('cookie');
@@ -850,6 +869,138 @@ app.get('/api/portal/asset', async (req, res) => {
   } catch {
     res.status(502).set('X-Content-Type-Options', 'nosniff').send('Asset unavailable');
   }
+});
+
+// ---- Server-side Gemini AI Assistant & Nakal Intelligence endpoints ----
+app.use('/api/ai', aiRateLimiter);
+app.use('/api/ai', (req, res, next) => {
+  const isStateChanging =
+    req.method === 'POST' ||
+    req.method === 'PUT' ||
+    req.method === 'PATCH' ||
+    req.method === 'DELETE';
+  if (isStateChanging) {
+    const allowed = isOriginAllowedForCsrf(
+      req.header('origin'),
+      req.header('host'),
+      req.header('x-forwarded-host'),
+    );
+    if (!allowed) {
+      res.status(403).json({
+        ok: false,
+        errorCode: 'HTTP_ACCESS_DENIED',
+        errorMessage: 'Cross-origin AI request rejected.',
+      });
+      return;
+    }
+  }
+  if (!verifyAiAuthHeader(req.header('authorization'))) {
+    res.status(401).json({
+      ok: false,
+      errorCode: 'AI_UNAUTHORIZED',
+      errorMessage: 'Valid bearer authorization token is required.',
+    });
+    return;
+  }
+  next();
+});
+
+app.get('/api/ai/status', (_req, res) => {
+  res.json(getAiStatus());
+});
+
+app.post('/api/ai/test', async (_req, res) => {
+  if (!isAiKeyConfigured()) {
+    res.status(503).json({
+      ok: false,
+      errorCode: 'AI_KEY_MISSING',
+      errorMessage: 'Server GEMINI_API_KEY is not configured yet.',
+    });
+    return;
+  }
+  const result = await runAiChatTurn({
+    message: 'Reply with one short sentence confirming you are ready to assist with Haryana land records.',
+    persona: 'simple_citizen',
+  });
+  res.status(result.ok ? 200 : 502).json(result);
+});
+
+app.post('/api/ai/chat', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const result = await runAiChatTurn({
+    message: body.message,
+    persona: body.persona,
+    history: body.history,
+    appContext: body.appContext,
+    attachments: body.attachments,
+    memoryNotes: body.memoryNotes,
+  });
+  const status = result.ok
+    ? 200
+    : result.errorCode === 'INVALID_INPUT' || result.errorCode === 'INVALID_ATTACHMENT'
+      ? 400
+      : result.errorCode === 'AI_KEY_MISSING'
+        ? 503
+        : result.errorCode === 'AI_RATE_LIMITED'
+          ? 429
+          : 502;
+  res.status(status).json(result);
+});
+
+app.post('/api/ai/continue', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const result = await continueAiToolTurn({
+    turnStateToken: body.turnStateToken,
+    toolResults: body.toolResults,
+    persona: body.persona,
+    appContext: body.appContext,
+    memoryNotes: body.memoryNotes,
+  });
+  const status = result.ok
+    ? 200
+    : result.errorCode === 'INVALID_CALL_ID' ||
+        result.errorCode === 'REPLAYED_CALL_ID' ||
+        result.errorCode === 'INVALID_TOOL_RESULTS'
+      ? 400
+      : result.errorCode === 'TURN_STATE_EXPIRED'
+        ? 409
+        : result.errorCode === 'AI_KEY_MISSING'
+          ? 503
+          : 502;
+  res.status(status).json(result);
+});
+
+app.post('/api/ai/extract-nakal', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const result = await extractNakalDocument({
+    attachment: body.attachment,
+    userNote: body.userNote,
+  });
+  const status = result.ok
+    ? 200
+    : result.errorCode === 'INVALID_ATTACHMENT'
+      ? 400
+      : result.errorCode === 'AI_KEY_MISSING'
+        ? 503
+        : 502;
+  res.status(status).json(result);
+});
+
+app.post('/api/ai/draft', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const result = await runAiDraft({
+    kind: body.kind,
+    details: body.details,
+    language: body.language,
+  });
+  const status = result.ok
+    ? 200
+    : result.errorCode === 'INVALID_INPUT'
+      ? 400
+      : result.errorCode === 'AI_KEY_MISSING'
+        ? 503
+        : 502;
+  res.status(status).json(result);
 });
 
 // Centralized safe error handler (prevents leaking stack traces or internals)

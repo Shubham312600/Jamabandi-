@@ -21,6 +21,7 @@ export interface AppStrings {
   navVault: string;
   navGuide: string;
   navSettings: string;
+  navAi: string;
   languageToggleLabel: string;
   heroBadge: string;
   heroTitle: string;
@@ -301,6 +302,7 @@ const ENGLISH_STRINGS: AppStrings = {
   navVault: 'Vault',
   navGuide: 'Guide',
   navSettings: 'Settings',
+  navAi: 'AI',
   languageToggleLabel: 'हिन्दी',
   heroBadge: 'LIVE HARYANA BACKEND',
   heroTitle: 'Every Jamabandi Service in One Place',
@@ -698,6 +700,7 @@ const HINDI_STRINGS: AppStrings = {
   navVault: 'वॉल्ट',
   navGuide: 'गाइड',
   navSettings: 'सेटिंग्स',
+  navAi: 'AI',
   languageToggleLabel: 'English',
   heroBadge: 'लाइव हरियाणा बैकएंड',
   heroTitle: 'जमाबंदी की हर सेवा अब एक स्थान पर',

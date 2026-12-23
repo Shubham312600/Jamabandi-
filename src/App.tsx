@@ -6,6 +6,7 @@ import { PortalScreen } from './screens/PortalScreen.tsx';
 import { LiveLookupScreen } from './screens/LiveLookupScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { UtilitiesScreen } from './screens/UtilitiesScreen.tsx';
+import { AiAssistantScreen } from './screens/AiAssistantScreen.tsx';
 import { isErrorPageUrl, PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
 import type {
@@ -27,8 +28,10 @@ import type {
   PortalSectionId,
   ResilienceMeta,
   RetryQueueItem,
+  SavedRecord,
   SessionStatus,
 } from './shared/types.ts';
+import type { AiAppContextSnapshot } from './shared/aiTypes.ts';
 import { parseImportedOfficialDocument } from './utils/documentImport.ts';
 import {
   DEFAULT_PREFERENCES,
@@ -37,7 +40,9 @@ import {
   loadOrCreateSessionId,
   loadPlotPresets,
   loadPreferences,
+  loadVaultRecords,
   savePreferences,
+  saveVaultRecords,
   type AppPreferences,
   type AppTheme,
 } from './utils/storage.ts';
@@ -64,6 +69,8 @@ export function App() {
   const [activeTab, setActiveTab] = useState<WebTab>('portal');
   const [sessionId] = useState<string>(() => loadOrCreateSessionId());
   const [presets] = useState(() => loadPlotPresets());
+  const [vaultRecords, setVaultRecords] = useState<SavedRecord[]>(() => loadVaultRecords());
+  const [selectedVaultRecordId, setSelectedVaultRecordId] = useState<string | null>(null);
 
   const [discoveredMenu, setDiscoveredMenu] = useState<DiscoveredMenuLink[]>([]);
   const [portalSection, setPortalSection] = useState<PortalSectionId>('home');
@@ -256,11 +263,25 @@ export function App() {
       }
       setSelectValues(nextSelects);
 
-      const nextRadios: Record<string, string> = {};
-      for (const g of page.radioGroups) {
-        nextRadios[g.name] = g.selectedValue;
-      }
-      setRadioValues(nextRadios);
+      setRadioValues((prev) => {
+        const nextRadios: Record<string, string> = {};
+        for (const g of page.radioGroups) {
+          const prevVal = prev[g.name] || '';
+          const hasExplicitChecked = g.options.some((o) => o.checked);
+          if (hasExplicitChecked && g.selectedValue) {
+            nextRadios[g.name] = g.selectedValue;
+          } else if (
+            options?.preserveExistingText &&
+            prevVal &&
+            g.options.some((o) => o.value === prevVal)
+          ) {
+            nextRadios[g.name] = prevVal;
+          } else {
+            nextRadios[g.name] = g.selectedValue;
+          }
+        }
+        return nextRadios;
+      });
 
       setTextValues((prev) => {
         const nextTexts: Record<string, string> = {};
@@ -1085,6 +1106,83 @@ export function App() {
     [resetTimerCountdown, showToast, strings.syncTokenTimerOff, strings.syncTokenTimerSavedToast],
   );
 
+  const handleUpdateVaultRecords = useCallback((next: SavedRecord[]) => {
+    setVaultRecords(next);
+    saveVaultRecords(next);
+  }, []);
+
+  const handleSaveExtractedRecord = useCallback((rec: SavedRecord) => {
+    setVaultRecords((prev) => {
+      const next = [rec, ...prev];
+      saveVaultRecords(next);
+      return next;
+    });
+    setSelectedVaultRecordId(rec.id);
+  }, []);
+
+  const aiAppContext = useMemo<AiAppContextSnapshot>(() => {
+    const selected = vaultRecords.find((r) => r.id === selectedVaultRecordId) ?? null;
+    return {
+      currentScreen: activeTab,
+      language: prefs.language,
+      theme: prefs.theme,
+      activeModuleId: activeTab === 'portal' ? portalSection : lookupSection,
+      fetchMode,
+      sessionStatus,
+      captchaState: tokenState.captchaState,
+      captchaChallengePresent: Boolean(lookupPage?.captchaImageDataUrl || tokenState.challengePresent),
+      pageRevision: lastLiveSuccessAtMillis ?? 0,
+      formFields: (lookupPage?.selectFields ?? []).slice(0, 20).map((f) => ({
+        name: f.name,
+        label: f.label || f.name,
+        selectedValue: selectValues[f.name] ?? f.selectedValue ?? '',
+        optionCount: f.options.length,
+        sampleOptions: f.options.slice(0, 25).map((o) => ({ value: o.value, label: o.label })),
+        triggersPostBack: f.triggersPostBack,
+      })),
+      hasResultTables: Boolean(lookupPage?.tables && lookupPage.tables.length > 0),
+      resultTableTitles: (lookupPage?.tables ?? []).map((t) => t.title || 'Results'),
+      vaultCount: vaultRecords.filter((r) => r.trashedAtMillis == null).length,
+      vaultSummary: vaultRecords.slice(0, 20).map((r) => ({
+        id: r.id,
+        title: r.title,
+        recordType: r.recordType,
+        village: r.village,
+        khewatNumber: r.khewatNumber,
+        khasraNumber: r.khasraNumber,
+        savedAtMillis: r.savedAtMillis,
+        trashed: r.trashedAtMillis != null,
+      })),
+      selectedRecord: selected
+        ? {
+            id: selected.id,
+            title: selected.title,
+            district: selected.district,
+            tehsil: selected.tehsil,
+            village: selected.village,
+            khewatNumber: selected.khewatNumber,
+            khasraNumber: selected.khasraNumber,
+            tables: selected.tables,
+          }
+        : null,
+    };
+  }, [
+    activeTab,
+    fetchMode,
+    lastLiveSuccessAtMillis,
+    lookupPage,
+    lookupSection,
+    portalSection,
+    prefs.language,
+    prefs.theme,
+    selectValues,
+    selectedVaultRecordId,
+    sessionStatus,
+    tokenState.captchaState,
+    tokenState.challengePresent,
+    vaultRecords,
+  ]);
+
   const handleResetDefaults = useCallback(() => {
     setPrefs(DEFAULT_PREFERENCES);
     resetTimerCountdown(DEFAULT_PREFERENCES.syncTokenTimerSeconds);
@@ -1196,6 +1294,58 @@ export function App() {
             onOpenInWebPortal={handleOpenInWebPortal}
             onApplyPreset={handleApplyPreset}
             onOpenTimerSettings={() => handleSelectTab('settings')}
+          />
+        )}
+
+        {activeTab === 'ai' && (
+          <AiAssistantScreen
+            language={prefs.language}
+            appContext={aiAppContext}
+            vaultRecords={vaultRecords}
+            selectedRecordId={selectedVaultRecordId}
+            onSelectVaultRecord={(id) => setSelectedVaultRecordId(id || null)}
+            onSaveExtractedRecord={handleSaveExtractedRecord}
+            onNotify={showToast}
+            executorRuntimeBase={{
+              appContext: aiAppContext,
+              lookupPage,
+              vaultRecords,
+              selectedRecordId: selectedVaultRecordId,
+              onNavigateTab: handleSelectTab,
+              onOpenService: (moduleId, destination) => {
+                if (destination === 'portal') {
+                  handleOpenInWebPortal(resolvePortalUrl(moduleId, discoveredMenu), moduleId);
+                } else {
+                  setActiveTab('lookup');
+                  void loadLookupModule(moduleId);
+                }
+              },
+              onSelectDropdownOption: (field, value) => {
+                void handleSelectDropdownChange(field, value);
+              },
+              onRunDiagnostics: async () => {
+                await handleRunDiagnostics();
+                return true;
+              },
+              onRefreshPortalPage: async (moduleId) => {
+                await loadLookupModule(moduleId ?? lookupSection, undefined, true);
+                return true;
+              },
+              onResyncSession: async () => {
+                await handleResyncApi();
+                return true;
+              },
+              onExportCurrentResultPdf: () => {
+                if (!lookupPage?.tables || lookupPage.tables.length === 0) return false;
+                handleExportLookupPdf();
+                return true;
+              },
+              onUpdateVaultRecords: handleUpdateVaultRecords,
+              onSelectVaultRecord: (id) => setSelectedVaultRecordId(id || null),
+              onSetLanguage: (lang) => setPrefs((p) => ({ ...p, language: lang })),
+              onSetTheme: (t) => setPrefs((p) => ({ ...p, theme: t })),
+              onNotify: showToast,
+            }}
           />
         )}
 

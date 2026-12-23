@@ -514,16 +514,35 @@ object PortalPdfEngine {
         sourceUrl: String,
         tables: List<ParsedResultTable>,
         serverNotice: String?,
-        metadataHints: Map<String, String> = emptyMap()
+        metadataHints: Map<String, String> = emptyMap(),
+        rawHtml: String = ""
     ): Result<Triple<File, Long, NakalReport>> = withContext(Dispatchers.IO) {
         runCatching {
-            val report = NakalReportParser.fromParsedTables(
-                title = title,
-                sourceUrl = sourceUrl,
-                tables = tables,
-                serverNotice = serverNotice,
-                metadataHints = metadataHints
-            )
+            val parsedFromHtml = if (rawHtml.isNotBlank()) {
+                NakalReportParser.parseHtml(
+                    html = rawHtml,
+                    sourceUrl = sourceUrl.ifBlank { "https://jamabandi.nic.in/" },
+                    fallbackTitle = title,
+                    metadataHints = metadataHints
+                )
+            } else {
+                null
+            }
+            val report = if (
+                parsedFromHtml != null &&
+                parsedFromHtml.isStructuredNakal &&
+                (parsedFromHtml.mainRows.isNotEmpty() || parsedFromHtml.landDetails.isNotEmpty() || parsedFromHtml.remarks.isNotEmpty())
+            ) {
+                parsedFromHtml
+            } else {
+                NakalReportParser.fromParsedTables(
+                    title = title,
+                    sourceUrl = sourceUrl,
+                    tables = tables,
+                    serverNotice = serverNotice,
+                    metadataHints = metadataHints
+                )
+            }
             val baseName = sanitizeFileName(report.metadata.suggestedFileName().ifBlank { title })
             val outputFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.pdf")
             val sizeBytes = NakalPdfRenderer.renderToPdf(report, outputFile)
@@ -687,8 +706,23 @@ object PortalPdfEngine {
             val resolvedMime = mimeType.ifBlank { mimeTypeForFile(sourceFile) }
 
             // 1) User-granted SAF folder (works directly on /storage/emulated/0/Jamabandi on Android 11–16)
-            if (!customTreeUriString.isNullOrBlank()) {
-                val treeUri = Uri.parse(customTreeUriString)
+            val resolvedTreeUri: Uri? = run {
+                if (!customTreeUriString.isNullOrBlank()) {
+                    val explicit = runCatching { Uri.parse(customTreeUriString) }.getOrNull()
+                    if (explicit != null && hasPersistedTreeWritePermission(context, explicit)) {
+                        return@run explicit
+                    }
+                }
+                // Cold-start fallback: reuse any previously granted writable Jamabandi tree URI
+                runCatching {
+                    context.contentResolver.persistedUriPermissions.firstOrNull { perm ->
+                        perm.isWritePermission &&
+                            formatTreeUriDisplayPath(perm.uri).contains(PUBLIC_DOWNLOAD_SUBDIR, ignoreCase = true)
+                    }?.uri
+                }.getOrNull()
+            }
+            if (resolvedTreeUri != null) {
+                val treeUri = resolvedTreeUri
                 if (hasPersistedTreeWritePermission(context, treeUri)) {
                     val resolver = context.contentResolver
                     val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
