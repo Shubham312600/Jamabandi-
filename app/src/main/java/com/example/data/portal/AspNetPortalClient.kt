@@ -1818,7 +1818,14 @@ object AspNetPortalClient {
         // 3. Radio button groups (handles ASP.NET RadioButtonList tables, wrapped labels, single/double quotes)
         val radioMap = linkedMapOf<String, MutableList<FormRadioOption>>()
         val radioElements = linkedMapOf<String, Element>()
-        val radioNodes = formScope.select("input[type=radio i]").ifEmpty { doc.select("input[type=radio i]") }
+        // Avoid the CSS attribute case-insensitive flag here: the bundled Jsoup
+        // selector engine does not consistently match it across Android/JVM versions.
+        // Select inputs first, then compare the type attribute case-insensitively.
+        val radioNodes = formScope.select("input")
+            .filter { it.attr("type").equals("radio", ignoreCase = true) }
+            .ifEmpty {
+                doc.select("input").filter { it.attr("type").equals("radio", ignoreCase = true) }
+            }
         radioNodes.forEach { radio ->
             val name = radio.attr("name").trim()
             if (name.isBlank()) return@forEach
