@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { classifyPortalError } from './diagnostics.ts';
+import { resolvePortalUrl } from '../data/catalog.ts';
 import {
   INVALID_ACTION_SENTINEL,
   UNCERTAIN_POST_MESSAGE,
   UncertainPostOutcomeError,
+  fetchCaptchaImageAsDataUrl,
   getOrCreateSession,
   isOfficialMenuUrl,
   parseHtmlToPage,
@@ -346,3 +348,174 @@ test('rewriteHtmlForEmbed emits syntactically valid runtimeShim with searchable 
   assert.ok(!scriptBody.includes('JavascriptInterface'));
 });
 
+test('parseHtmlToPage detects live CAPTCHA URLs on jamabandi.nic.in without rejecting "nic" domain', async () => {
+  const { session } = getOrCreateSession();
+  const url = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
+  const html = `
+    <html>
+      <body>
+        <form method="post" action="NakalRecord.aspx">
+          <input type="hidden" name="__VIEWSTATE" value="VS1" />
+          <img src="https://jamabandi.nic.in/WebResource.axd?d=abc" alt="" />
+          <img src="https://jamabandi.nic.in/images/nic-logo.png" alt="NIC Logo" />
+          <div>
+            <img src="https://jamabandi.nic.in/images/refresh.png" id="btnRefreshCap" alt="Refresh" />
+            <img id="IMG_CAPTCHA_BOX" src="https://jamabandi.nic.in/CaptchaImage.axd?guid=1234" alt="Security" />
+            <input type="text" name="ctl00$txtCode" id="txtCode" placeholder="कैप्चा दर्ज करें" />
+          </div>
+        </form>
+      </body>
+    </html>
+  `;
+  const page = await parseHtmlToPage(session, html, url, 10, false);
+  assert.equal(page.captchaImageUrl, 'https://jamabandi.nic.in/CaptchaImage.axd?guid=1234');
+  assert.ok(page.textFields.some((f) => f.isCaptchaField && f.name === 'ctl00$txtCode'));
+
+  const proxHtml = `
+    <html>
+      <body>
+        <form method="post" action="NakalRecord.aspx">
+          <input type="hidden" name="__VIEWSTATE" value="VS2" />
+          <div>
+            <input type="image" src="https://jamabandi.nic.in/land%20records/ChallengePic?k=9" alt="challenge" />
+            <input type="text" name="txtVerify" placeholder="Enter code" />
+          </div>
+        </form>
+      </body>
+    </html>
+  `;
+  const proxPage = await parseHtmlToPage(session, proxHtml, url, 10, false);
+  assert.equal(proxPage.captchaImageUrl, 'https://jamabandi.nic.in/land%20records/ChallengePic?k=9');
+});
+
+test('resolvePortalUrl ignores unapproved, non-HTTPS, and lookalike discovered menu links', () => {
+  const defaultNakal = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
+  const resolved = resolvePortalUrl('nakal', [
+    { title: 'Jamabandi Nakal', url: 'http://jamabandi.nic.in/land%20records/NakalRecord.aspx' },
+    { title: 'Jamabandi Nakal', url: 'https://jamabandi.nic.in.attacker.example/nakalrecord' },
+    { title: 'Jamabandi Nakal', url: 'https://user:pass@jamabandi.nic.in/nakalrecord' },
+    { title: 'Jamabandi Nakal', url: 'https://jamabandi.nic.in:8443/nakalrecord' },
+  ]);
+  assert.equal(resolved, defaultNakal);
+
+  const validOverride = resolvePortalUrl('nakal', [
+    { title: 'Jamabandi Nakal', url: 'https://www.jamabandi.nic.in/land%20records/NakalRecordNew.aspx' },
+  ]);
+  assert.equal(validOverride, 'https://www.jamabandi.nic.in/land%20records/NakalRecordNew.aspx');
+});
+
+test('submitLivePostBack strips Content-Type on 303 redirect, rejects binary PDF, and decodes windows-1252 charset', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    const baseUrl = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
+    const session = getOrCreateSession('sess_sec_part2_001').session;
+    const validPage = await parseHtmlToPage(
+      session,
+      '<html><body><form method="post" action="NakalRecord.aspx"><input type="hidden" name="__VIEWSTATE" value="VS1"/></form></body></html>',
+      baseUrl,
+      0,
+      false,
+    );
+
+    // 1. 303 POST -> GET strips Content-Type / Content-Length and decodes windows-1252
+    const seenHeaders: Headers[] = [];
+    const win1252Bytes = new Uint8Array(
+      Buffer.from('<html><head><title>Nakal \x96 Palwal</title></head><body><form><input type="hidden" name="__VIEWSTATE" value="VS3"/></form></body></html>', 'latin1'),
+    );
+    globalThis.fetch = async (_input, init) => {
+      seenHeaders.push(new Headers(init?.headers));
+      if (seenHeaders.length === 1) {
+        return new Response('', {
+          status: 303,
+          headers: { location: 'https://jamabandi.nic.in/land%20records/Result.aspx' },
+        });
+      }
+      return new Response(win1252Bytes, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=windows-1252' },
+      });
+    };
+    const page = await submitLivePostBack(session, validPage, {
+      eventTarget: 'btn',
+      eventArgument: '',
+      selectValues: {},
+      radioValues: {},
+      textValues: {},
+    });
+    assert.equal(seenHeaders.length, 2);
+    assert.equal(seenHeaders[1].get('content-type'), null);
+    assert.equal(seenHeaders[1].get('content-length'), null);
+    assert.equal(page.pageTitle, 'Nakal \u2013 Palwal');
+
+    // 2. Binary PDF response from POST is rejected cleanly before cheerio parsing
+    globalThis.fetch = async () =>
+      new Response(Buffer.from('%PDF-1.4 binary'), {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      });
+    await assert.rejects(
+      () =>
+        submitLivePostBack(session, validPage, {
+          eventTarget: 'btn',
+          eventArgument: '',
+          selectValues: {},
+          radioValues: {},
+          textValues: {},
+        }),
+      /Unexpected content-type/i,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchCaptchaImageAsDataUrl rejects missing-header HTML bodies and sniffs valid PNG magic bytes', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    const session = getOrCreateSession('sess_sec_cap_001').session;
+    const capUrl = 'https://jamabandi.nic.in/CaptchaImage.axd?guid=1';
+    const refUrl = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
+
+    // HTML error page with empty Content-Type must be rejected
+    globalThis.fetch = async () =>
+      new Response('<html><body>Error</body></html>', { status: 200, headers: {} });
+    assert.equal(await fetchCaptchaImageAsDataUrl(session, capUrl, refUrl), null);
+
+    // Valid PNG magic bytes with application/octet-stream header should succeed
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    globalThis.fetch = async () =>
+      new Response(pngBytes, {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+      });
+    const dataUrl = await fetchCaptchaImageAsDataUrl(session, capUrl, refUrl);
+    assert.ok(dataUrl?.startsWith('data:image/png;base64,'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('getOrCreateSession enforces per-user session ownership isolation', () => {
+  const owner = getOrCreateSession('sess_iso_owner_01');
+  assert.ok(owner.sessionToken);
+  owner.session.cookies.push({
+    name: 'ASP.NET_SessionId',
+    value: 'private-cookie',
+    domain: 'jamabandi.nic.in',
+    hostOnly: true,
+    path: '/',
+    expiresAt: Date.now() + 60_000,
+    secure: true,
+    httpOnly: true,
+  });
+
+  const wrongToken = getOrCreateSession('sess_iso_owner_01', 'wrong-token-value');
+  assert.equal(wrongToken.forbidden, true);
+
+  const missingToken = getOrCreateSession('sess_iso_owner_01');
+  assert.equal(missingToken.forbidden, true);
+
+  const validOwner = getOrCreateSession('sess_iso_owner_01', owner.sessionToken);
+  assert.equal(validOwner.forbidden, undefined);
+  assert.equal(validOwner.session.id, owner.session.id);
+});

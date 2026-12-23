@@ -56,9 +56,54 @@ class ExampleUnitTest {
         val en = stringsFor(AppLanguage.ENGLISH)
         val hi = stringsFor(AppLanguage.HINDI)
 
+        // Guard against JVM ClassFormatError regression (>255 constructor parameters)
+        val constructors = com.example.i18n.AppStrings::class.java.declaredConstructors
+        assertEquals(1, constructors.size)
+        assertEquals(1, constructors[0].parameterCount)
+
         assertTrue(en.glossaryTerms.size >= 8)
         assertEquals(en.glossaryTerms.size, hi.glossaryTerms.size)
+        assertTrue(en.howToSteps.size >= 4)
         assertEquals(en.howToSteps.size, hi.howToSteps.size)
+
+        en.howToSteps.forEachIndexed { idx, step ->
+            assertTrue("en.howToSteps[$idx] must not be blank", step.isNotBlank())
+        }
+        hi.howToSteps.forEachIndexed { idx, step ->
+            assertTrue("hi.howToSteps[$idx] must not be blank", step.isNotBlank())
+        }
+        en.glossaryTerms.forEachIndexed { idx, term ->
+            assertTrue("en.glossaryTerms[$idx].term must not be blank", term.term.isNotBlank())
+            assertTrue("en.glossaryTerms[$idx].regionalTerm must not be blank", term.regionalTerm.isNotBlank())
+            assertTrue("en.glossaryTerms[$idx].summary must not be blank", term.summary.isNotBlank())
+        }
+        hi.glossaryTerms.forEachIndexed { idx, term ->
+            assertTrue("hi.glossaryTerms[$idx].term must not be blank", term.term.isNotBlank())
+            assertTrue("hi.glossaryTerms[$idx].regionalTerm must not be blank", term.regionalTerm.isNotBlank())
+            assertTrue("hi.glossaryTerms[$idx].summary must not be blank", term.summary.isNotBlank())
+        }
+
+        // Verify every map-backed property getter resolves cleanly in both English and Hindi
+        val getters = com.example.i18n.AppStrings::class.java.declaredMethods
+            .filter { m ->
+                java.lang.reflect.Modifier.isPublic(m.modifiers) &&
+                    !java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount == 0 &&
+                    m.name.startsWith("get") &&
+                    m.name != "getClass"
+            }
+        assertTrue("Expected at least 250 AppStrings getters, got ${getters.size}", getters.size >= 250)
+        listOf("en" to en, "hi" to hi).forEach { (lang, instance) ->
+            getters.forEach { method ->
+                val value = method.invoke(instance)
+                when (value) {
+                    is String -> assertTrue("$lang.${method.name} must not be blank", value.isNotBlank())
+                    is List<*> -> assertTrue("$lang.${method.name} must not be empty", value.isNotEmpty())
+                    else -> throw AssertionError("$lang.${method.name} returned unexpected type: ${value?.javaClass}")
+                }
+            }
+        }
+
         assertTrue(en.sessionCookieActiveLabel.isNotBlank())
         assertTrue(en.sessionCookieNoneLabel.isNotBlank())
         assertNotEquals(en.sessionCookieActiveLabel, en.sessionCookieNoneLabel)
@@ -451,5 +496,9 @@ class ExampleUnitTest {
         assertTrue(js.contains("getMissingParents"))
         assertTrue(js.contains("liveNow.form"))
         assertTrue(js.contains("setAttribute('selected','selected')"))
+        assertTrue(js.contains("var prevVal=target.value"))
+        assertTrue(js.contains("initialLabel"))
+        assertTrue(js.contains("prmEndTimerA"))
+        assertTrue(js.contains("2500"))
     }
 }

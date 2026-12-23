@@ -489,6 +489,74 @@ function stripSensitiveHeadersForCrossHost(headersInit?: HeadersInit): Record<st
   return out;
 }
 
+function stripBodyHeadersForGetRedirect(headersInit?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headersInit) return out;
+  const entries =
+    headersInit instanceof Headers
+      ? Array.from(headersInit.entries())
+      : Array.isArray(headersInit)
+        ? headersInit
+        : Object.entries(headersInit);
+  for (const [k, v] of entries) {
+    const lower = k.toLowerCase();
+    if (
+      lower === 'content-type' ||
+      lower === 'content-length' ||
+      lower === 'content-encoding' ||
+      lower === 'transfer-encoding'
+    ) {
+      continue;
+    }
+    out[k] = String(v);
+  }
+  return out;
+}
+
+function sniffImageMime(buf: Buffer): string | null {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'image/png';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (buf.length >= 6 && buf.subarray(0, 6).toString('ascii').startsWith('GIF8')) {
+    return 'image/gif';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return 'image/bmp';
+  }
+  return null;
+}
+
+async function decodeTextWithCharset(res: Response, maxBytes = MAX_HTML_BYTES): Promise<string> {
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) {
+    throw new Error('Invalid portal response: exceeded maximum allowed HTML size');
+  }
+  const ct = res.headers.get('content-type') || '';
+  const match = /charset\s*=\s*["']?([^;"'\s]+)/i.exec(ct);
+  const rawCharset = match ? match[1].trim().toLowerCase() : 'utf-8';
+  const normalizedCharset =
+    rawCharset === 'latin1' || rawCharset === 'iso8859-1'
+      ? 'iso-8859-1'
+      : rawCharset === 'cp1252' || rawCharset === 'win1252'
+        ? 'windows-1252'
+        : rawCharset;
+  try {
+    return new TextDecoder(normalizedCharset).decode(buf);
+  } catch {
+    return new TextDecoder('utf-8').decode(buf);
+  }
+}
+
 async function fetchWithTimeout(
   urlStr: string,
   init: RequestInit,
@@ -554,6 +622,7 @@ async function fetchWithTimeout(
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';
         body = undefined;
+        headers = stripBodyHeadersForGetRedirect(headers);
       }
       continue;
     }
@@ -1143,10 +1212,16 @@ export async function submitLivePostBack(
         }
         throw new Error(`HTTP ${res.status}`);
       }
-      const html = await res.text();
-      if (Buffer.byteLength(html, 'utf8') > MAX_HTML_BYTES) {
-        throw new Error('Invalid portal response: exceeded maximum allowed HTML size');
+      const respMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (
+        respMime &&
+        respMime !== 'text/html' &&
+        respMime !== 'application/xhtml+xml' &&
+        respMime !== 'text/plain'
+      ) {
+        throw new Error(`Unexpected content-type from portal: ${respMime}`);
       }
+      const html = await decodeTextWithCharset(res, MAX_HTML_BYTES);
       return { html, finalUrl };
     };
 
@@ -1247,11 +1322,17 @@ export async function fetchCaptchaImageAsDataUrl(
       6000,
     );
     if (!res.ok) return null;
-    const rawType = (res.headers.get('content-type') || 'image/png').split(';')[0].trim().toLowerCase();
-    if (!SAFE_IMAGE_MIMES.has(rawType)) return null;
+    const rawType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length === 0 || buf.length > 512 * 1024) return null;
-    return `data:${rawType};base64,${buf.toString('base64')}`;
+    let resolvedMime: string | null = null;
+    if (SAFE_IMAGE_MIMES.has(rawType)) {
+      resolvedMime = rawType === 'image/jpg' ? 'image/jpeg' : rawType;
+    } else if (!rawType || rawType === 'application/octet-stream') {
+      resolvedMime = sniffImageMime(buf);
+    }
+    if (!resolvedMime) return null;
+    return `data:${resolvedMime};base64,${buf.toString('base64')}`;
   } catch {
     return null;
   }
@@ -1499,7 +1580,11 @@ export async function parseHtmlToPage(
       captchaHay.includes('captcha') ||
       captchaHay.includes('security code') ||
       captchaHay.includes('verification code') ||
-      captchaHay.includes('enter code');
+      captchaHay.includes('enter code') ||
+      captchaHay.includes('कैप्चा') ||
+      captchaHay.includes('सुरक्षा कोड') ||
+      captchaHay.includes('सत्यापन कोड') ||
+      captchaHay.includes('कोड दर्ज');
     textFields.push({
       name,
       id,
@@ -1651,39 +1736,91 @@ export async function parseHtmlToPage(
     }
   };
 
-  $('img').each((_, el) => {
+  // Never match bare "nic"/"gov" against full URLs because jamabandi.nic.in contains "nic"
+  const decorationTokens = [
+    'logo',
+    'emblem',
+    'ashoka',
+    'header',
+    'footer',
+    'banner',
+    'calendar',
+    'refresh',
+    'reload',
+    'reset',
+    'arrow',
+    'audio',
+    'speaker',
+    'sound',
+    'webresource.axd',
+    'scriptresource.axd',
+    'nic-logo',
+    'nic_logo',
+    'gov-logo',
+    'gov_logo',
+    '.svg',
+  ];
+  const explicitCaptchaTokens = [
+    'captcha',
+    'cimage',
+    'verify',
+    'secimg',
+    'random',
+    'randimg',
+    'security',
+    'turing',
+    'generatecaptcha',
+    'getcaptcha',
+    'showcaptcha',
+    'botdetect',
+    'drawtext',
+    'drawimage',
+    'capimg',
+    'codeimg',
+    'codeimage',
+    'jpegimage',
+    'kaptcha',
+    'imagehandler',
+    'validate',
+    'image.aspx',
+    'img.aspx',
+    '.ashx',
+    'captchaimage.axd',
+    '.axd',
+    'imgcode',
+    'imgcap',
+  ];
+  const urlPathLower = (rawSrc: string) => {
+    const trimmed = rawSrc.trim();
+    if (/^data:/i.test(trimmed)) return '';
+    return trimmed.replace(/^https?:\/\/[^/]+/i, '').toLowerCase();
+  };
+  const isDecorationOrControl = (el: cheerio.Cheerio<any>) => {
+    const pathPart = urlPathLower(el.attr('src') || '');
+    const meta = `${pathPart} ${el.attr('id') || ''} ${el.attr('name') || ''} ${el.attr('alt') || ''} ${el.attr('class') || ''}`.toLowerCase();
+    return decorationTokens.some((t) => meta.includes(t));
+  };
+
+  $('img, input[type="image"]').each((_, el) => {
     const img = $(el);
-    const meta = `${img.attr('id') || ''} ${img.attr('src') || ''} ${img.attr('alt') || ''} ${img.attr('class') || ''}`.toLowerCase();
-    if (
-      meta.includes('captcha') ||
-      meta.includes('cimage') ||
-      meta.includes('verify') ||
-      meta.includes('secimg') ||
-      meta.includes('random') ||
-      meta.includes('capimg') ||
-      meta.includes('validate') ||
-      meta.includes('image.aspx') ||
-      meta.includes('img.aspx') ||
-      meta.includes('.ashx')
-    ) {
+    if (isDecorationOrControl(img)) return;
+    const pathPart = urlPathLower(img.attr('src') || '');
+    const meta = `${img.attr('id') || ''} ${img.attr('name') || ''} ${pathPart} ${img.attr('alt') || ''} ${img.attr('class') || ''} ${img.attr('title') || ''}`.toLowerCase();
+    if (explicitCaptchaTokens.some((t) => meta.includes(t))) {
       pushCandidate(img.attr('src') || '');
     }
   });
 
   // Proximity search near detected captcha input fields
-  const decorationTokens = ['logo', 'nic', 'gov', 'header', 'footer', 'banner', 'calendar', 'refresh', 'reload', 'reset', 'arrow', '.svg'];
   for (const field of textFields.filter((f) => f.isCaptchaField)) {
     const inputEl = field.id
       ? $(`#${field.id.replace(/([^\w-])/g, '\\$1')}`).first()
       : $('input').filter((_, el) => $(el).attr('name') === field.name).first();
     let parent = inputEl.parent();
     for (let depth = 0; depth < 5 && parent.length; depth += 1) {
-      parent.find('img').each((_, imgEl) => {
+      parent.find('img, input[type="image"]').each((_, imgEl) => {
         const img = $(imgEl);
-        const s = (img.attr('src') || '').toLowerCase();
-        const i = (img.attr('id') || '').toLowerCase();
-        const a = (img.attr('alt') || '').toLowerCase();
-        if (!decorationTokens.some((t) => s.includes(t) || i.includes(t) || a.includes(t))) {
+        if (!isDecorationOrControl(img)) {
           pushCandidate(img.attr('src') || '');
         }
       });
@@ -1693,7 +1830,7 @@ export async function parseHtmlToPage(
 
   let captchaImageUrl: string | null = null;
   let captchaImageDataUrl: string | null = null;
-  for (const rawSrc of candidateSrcs.slice(0, 2)) {
+  for (const rawSrc of candidateSrcs.slice(0, 6)) {
     const resolved = rawSrc.startsWith('data:image/') ? rawSrc : resolveAbsUrl(currentUrl, rawSrc);
     if (!resolved) continue;
     if (!captchaImageUrl) captchaImageUrl = resolved;
@@ -1865,6 +2002,7 @@ async function fetchPortalWithSafeRedirects(
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';
         body = undefined;
+        customHeaders = stripBodyHeadersForGetRedirect(customHeaders);
       }
       continue;
     }
@@ -2598,18 +2736,27 @@ export async function fetchLiveEmbedFrame(params: {
     finalUrl = direct.finalUrl;
   }
 
-  const rawType = (response.headers.get('content-type') || 'text/html').toLowerCase();
+  const rawType = (response.headers.get('content-type') || 'text/html')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
   if (rawType.includes('text/html') || rawType.includes('application/xhtml+xml')) {
-    const html = await response.text();
+    const html = await decodeTextWithCharset(response, MAX_HTML_BYTES);
     return {
       contentType: 'text/html; charset=utf-8',
       body: rewriteHtmlForEmbed(html, finalUrl, params.sessionId),
     };
   }
 
+  if (!SAFE_ASSET_PREFIXES.some((prefix) => rawType.startsWith(prefix))) {
+    throw new Error(`Unexpected content-type from portal: ${rawType || 'empty'}`);
+  }
   const buf = Buffer.from(await response.arrayBuffer());
+  if (buf.length > 10 * 1024 * 1024) {
+    throw new Error('Portal response exceeds maximum allowed size');
+  }
   return {
-    contentType: response.headers.get('content-type') || 'application/octet-stream',
+    contentType: rawType,
     body: buf,
   };
 }

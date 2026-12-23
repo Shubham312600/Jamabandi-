@@ -504,4 +504,47 @@ class PortalSecurityTest {
         assertEquals(listOf("close", "close"), connectionHeaders)
         assertEquals(2, result.getOrNull()?.selectFields?.firstOrNull()?.options?.size)
     }
+
+    @Test
+    fun parseDocumentToPage_detectsLiveCaptchaOnNicDomainAndIgnoresWebResource() {
+        val url = "https://jamabandi.nic.in/land%20records/NakalRecord.aspx"
+        val html = """
+            <html>
+              <head><title>Jamabandi Nakal</title></head>
+              <body>
+                <form id="aspnetForm" method="post" action="NakalRecord.aspx">
+                  <input type="hidden" name="__VIEWSTATE" value="VS1" />
+                  <img src="https://jamabandi.nic.in/WebResource.axd?d=abc" alt="" />
+                  <img src="https://jamabandi.nic.in/images/nic-logo.png" alt="NIC Logo" />
+                  <div>
+                    <img src="https://jamabandi.nic.in/images/refresh.png" id="btnRefreshCap" alt="Refresh" />
+                    <img id="IMG_CAPTCHA_BOX" src="https://jamabandi.nic.in/CaptchaImage.axd?guid=1234" alt="Security" />
+                    <input type="text" name="ctl00${'$'}txtCode" id="txtCode" placeholder="कैप्चा दर्ज करें" />
+                  </div>
+                </form>
+              </body>
+            </html>
+        """.trimIndent()
+        val page = AspNetPortalClient.parseDocumentToPage(Jsoup.parse(html, url), url, fetchCaptchaImage = false)
+        assertEquals("https://jamabandi.nic.in/CaptchaImage.axd?guid=1234", page.captchaImageUrl)
+        assertTrue(page.textFields.any { it.isCaptchaField && it.name == "ctl00\$txtCode" })
+
+        // Proximity-only fallback on jamabandi.nic.in must NOT discard URLs containing "nic"
+        val proximityHtml = """
+            <html>
+              <body>
+                <form method="post" action="NakalRecord.aspx">
+                  <input type="hidden" name="__VIEWSTATE" value="VS2" />
+                  <div>
+                    <input type="image" src="https://jamabandi.nic.in/land%20records/ChallengePic?k=9" alt="challenge" />
+                    <input type="text" name="txtVerify" placeholder="Enter code" />
+                  </div>
+                </form>
+              </body>
+            </html>
+        """.trimIndent()
+        val proxPage = AspNetPortalClient.parseDocumentToPage(Jsoup.parse(proximityHtml, url), url, fetchCaptchaImage = false)
+        assertEquals("https://jamabandi.nic.in/land%20records/ChallengePic?k=9", proxPage.captchaImageUrl)
+    }
 }
+

@@ -298,6 +298,16 @@ class JamabandiViewModel(
         )
     }
 
+    private inline fun <T> runSuspendSafe(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     fun openNativeLookup(
         section: PortalSection,
         explicitUrl: String? = null,
@@ -309,9 +319,9 @@ class JamabandiViewModel(
         }
         activeLookupJob?.cancel()
         activeLookupJob = viewModelScope.launch {
-            val cachedBootstrap = runCatching {
-                repository.getCachedBootstrapFields(section.id)
-            }.getOrDefault(emptyList())
+            val (cachedBootstrap, cachedOldestAt) = runSuspendSafe {
+                repository.getCachedBootstrapFieldsWithMeta(section.id)
+            }.getOrDefault(emptyList<FormSelectField>() to null)
 
             val bootstrapPage = if (cachedBootstrap.isNotEmpty()) {
                 NativePortalPage(
@@ -326,6 +336,7 @@ class JamabandiViewModel(
                     captchaImageBytes = null,
                     captchaImageUrl = null,
                     cachedDropdownCount = cachedBootstrap.size,
+                    oldestCachedAtMillis = cachedOldestAt,
                     tables = emptyList(),
                     actionLinks = emptyList(),
                     serverNotice = null
@@ -563,35 +574,73 @@ class JamabandiViewModel(
         }
     }
 
+    private fun isLanguageSelectField(field: FormSelectField): Boolean {
+        val hay = "${field.label} ${field.id} ${field.name}".lowercase()
+        return hay.contains("language") || hay.contains("lang") || hay.contains("भाषा")
+    }
+
     fun onNativeSelectChanged(field: FormSelectField, newValue: String) {
         val current = _nativeLookupState.value
         val page = current.page
+        val isLang = isLanguageSelectField(field)
         val updatedSelects = current.selectValues.toMutableMap().apply {
             put(field.name, newValue)
-            if (page != null) {
+            if (page != null && !isLang) {
                 val changedIdx = page.selectFields.indexOfFirst { it.name == field.name }
                 if (changedIdx >= 0) {
                     for (i in (changedIdx + 1) until page.selectFields.size) {
-                        remove(page.selectFields[i].name)
+                        val child = page.selectFields[i]
+                        if (!isLanguageSelectField(child)) {
+                            remove(child.name)
+                        }
                     }
                 }
             }
         }
-        _nativeLookupState.update { it.copy(selectValues = updatedSelects) }
+        val resetPage = if (page != null && !isLang) {
+            val changedIdx = page.selectFields.indexOfFirst { it.name == field.name }
+            var clearedChild = false
+            val nextFields = if (changedIdx >= 0) {
+                page.selectFields.mapIndexed { idx, f ->
+                    if (idx <= changedIdx || isLanguageSelectField(f)) {
+                        f
+                    } else {
+                        clearedChild = true
+                        val placeholder = f.options.firstOrNull()
+                        f.copy(
+                            options = if (placeholder != null) listOf(placeholder.copy(selected = true)) else emptyList(),
+                            selectedValue = placeholder?.value.orEmpty()
+                        )
+                    }
+                }
+            } else {
+                page.selectFields
+            }
+            page.copy(
+                selectFields = nextFields,
+                tables = emptyList(),
+                actionLinks = emptyList(),
+                captchaImageBytes = if (clearedChild) null else page.captchaImageBytes,
+                captchaTextPrompt = if (clearedChild) null else page.captchaTextPrompt
+            )
+        } else {
+            page
+        }
+        _nativeLookupState.update { it.copy(selectValues = updatedSelects, page = resetPage) }
 
-        if (page == null) return
+        if (resetPage == null) return
 
         activeLookupJob?.cancel()
         _nativeLookupState.update { it.copy(isPostingBack = false) }
         activeLookupJob = viewModelScope.launch {
-            val (hydratedFields, cacheHits) = runCatching {
-                repository.hydrateSelectFieldsFromCache(
+            val (hydratedFields, cacheHits, oldestCacheTs) = runSuspendSafe {
+                repository.hydrateSelectFieldsFromCacheWithMeta(
                     sectionId = current.section.id,
-                    selectFields = page.selectFields,
+                    selectFields = resetPage.selectFields,
                     selectedValues = updatedSelects,
                     preferCacheWhenLarger = false
                 )
-            }.getOrDefault(page.selectFields to 0)
+            }.getOrDefault(Triple(resetPage.selectFields, 0, null))
 
             if (cacheHits > 0) {
                 _nativeLookupState.update { state ->
@@ -599,7 +648,8 @@ class JamabandiViewModel(
                     state.copy(
                         page = currentPage.copy(
                             selectFields = hydratedFields,
-                            cachedDropdownCount = cacheHits
+                            cachedDropdownCount = cacheHits,
+                            oldestCachedAtMillis = oldestCacheTs
                         )
                     )
                 }
@@ -813,7 +863,8 @@ class JamabandiViewModel(
                                 radioValues = current.radioValues,
                                 textValues = current.textValues,
                                 fetchCaptchaImage = true,
-                                sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                                sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl),
+                                allowSafeLookupRetry = true
                             )
                             applyPostBackResult(result, previousPage = page, captchaRefreshedToast = toastMessage)
                         } catch (ce: CancellationException) {
@@ -859,8 +910,21 @@ class JamabandiViewModel(
                             _events.emit(UiEvent.ShowMessage(toastMessage))
                         }
                     },
-                    onFailure = {
-                        openNativeLookup(current.section, sanitizeModuleUrl(current.section, page.currentUrl), forceFresh = true)
+                    onFailure = { err ->
+                        val (code, stage) = AspNetPortalClient.classifyPortalError(err)
+                        syncCaptchaTokenState(
+                            captchaState = if (code == PortalErrorCode.SESSION_EXPIRED) CaptchaState.EXPIRED else CaptchaState.USER_INPUT_REQUIRED,
+                            challengePresent = false,
+                            incrementCount = false
+                        )
+                        _nativeLookupState.update { state ->
+                            state.copy(
+                                isPostingBack = false,
+                                errorMessage = "Unable to load live CAPTCHA image from jamabandi.nic.in. Your selected District/Tehsil/Village/Year are kept — tap Retry or open Web Portal.",
+                                errorCode = code,
+                                errorStage = stage
+                            )
+                        }
                     }
                 )
             } catch (ce: CancellationException) {
@@ -1034,15 +1098,16 @@ class JamabandiViewModel(
                     challengePresent = hasRealChallenge
                 )
                 val initialSelects = rawPage.selectFields.associate { it.name to it.selectedValue }
-                runCatching {
+                runSuspendSafe {
                     repository.cachePageDropdowns(section.id, rawPage.selectFields, initialSelects)
                 }
-                val (hydratedFields, cacheHits) = runCatching {
-                    repository.hydrateSelectFieldsFromCache(section.id, rawPage.selectFields, initialSelects)
-                }.getOrDefault(rawPage.selectFields to 0)
+                val (hydratedFields, cacheHits, oldestCacheTs) = runSuspendSafe {
+                    repository.hydrateSelectFieldsFromCacheWithMeta(section.id, rawPage.selectFields, initialSelects)
+                }.getOrDefault(Triple(rawPage.selectFields, 0, null))
                 val finalPage = rawPage.copy(
                     selectFields = hydratedFields,
-                    cachedDropdownCount = cacheHits
+                    cachedDropdownCount = cacheHits,
+                    oldestCachedAtMillis = oldestCacheTs
                 )
                 val finalSelects = finalPage.selectFields.associate { it.name to it.selectedValue }
 
@@ -1110,16 +1175,16 @@ class JamabandiViewModel(
                     field.name to resolved
                 }
 
-                runCatching {
+                runSuspendSafe {
                     repository.cachePageDropdowns(currentSectionId, rawUpdated.selectFields, serverSelects)
                 }
-                val (hydratedFields, cacheHits) = runCatching {
-                    repository.hydrateSelectFieldsFromCache(
+                val (hydratedFields, cacheHits, oldestCacheTs) = runSuspendSafe {
+                    repository.hydrateSelectFieldsFromCacheWithMeta(
                         sectionId = currentSectionId,
                         selectFields = rawUpdated.selectFields,
                         selectedValues = serverSelects
                     )
-                }.getOrDefault(rawUpdated.selectFields to 0)
+                }.getOrDefault(Triple(rawUpdated.selectFields, 0, null))
 
                 val captchaRejected = AspNetPortalClient.isCaptchaRejectedNotice(rawUpdated.serverNotice)
                 val preservedBytes = when {
@@ -1139,7 +1204,8 @@ class JamabandiViewModel(
                     captchaImageBytes = preservedBytes,
                     captchaImageUrl = preservedUrl,
                     captchaRefreshToken = preservedToken,
-                    cachedDropdownCount = cacheHits
+                    cachedDropdownCount = cacheHits,
+                    oldestCachedAtMillis = oldestCacheTs
                 )
 
                 val hasRealChallenge = finalPage.captchaImageBytes != null || !finalPage.captchaTextPrompt.isNullOrBlank()

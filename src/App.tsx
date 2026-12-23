@@ -47,6 +47,7 @@ import {
   loadBrowserMenuSnapshot,
   loadBrowserPageSnapshot,
   loadRetryQueueItem,
+  resetDependentSelectState,
   saveBrowserMenuSnapshot,
   saveBrowserPageSnapshot,
   saveRetryQueueItem,
@@ -679,14 +680,14 @@ export function App() {
 
   const handleSelectDropdownChange = async (field: FormSelectField, newValue: string) => {
     if (!lookupPage) return;
-    const updatedSelects = { ...selectValues, [field.name]: newValue };
-    const changedIdx = lookupPage.selectFields.findIndex((f) => f.name === field.name);
-    if (changedIdx >= 0) {
-      for (let i = changedIdx + 1; i < lookupPage.selectFields.length; i += 1) {
-        delete updatedSelects[lookupPage.selectFields[i].name];
-      }
-    }
+    const { updatedSelects, updatedPage } = resetDependentSelectState(
+      lookupPage,
+      selectValues,
+      field.name,
+      newValue,
+    );
     setSelectValues(updatedSelects);
+    setLookupPage(updatedPage);
     if (!field.triggersPostBack) return;
 
     const seq = ++requestSeqRef.current;
@@ -993,27 +994,56 @@ export function App() {
 
   const handleExportImportedPdf = useCallback(() => {
     if (!importedDoc || importedDoc.tables.length === 0) return;
-    const { dataUrl } = generatePdfDataUrlFromTables({
+    const { dataUrl, hasDevanagariWarning } = generatePdfDataUrlFromTables({
       title: importedDoc.title,
       sourceUrl: PORTAL_HOME_URL,
       tables: importedDoc.tables,
       serverNotice: `Imported locally from ${importedDoc.fileName}`,
+      metadataLine: `Source: Local Import (${importedDoc.fileName})  |  Imported: ${new Date(importedDoc.importedAtMillis).toLocaleString('en-IN')}`,
     });
-    downloadDataUrlAsPdf(dataUrl, importedDoc.title);
-    showToast(strings.downloadPdfAction);
+    const ok = downloadDataUrlAsPdf(dataUrl, importedDoc.title);
+    if (!ok) {
+      showToast('Unable to trigger PDF download in this browser.');
+      return;
+    }
+    showToast(
+      hasDevanagariWarning
+        ? `${strings.downloadPdfAction} (Note: use Print-to-PDF for full Hindi script)`
+        : strings.downloadPdfAction,
+    );
   }, [importedDoc, showToast, strings.downloadPdfAction]);
 
   const handleExportLookupPdf = () => {
     if (!lookupPage || lookupPage.tables.length === 0) return;
     const title = lookupPage.pageTitle || `Jamabandi ${lookupSection}`;
-    const { dataUrl } = generatePdfDataUrlFromTables({
+    const selectedSummary = lookupPage.selectFields
+      .map((f) => {
+        const val = selectValues[f.name] ?? f.selectedValue;
+        const opt = f.options.find((o) => o.value === val);
+        return opt && val && val !== '-1' && val !== '0' ? `${f.label}: ${opt.label}` : null;
+      })
+      .filter((x): x is string => Boolean(x))
+      .join('  |  ');
+    const sourceLabel = lookupPage.currentUrl || PORTAL_HOME_URL;
+    const { dataUrl, hasDevanagariWarning } = generatePdfDataUrlFromTables({
       title,
-      sourceUrl: lookupPage.currentUrl,
+      sourceUrl: sourceLabel,
       tables: lookupPage.tables,
       serverNotice: lookupPage.serverNotice,
+      metadataLine: selectedSummary
+        ? `${selectedSummary}  |  Source: ${sourceLabel}`
+        : undefined,
     });
-    downloadDataUrlAsPdf(dataUrl, title);
-    showToast(strings.downloadPdfAction);
+    const ok = downloadDataUrlAsPdf(dataUrl, title);
+    if (!ok) {
+      showToast('Unable to trigger PDF download in this browser.');
+      return;
+    }
+    showToast(
+      hasDevanagariWarning
+        ? `${strings.downloadPdfAction} (Note: use Print-to-PDF for full Hindi script)`
+        : strings.downloadPdfAction,
+    );
   };
 
   const handleApplyPreset = (preset: (typeof presets)[number]) => {

@@ -50,6 +50,7 @@ import type {
   SessionStatus,
 } from '../shared/types.ts';
 import { formatCountdownMmSs } from '../utils/calculator.ts';
+import { shouldDisableSelectField } from '../utils/resilience.ts';
 
 interface LiveLookupScreenProps {
   strings: AppStrings;
@@ -800,9 +801,11 @@ export function LiveLookupScreen({
           {/* Cascading Selects */}
           {page.selectFields.length > 0 && (
             <div className="grid gap-4 sm:grid-cols-2">
-              {page.selectFields.map((field) => {
+              {page.selectFields.map((field, fieldIdx) => {
                 const value = selectValues[field.name] ?? field.selectedValue ?? '';
                 const selectDomId = `select_${field.id || field.name.replace(/[^a-zA-Z0-9]/g, '_')}`;
+                const isWaitingForParent = shouldDisableSelectField(page.selectFields, fieldIdx, false);
+                const isDisabled = shouldDisableSelectField(page.selectFields, fieldIdx, isPostingBack);
                 return (
                   <div key={field.name}>
                     <label
@@ -815,9 +818,10 @@ export function LiveLookupScreen({
                       id={selectDomId}
                       data-testid={`lookup-select-${field.id || field.name}`}
                       value={value}
-                      disabled={isPostingBack}
+                      disabled={isDisabled}
+                      title={isWaitingForParent ? 'Select preceding option first' : undefined}
                       onChange={(e) => onSelectDropdownChange(field, e.target.value)}
-                      className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none disabled:opacity-60"
+                      className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {field.options.map((opt) => (
                         <option key={`${opt.value}-${opt.label}`} value={opt.value}>
@@ -1101,7 +1105,11 @@ export function LiveLookupScreen({
                       <button
                         type="button"
                         data-testid="lookup-refresh-captcha-btn"
-                        onClick={() => (hasServerCaptcha ? onRefreshCaptcha() : onReloadPage())}
+                        onClick={() =>
+                          hasServerCaptcha || Object.keys(page.hiddenFields ?? {}).length > 0
+                            ? onRefreshCaptcha()
+                            : onReloadPage()
+                        }
                         disabled={isLoading || isPostingBack}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
                       >
@@ -1313,23 +1321,34 @@ export function LiveLookupScreen({
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredRows.map((row, rIdx) => (
-                        <tr
-                          key={rIdx}
-                          className={
-                            rIdx % 2 === 1 ? 'bg-[var(--color-background)]' : 'bg-[var(--color-surface)]'
-                          }
-                        >
-                          {table.headers.map((_, cIdx) => (
-                            <td
-                              key={cIdx}
-                              className="tabular-nums border-b border-[var(--color-outline-variant)] px-3 py-2.5 text-[var(--color-on-surface)]"
-                            >
-                              {row[cIdx] || '-'}
-                            </td>
-                          ))}
+                      {filteredRows.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={Math.max(1, table.headers.length)}
+                            className="px-4 py-6 text-center text-xs text-[var(--color-on-surface-variant)]"
+                          >
+                            No matching rows for &ldquo;{tableFilter.trim()}&rdquo;.
+                          </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredRows.map((row, rIdx) => (
+                          <tr
+                            key={rIdx}
+                            className={
+                              rIdx % 2 === 1 ? 'bg-[var(--color-background)]' : 'bg-[var(--color-surface)]'
+                            }
+                          >
+                            {table.headers.map((_, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="tabular-nums border-b border-[var(--color-outline-variant)] px-3 py-2.5 text-[var(--color-on-surface)]"
+                              >
+                                {row[cIdx] || '-'}
+                              </td>
+                            ))}
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>

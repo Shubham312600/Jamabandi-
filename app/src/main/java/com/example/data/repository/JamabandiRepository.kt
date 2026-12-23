@@ -78,9 +78,25 @@ class JamabandiRepository(private val dao: JamabandiDao) {
         selectedValues: Map<String, String>,
         preferCacheWhenLarger: Boolean = false
     ): Pair<List<FormSelectField>, Int> {
-        if (selectFields.isEmpty()) return selectFields to 0
+        val (fields, hits, _) = hydrateSelectFieldsFromCacheWithMeta(
+            sectionId = sectionId,
+            selectFields = selectFields,
+            selectedValues = selectedValues,
+            preferCacheWhenLarger = preferCacheWhenLarger
+        )
+        return fields to hits
+    }
+
+    suspend fun hydrateSelectFieldsFromCacheWithMeta(
+        sectionId: String,
+        selectFields: List<FormSelectField>,
+        selectedValues: Map<String, String>,
+        preferCacheWhenLarger: Boolean = false
+    ): Triple<List<FormSelectField>, Int, Long?> {
+        if (selectFields.isEmpty()) return Triple(selectFields, 0, null)
         val now = System.currentTimeMillis()
         var hits = 0
+        var oldestTs: Long? = null
 
         val updated = selectFields.mapIndexed { index, field ->
             val parentSig = buildParentSignature(selectFields, index, selectedValues)
@@ -93,6 +109,7 @@ class JamabandiRepository(private val dao: JamabandiDao) {
                     (field.options.size <= 1 || (preferCacheWhenLarger && cachedOptions.size > field.options.size))
                 if (shouldUseCache) {
                     hits++
+                    oldestTs = oldestTs?.let { minOf(it, cached.cachedAtMillis) } ?: cached.cachedAtMillis
                     val preservedSelection = selectedValues[field.name]
                         ?.takeIf { sel -> cachedOptions.any { it.value == sel } }
                         ?: cached.selectedDefault
@@ -104,10 +121,14 @@ class JamabandiRepository(private val dao: JamabandiDao) {
             }
             field
         }
-        return updated to hits
+        return Triple(updated, hits, oldestTs)
     }
 
     suspend fun getCachedBootstrapFields(sectionId: String): List<FormSelectField> {
+        return getCachedBootstrapFieldsWithMeta(sectionId).first
+    }
+
+    suspend fun getCachedBootstrapFieldsWithMeta(sectionId: String): Pair<List<FormSelectField>, Long?> {
         val now = System.currentTimeMillis()
         val cached = dao.getSectionDropdownCaches(sectionId)
             .filter { (now - it.cachedAtMillis) <= CACHE_TTL_MS && it.parentSignature.isBlank() }
@@ -121,11 +142,13 @@ class JamabandiRepository(private val dao: JamabandiDao) {
                 else -> 4
             }
         }
-        return cached
+        var oldestTs: Long? = null
+        val fields = cached
             .sortedBy { rankForField(it.fieldName, it.fieldLabel) }
             .mapNotNull { entity ->
                 val opts = DropdownCacheSerializer.deserializeOptions(entity.optionsJson)
                 if (opts.size <= 1) return@mapNotNull null
+                oldestTs = oldestTs?.let { minOf(it, entity.cachedAtMillis) } ?: entity.cachedAtMillis
                 FormSelectField(
                     name = entity.fieldName,
                     id = entity.fieldName,
@@ -135,6 +158,7 @@ class JamabandiRepository(private val dao: JamabandiDao) {
                     triggersPostBack = entity.triggersPostBack
                 )
             }
+        return fields to oldestTs
     }
 
     suspend fun clearDropdownCache(sectionId: String? = null) {

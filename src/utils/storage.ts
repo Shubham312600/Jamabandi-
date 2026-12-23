@@ -138,13 +138,25 @@ export function generatePdfDataUrlFromTables(params: {
   tables: ParsedResultTable[];
   serverNotice?: string | null;
   metadataLine?: string;
-}): { dataUrl: string; sizeBytes: number } {
+}): { dataUrl: string; sizeBytes: number; hasDevanagariWarning: boolean } {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 24;
-  const footerReserve = 34;
+  const footerReserve = 38;
   const usableWidth = pageWidth - margin * 2;
+  const stampTs = new Date().toLocaleString('en-IN');
+  const devanagariRegex = /\p{Script=Devanagari}/u;
+  const hasDevanagariWarning =
+    devanagariRegex.test(params.title) ||
+    devanagariRegex.test(params.serverNotice || '') ||
+    devanagariRegex.test(params.metadataLine || '') ||
+    params.tables.some(
+      (t) =>
+        devanagariRegex.test(t.title) ||
+        t.headers.some((h) => devanagariRegex.test(h)) ||
+        t.rows.some((r) => r.some((c) => devanagariRegex.test(c))),
+    );
   let y = 26;
 
   const drawHeaderTitle = () => {
@@ -164,7 +176,7 @@ export function generatePdfDataUrlFromTables(params: {
     y += 9;
 
     const metaText =
-      params.metadataLine || `Source: ${params.sourceUrl}  |  Generated: ${new Date().toLocaleString('en-IN')}`;
+      params.metadataLine || `Source: ${params.sourceUrl}  |  Generated: ${stampTs}`;
     const metaLines = doc.splitTextToSize(metaText, usableWidth - 16) as string[];
     const boxH = metaLines.length * 11 + 10;
     doc.setFillColor(238, 243, 247);
@@ -274,7 +286,6 @@ export function generatePdfDataUrlFromTables(params: {
 
   // Stamp subtle DRAFT watermark & footer "Page X of Y" across all pages
   const totalPages = doc.getNumberOfPages();
-  const stampTs = new Date().toLocaleString('en-IN');
   const websiteLabel = params.sourceUrl.toLowerCase().includes('revenueharyana.gov.in')
     ? 'revenueharyana.gov.in'
     : 'jamabandi.nic.in';
@@ -286,7 +297,7 @@ export function generatePdfDataUrlFromTables(params: {
     doc.setTextColor(225, 234, 241);
     doc.text('DRAFT', pageWidth / 2, pageHeight / 2 + 12, { align: 'center', angle: 24 });
 
-    const fy = pageHeight - 28;
+    const fy = pageHeight - 32;
     doc.setDrawColor(122, 150, 174);
     doc.setLineWidth(0.6);
     doc.line(margin, fy, margin + usableWidth, fy);
@@ -301,23 +312,36 @@ export function generatePdfDataUrlFromTables(params: {
     doc.setFontSize(6.4);
     doc.setTextColor(198, 40, 40);
     doc.text(
-      'Note: This document provides informational details only based on portal records and is not valid for legal use.',
+      'Note: Informational copy only based on portal records; not a certified copy and not valid for legal use.',
       margin,
-      fy + 20
+      fy + 19
     );
+    if (hasDevanagariWarning) {
+      doc.setTextColor(156, 101, 20);
+      doc.text(
+        'Font notice: Browser PDF Helvetica supports Latin/ASCII only; use Official Web Portal Print-to-PDF or Android app PDF for full Hindi script.',
+        margin,
+        fy + 27
+      );
+    }
   }
 
   const dataUrl = doc.output('datauristring');
   const approxBytes = Math.round((dataUrl.length * 3) / 4);
-  return { dataUrl, sizeBytes: approxBytes };
+  return { dataUrl, sizeBytes: approxBytes, hasDevanagariWarning };
 }
 
-export function downloadDataUrlAsPdf(dataUrl: string, filenameBase: string): void {
-  const safeName = `${filenameBase.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'jamabandi_record'}.pdf`;
-  const link = document.createElement('a');
-  link.href = dataUrl;
-  link.download = safeName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+export function downloadDataUrlAsPdf(dataUrl: string, filenameBase: string): boolean {
+  try {
+    const safeName = `${filenameBase.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'jamabandi_record'}.pdf`;
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = safeName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return true;
+  } catch {
+    return false;
+  }
 }

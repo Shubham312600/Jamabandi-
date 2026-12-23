@@ -524,13 +524,14 @@ app.post('/api/portal/captcha', async (req, res) => {
 
   const auth = resolveAuthorizedSession(req, res, sessionId);
   if (!auth) return;
-  const { id, session } = auth;
+  const { id, session, sessionToken } = auth;
 
   const correlationId = createCorrelationId();
   // If the ASP.NET page exposes a __doPostBack refresh button/link, execute real postback
   if (page && page.captchaRefreshTarget && typeof page.currentUrl === 'string') {
     try {
       validatePortalUrl(page.currentUrl);
+      if (page.formActionUrl) validatePortalUrl(page.formActionUrl);
       const updated = await submitLivePostBack(session, page, {
         eventTarget: page.captchaRefreshTarget,
         eventArgument: page.captchaRefreshArgument || '',
@@ -544,6 +545,7 @@ app.post('/api/portal/captcha', async (req, res) => {
         reachable: true,
         correlationId,
         sessionId: id,
+        ...(sessionToken ? { sessionToken } : {}),
         captchaState: hasImage ? 'challenge_available' : updated.captchaState ?? 'unknown',
         captchaImageDataUrl: updated.captchaImageDataUrl,
         page: updated,
@@ -800,6 +802,11 @@ app.get('/api/portal/asset', async (req, res) => {
           ? 'no-store, no-cache, must-revalidate'
           : 'private, max-age=300',
       );
+    if (asset.contentType === 'image/svg+xml') {
+      res
+        .set('Content-Disposition', 'attachment')
+        .set('Content-Security-Policy', "default-src 'none'; sandbox");
+    }
     if (asset.isDynamic) {
       res.set('Pragma', 'no-cache').set('Expires', '0');
     }

@@ -1,5 +1,6 @@
 import type {
   DiscoveredMenuLink,
+  FormSelectField,
   NativePortalPage,
   PortalSectionId,
   RetryQueueItem,
@@ -56,6 +57,74 @@ export function stripPageForBrowserCache(page: NativePortalPage): NativePortalPa
     serverNotice: null,
     cachedDropdownCount: page.selectFields.reduce((acc, f) => acc + f.options.length, 0),
   };
+}
+
+export function isLanguageSelectField(
+  field: Pick<FormSelectField, 'label' | 'id' | 'name'>,
+): boolean {
+  const hay = `${field.label} ${field.id} ${field.name}`.toLowerCase();
+  return hay.includes('language') || hay.includes('lang') || hay.includes('भाषा');
+}
+
+export function shouldDisableSelectField(
+  selectFields: FormSelectField[],
+  index: number,
+  isBusy: boolean,
+): boolean {
+  if (isBusy) return true;
+  const field = selectFields[index];
+  if (!field || isLanguageSelectField(field)) return false;
+  const nonLangBefore = selectFields
+    .slice(0, index)
+    .some((prev) => !isLanguageSelectField(prev));
+  return nonLangBefore && field.options.length <= 1;
+}
+
+export function resetDependentSelectState(
+  page: NativePortalPage,
+  selectValues: Record<string, string>,
+  changedFieldName: string,
+  newValue: string,
+): { updatedSelects: Record<string, string>; updatedPage: NativePortalPage } {
+  const updatedSelects = { ...selectValues, [changedFieldName]: newValue };
+  const changedIdx = page.selectFields.findIndex((f) => f.name === changedFieldName);
+  if (changedIdx < 0) {
+    return { updatedSelects, updatedPage: page };
+  }
+  const changedField = page.selectFields[changedIdx];
+  if (isLanguageSelectField(changedField)) {
+    return { updatedSelects, updatedPage: page };
+  }
+
+  let clearedAnyChild = false;
+  const nextFields = page.selectFields.map((f, idx) => {
+    if (idx <= changedIdx || isLanguageSelectField(f)) return f;
+    delete updatedSelects[f.name];
+    clearedAnyChild = true;
+    const placeholder = f.options[0];
+    return {
+      ...f,
+      options: placeholder ? [{ ...placeholder, selected: true }] : [],
+      selectedValue: placeholder?.value ?? '',
+    };
+  });
+
+  const updatedPage: NativePortalPage = clearedAnyChild
+    ? {
+        ...page,
+        selectFields: nextFields,
+        tables: [],
+        actionLinks: [],
+        captchaImageDataUrl: null,
+        captchaTextPrompt: null,
+      }
+    : {
+        ...page,
+        tables: [],
+        actionLinks: [],
+      };
+
+  return { updatedSelects, updatedPage };
 }
 
 export function createRetryQueueItem(params: {

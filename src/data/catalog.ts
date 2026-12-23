@@ -200,6 +200,27 @@ export function getModuleMeta(id: PortalSectionId): PortalModuleMeta {
   return PORTAL_MODULES.find((m) => m.id === id) ?? PORTAL_MODULES[0];
 }
 
+const ALLOWED_CATALOG_HOSTS = new Set([
+  'jamabandi.nic.in',
+  'www.jamabandi.nic.in',
+  'haris.jamabandi.nic.in',
+  'halris.jamabandi.nic.in',
+]);
+
+export function isAllowedCatalogUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim().replace(/ /g, '%20'));
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    return ALLOWED_CATALOG_HOSTS.has(host);
+  } catch {
+    return false;
+  }
+}
+
 export function resolvePortalUrl(
   sectionId: PortalSectionId,
   discoveredMenu: DiscoveredMenuLink[] = [],
@@ -216,7 +237,7 @@ export function resolvePortalUrl(
   let bestScore = 0;
 
   for (const link of discoveredMenu) {
-    if (isErrorPageUrl(link.url)) continue;
+    if (!isAllowedCatalogUrl(link.url) || isErrorPageUrl(link.url)) continue;
     const titleLower = link.title.toLowerCase();
     const urlLower = link.url.toLowerCase();
     const isExcluded = mod.excludedKeywords.some(

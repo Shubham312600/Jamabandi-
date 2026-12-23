@@ -89,6 +89,7 @@ data class NativePortalPage(
     val captchaRefreshToken: String = "",
     val fetchDurationMs: Long = 0L,
     val cachedDropdownCount: Int = 0,
+    val oldestCachedAtMillis: Long? = null,
     val tables: List<ParsedResultTable>,
     val actionLinks: List<ParsedActionLink>,
     val serverNotice: String?

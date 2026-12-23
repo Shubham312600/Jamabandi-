@@ -710,7 +710,18 @@ fun NativeLookupScreen(
                         latencyLabel = latencyLabel,
                         countdownLabel = countdownText?.let { "${strings.syncTokenTimerNextPrefix}: $it" },
                         priorityBadge = if (uiState.section.isHighestPriority) strings.priorityFastestBadge else null,
-                        cachedBadge = if (page.cachedDropdownCount > 0) strings.lookupCachedBadge else null,
+                        cachedBadge = if (page.cachedDropdownCount > 0) {
+                            val ageLabel = page.oldestCachedAtMillis?.let { ts ->
+                                val mins = ((System.currentTimeMillis() - ts).coerceAtLeast(0L) / 60_000L)
+                                when {
+                                    mins < 1L -> "<1m ago"
+                                    mins < 60L -> "${mins}m ago"
+                                    mins < 2880L -> "${mins / 60L}h ago"
+                                    else -> "${mins / 1440L}d ago"
+                                }
+                            }
+                            if (ageLabel != null) "${strings.lookupCachedBadge} · $ageLabel" else strings.lookupCachedBadge
+                        } else null,
                         isBusy = uiState.isLoading || uiState.isPostingBack,
                         strings = strings,
                         onResync = onResyncApi,
@@ -787,7 +798,7 @@ fun NativeLookupScreen(
                                 )
 
                                 // Cascading Select Dropdowns
-                                page.selectFields.forEach { selectField ->
+                                page.selectFields.forEachIndexed { fieldIdx, selectField ->
                                     val selectedVal = uiState.selectValues[selectField.name]
                                         ?: selectField.selectedValue
                                     val selectedLabel = selectField.options
@@ -796,6 +807,12 @@ fun NativeLookupScreen(
                                         ?.takeIf { it.isNotBlank() }
                                         ?: strings.lookupSelectPlaceholder
                                     val fieldHay = "${selectField.label} ${selectField.id} ${selectField.name}".lowercase()
+                                    val isLangField = fieldHay.contains("language") || fieldHay.contains("lang") || fieldHay.contains("भाषा")
+                                    val hasPriorNonLang = page.selectFields.take(fieldIdx).any { prev ->
+                                        val pHay = "${prev.label} ${prev.id} ${prev.name}".lowercase()
+                                        !(pHay.contains("language") || pHay.contains("lang") || pHay.contains("भाषा"))
+                                    }
+                                    val waitingForParent = !isLangField && hasPriorNonLang && selectField.options.size <= 1
                                     val fieldIcon = when {
                                         fieldHay.contains("district") || fieldHay.contains("dist") || fieldHay.contains("dname") || fieldHay.contains("जिला") -> Icons.Filled.AccountBalance
                                         fieldHay.contains("tehsil") || fieldHay.contains("teh") || fieldHay.contains("tname") || fieldHay.contains("तहसील") -> Icons.Filled.LocationOn
@@ -807,7 +824,7 @@ fun NativeLookupScreen(
                                     FetcherDropdownField(
                                         label = selectField.label,
                                         selectedLabel = selectedLabel,
-                                        enabled = !uiState.isLoading && !uiState.isPostingBack,
+                                        enabled = !uiState.isLoading && !uiState.isPostingBack && !waitingForParent,
                                         leadingIcon = fieldIcon,
                                         onClick = { pickerFieldName = selectField.name }
                                     )
@@ -1130,7 +1147,7 @@ fun NativeLookupScreen(
                                                 }
                                                 Button(
                                                     onClick = {
-                                                        if (hasServerCaptcha && !isOfflineBootstrap) {
+                                                        if (!isOfflineBootstrap && (hasServerCaptcha || page.hiddenFields.isNotEmpty())) {
                                                             onRefreshCaptcha()
                                                         } else {
                                                             onReloadPage()

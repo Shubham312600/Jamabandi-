@@ -106,4 +106,23 @@ describe('RFC 6265 Cookie Jar (cookieJar.ts)', () => {
     assert.equal(afterExpiry.header, '');
     assert.equal(afterExpiry.activeCookies.length, 0);
   });
+
+  it('enforces case-sensitive path matching and isolates sibling portal subdomains', () => {
+    const now = 1_700_000_000_000;
+    assert.equal(pathMatchesCookie('/Portal/Nakal', '/portal'), false);
+    assert.equal(pathMatchesCookie('/portal/Nakal', '/portal'), true);
+    assert.equal(pathMatchesCookie('/Land%20Records/NakalRecord.aspx', '/land%20records'), false);
+
+    const h = new Headers();
+    h.append('set-cookie', 'SubSess=haris1; Path=/; Secure; HttpOnly');
+    const jar = applySetCookies([], 'https://haris.jamabandi.nic.in/', h, now);
+
+    assert.equal(
+      buildCookieHeader(jar, 'https://haris.jamabandi.nic.in/', now).header,
+      'SubSess=haris1',
+    );
+    assert.equal(buildCookieHeader(jar, 'https://halris.jamabandi.nic.in/', now).header, '');
+    assert.equal(buildCookieHeader(jar, 'https://jamabandi.nic.in/', now).header, '');
+    assert.equal(buildCookieHeader(jar, 'https://www.jamabandi.nic.in/', now).header, '');
+  });
 });

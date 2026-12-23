@@ -811,9 +811,9 @@ object AspNetPortalClient {
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectionPool(ConnectionPool(2, 15, TimeUnit.SECONDS))
             .retryOnConnectionFailure(false)
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
@@ -1626,47 +1626,63 @@ object AspNetPortalClient {
     }
 
     private fun fetchImageBytesRaw(imageUrl: String, refererUrl: String): ByteArray? {
-        val safeImageUrl = PortalUrlPolicy.validatePortalUrl(imageUrl) ?: return null
-        val safeReferer = PortalUrlPolicy.validatePortalUrl(refererUrl)
-        val okBytes = runCatching {
-            var hopUrl = safeImageUrl
-            val visited = hashSetOf<String>()
-            var redirects = 0
-            while (true) {
-                if (!visited.add(hopUrl)) return@runCatching null
-                val parsedHop = hopUrl.toHttpUrlOrNull() ?: return@runCatching null
-                val reqBuilder = Request.Builder()
-                    .url(parsedHop)
-                    .header("User-Agent", DESKTOP_USER_AGENT)
-                    .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                    .header("Pragma", "no-cache")
-                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                    .header("Connection", "close")
-                if (!safeReferer.isNullOrBlank() && PortalUrlPolicy.isSameOrigin(hopUrl, safeReferer)) {
-                    reqBuilder.header("Referer", safeReferer)
-                }
-                val (code, loc, bytes) = imageClient.newCall(reqBuilder.build()).execute().use { response ->
-                    val status = response.code
-                    val location = response.header("Location")
-                    val payload = if (status in 200..299) response.body?.bytes() else null
-                    Triple(status, location, payload)
-                }
-                if (code in 300..399 && !loc.isNullOrBlank()) {
-                    if (redirects >= 3) return@runCatching null
-                    val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, loc)
-                    val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw) ?: return@runCatching null
-                    redirects++
-                    hopUrl = nextSafe
-                    continue
-                }
-                if (bytes != null && BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) {
-                    return@runCatching bytes
-                }
-                return@runCatching null
+        val pinnedRaw = pinUrlToPreferredHost(imageUrl)
+        val safeImageUrl = PortalUrlPolicy.validatePortalUrl(pinnedRaw)
+            ?: PortalUrlPolicy.validatePortalUrl(imageUrl)
+            ?: return null
+        val pinnedReferer = pinUrlToPreferredHost(refererUrl)
+        val safeReferer = PortalUrlPolicy.validatePortalUrl(pinnedReferer)
+            ?: PortalUrlPolicy.validatePortalUrl(refererUrl)
+        var okBytes: ByteArray? = null
+        for (attempt in 0..1) {
+            if (attempt > 0) {
+                runCatching { imageClient.connectionPool.evictAll() }
             }
-            @Suppress("UNREACHABLE_CODE")
-            null
-        }.getOrNull()
+            okBytes = runCatching {
+                var hopUrl = safeImageUrl
+                val visited = hashSetOf<String>()
+                var redirects = 0
+                while (true) {
+                    if (!visited.add(hopUrl)) return@runCatching null
+                    val parsedHop = hopUrl.toHttpUrlOrNull() ?: return@runCatching null
+                    val sameOrigin = !safeReferer.isNullOrBlank() && PortalUrlPolicy.isSameOrigin(hopUrl, safeReferer)
+                    val reqBuilder = Request.Builder()
+                        .url(parsedHop)
+                        .header("User-Agent", DESKTOP_USER_AGENT)
+                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                        .header("Pragma", "no-cache")
+                        .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                        .header("Sec-Fetch-Dest", "image")
+                        .header("Sec-Fetch-Mode", "no-cors")
+                        .header("Sec-Fetch-Site", if (sameOrigin) "same-origin" else "cross-site")
+                        .header("Connection", "close")
+                    if (sameOrigin && !safeReferer.isNullOrBlank()) {
+                        reqBuilder.header("Referer", safeReferer)
+                    }
+                    val (code, loc, bytes) = imageClient.newCall(reqBuilder.build()).execute().use { response ->
+                        val status = response.code
+                        val location = response.header("Location")
+                        val payload = if (status in 200..299) response.body?.bytes() else null
+                        Triple(status, location, payload)
+                    }
+                    if (code in 300..399 && !loc.isNullOrBlank()) {
+                        if (redirects >= 3) return@runCatching null
+                        val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, loc)
+                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw) ?: return@runCatching null
+                        redirects++
+                        hopUrl = nextSafe
+                        continue
+                    }
+                    if (bytes != null && BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) {
+                        return@runCatching bytes
+                    }
+                    return@runCatching null
+                }
+                @Suppress("UNREACHABLE_CODE")
+                null
+            }.getOrNull()
+            if (okBytes != null) return okBytes
+        }
         if (okBytes != null) return okBytes
 
         // Fallback to platform HttpURLConnection with redirects disabled and per-hop validation
@@ -1867,7 +1883,11 @@ object AspNetPortalClient {
                 txt.contains("captcha", ignoreCase = true) ||
                     txt.contains("security code", ignoreCase = true) ||
                     txt.contains("verification code", ignoreCase = true) ||
-                    txt.contains("enter code", ignoreCase = true)
+                    txt.contains("enter code", ignoreCase = true) ||
+                    txt.contains("कैप्चा") ||
+                    txt.contains("सुरक्षा कोड") ||
+                    txt.contains("सत्यापन कोड") ||
+                    txt.contains("कोड दर्ज")
             }
             textFields.add(
                 FormTextField(
@@ -2095,6 +2115,46 @@ object AspNetPortalClient {
         val textPrompt: String?
     )
 
+    private fun urlPathForImageCheck(rawSrc: String): String {
+        val trimmed = rawSrc.trim()
+        if (trimmed.startsWith("data:", ignoreCase = true)) return ""
+        val withoutSchemeHost = trimmed.replace(Regex("^https?://[^/]+", RegexOption.IGNORE_CASE), "")
+        return withoutSchemeHost.lowercase()
+    }
+
+    private fun isCaptchaDecorationOrControl(el: Element): Boolean {
+        val rawSrc = el.attr("src").trim()
+        val pathLower = urlPathForImageCheck(rawSrc)
+        val id = el.attr("id").lowercase()
+        val name = el.attr("name").lowercase()
+        val alt = el.attr("alt").lowercase()
+        val cls = el.attr("class").lowercase()
+        val meta = "$pathLower $id $name $alt $cls"
+        // Never match bare "nic"/"gov" against full URLs because jamabandi.nic.in contains "nic"
+        val controlOrDecoration = listOf(
+            "logo", "emblem", "ashoka", "header", "footer", "banner",
+            "calendar", "refresh", "reload", "reset", "arrow", "audio",
+            "speaker", "sound", "webresource.axd", "scriptresource.axd",
+            "nic-logo", "nic_logo", "gov-logo", "gov_logo", ".svg"
+        )
+        return controlOrDecoration.any { token -> meta.contains(token) }
+    }
+
+    private fun isExplicitCaptchaImage(el: Element): Boolean {
+        if (isCaptchaDecorationOrControl(el)) return false
+        val rawSrc = el.attr("src").trim()
+        val pathLower = urlPathForImageCheck(rawSrc)
+        val meta = "${el.attr("id")} ${el.attr("name")} $pathLower ${el.attr("alt")} ${el.attr("class")} ${el.attr("title")}".lowercase()
+        val explicitTokens = listOf(
+            "captcha", "cimage", "verify", "secimg", "random", "randimg",
+            "security", "turing", "generatecaptcha", "getcaptcha", "showcaptcha",
+            "botdetect", "drawtext", "drawimage", "capimg", "codeimg", "codeimage",
+            "jpegimage", "kaptcha", "imagehandler", "validate", "image.aspx",
+            "img.aspx", ".ashx", "captchaimage.axd", ".axd", "imgcode", "imgcap"
+        )
+        return explicitTokens.any { token -> meta.contains(token) }
+    }
+
     private fun resolveCaptcha(
         doc: Document,
         currentUrl: String,
@@ -2103,14 +2163,12 @@ object AspNetPortalClient {
     ): CaptchaResolution {
         val candidateImgs = linkedSetOf<Element>()
 
-        // Strategy A: Explicit CAPTCHA image attributes / ASP.NET handler filenames
-        doc.select(
-            "img[id*=captcha], img[id*=Captcha], img[src*=captcha], img[src*=Captcha], img[alt*=captcha], img[class*=captcha], " +
-                "img[src*=cimage], img[src*=verify], img[src*=secimg], img[src*=random], img[src*=security], img[src*=turing], " +
-                "img[src*=GenerateCaptcha], img[src*=BotDetect], img[src*=DrawText], img[alt*=security], img[alt*=code], " +
-                "img[src*=capimg], img[src*=validate], img[src*=code], img[src*=.ashx], " +
-                "img[src*=Image.aspx], img[src*=img.aspx], img[id*=imgCode], img[id*=imgCap]"
-        ).forEach { candidateImgs.add(it) }
+        // Strategy A: Case-insensitive CAPTCHA image & ASP.NET handler detection (including .axd and <input type="image">)
+        doc.select("img, input[type=image]").forEach { el ->
+            if (isExplicitCaptchaImage(el)) {
+                candidateImgs.add(el)
+            }
+        }
 
         // Strategy B: Proximity search from any detected captcha <input> field
         val captchaInputs = textFields.filter { it.isCaptchaField }
@@ -2123,17 +2181,8 @@ object AspNetPortalClient {
             var parent = inputEl?.parent()
             var depth = 0
             while (parent != null && depth < 5) {
-                parent.select("img").forEach { img ->
-                    val src = img.attr("src").lowercase()
-                    val id = img.attr("id").lowercase()
-                    val alt = img.attr("alt").lowercase()
-                    val isDecoration = listOf(
-                        "logo", "nic", "gov", "header", "footer", "banner",
-                        "calendar", "refresh", "reload", "reset", "arrow", ".svg"
-                    ).any { token ->
-                        src.contains(token) || id.contains(token) || alt.contains(token)
-                    }
-                    if (!isDecoration) {
+                parent.select("img, input[type=image]").forEach { img ->
+                    if (!isCaptchaDecorationOrControl(img)) {
                         candidateImgs.add(img)
                     }
                 }
@@ -2143,14 +2192,13 @@ object AspNetPortalClient {
         }
 
         // Strategy C: Inline data:image base64 CAPTCHA images
-        doc.select("img[src^=data:image]").forEach { img ->
-            val alt = img.attr("alt").lowercase()
-            if (!alt.contains("logo") && !alt.contains("refresh")) {
+        doc.select("img[src^=data:image], input[type=image][src^=data:image]").forEach { img ->
+            if (!isCaptchaDecorationOrControl(img)) {
                 candidateImgs.add(img)
             }
         }
 
-        for (img in candidateImgs.take(5)) {
+        for (img in candidateImgs.take(6)) {
             val rawSrc = img.attr("src").trim()
             if (rawSrc.isBlank()) continue
             if (rawSrc.startsWith("data:image", ignoreCase = true)) {
@@ -2161,7 +2209,8 @@ object AspNetPortalClient {
                 continue
             }
             val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
-            val safeAbsUrl = PortalUrlPolicy.validatePortalUrl(absUrl)
+            val pinnedUrl = pinUrlToPreferredHost(absUrl)
+            val safeAbsUrl = PortalUrlPolicy.validatePortalUrl(pinnedUrl) ?: PortalUrlPolicy.validatePortalUrl(absUrl)
             if (safeAbsUrl != null && fetchImageOverNetwork) {
                 val bytes = fetchImageBytesRaw(safeAbsUrl, currentUrl)
                 if (bytes != null) {
@@ -2176,15 +2225,17 @@ object AspNetPortalClient {
             if (rawSrc.startsWith("data:image", ignoreCase = true)) {
                 rawSrc
             } else {
-                img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
-                    .let { PortalUrlPolicy.validatePortalUrl(it) }
+                val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
+                val pinnedUrl = pinUrlToPreferredHost(absUrl)
+                PortalUrlPolicy.validatePortalUrl(pinnedUrl) ?: PortalUrlPolicy.validatePortalUrl(absUrl)
             }
         }
 
         // Strategy D: Text/Math CAPTCHA inside span/label/div near captcha input
         val textPrompt = doc.select(
             "span[id*=captcha], label[id*=captcha], div[id*=captcha], " +
-                "span[class*=captcha], span[id*=lblCode], span[id*=lblCap]"
+                "span[class*=captcha], span[id*=lblCode], span[id*=lblCap], " +
+                "span[id*=Captcha], label[id*=Captcha], div[id*=Captcha]"
         ).mapNotNull { el ->
             el.text().replace(Regex("\\s+"), " ").trim()
                 .takeIf { it.length in 2..32 && !it.contains("enter captcha", ignoreCase = true) }

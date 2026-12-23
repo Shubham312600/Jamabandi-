@@ -188,6 +188,21 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
         var cur=s.options&&s.selectedIndex>=0?s.options[s.selectedIndex]:null;
         if(isPlaceholderOpt(cur)){missing.push(lbl);}
       }
+      var radioNames={};
+      var radios=scope.querySelectorAll('input[type="radio"]');
+      for(var r=0;r<radios.length;r++){
+        var rn=radios[r].name;
+        if(!rn||radioNames[rn])continue;
+        var rst=window.getComputedStyle?window.getComputedStyle(radios[r]):null;
+        if(rst&&(rst.display==='none'||rst.visibility==='hidden'))continue;
+        radioNames[rn]=true;
+        var group=scope.querySelectorAll('input[type="radio"]');
+        var anyChecked=false;
+        for(var g=0;g<group.length;g++){
+          if(group[g].name===rn&&group[g].checked){anyChecked=true;break;}
+        }
+        if(!anyChecked){missing.push('Search By');}
+      }
     }catch(e){}
     return missing;
   }
@@ -209,6 +224,7 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     closeOverlay();
     var selId=initialSel.id||'';
     var selName=initialSel.name||'';
+    var initialLabel=getLabel(initialSel);
     function getLiveSelect(){
       if(initialSel&&initialSel.isConnected)return initialSel;
       if(selId){
@@ -218,6 +234,12 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
       if(selName){
         var byName=document.getElementsByName(selName);
         if(byName&&byName.length&&byName[0].tagName==='SELECT')return byName[0];
+      }
+      if(initialLabel){
+        var allSels=document.querySelectorAll('select');
+        for(var li=0;li<allSels.length;li++){
+          if(getLabel(allSels[li])===initialLabel)return allSels[li];
+        }
       }
       return initialSel;
     }
@@ -279,7 +301,8 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     var filtered=items,shown=0,lastSig='';
     function computeSig(arr,selIdx){
       if(!arr.length)return '0|'+selIdx+'|'+isAsyncBusy();
-      return arr.length+'|'+selIdx+'|'+arr[0].v+'|'+arr[arr.length-1].v+'|'+isAsyncBusy();
+      var second=arr.length>1?arr[1].v:'';
+      return arr.length+'|'+selIdx+'|'+arr[0].v+'|'+arr[0].t+'|'+second+'|'+arr[arr.length-1].v+'|'+isAsyncBusy();
     }
     function syncSearchVisibility(){
       if(items.length>8){
@@ -320,6 +343,7 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
           row.onclick=function(){
             var target=getLiveSelect();
             var prev=target.selectedIndex;
+            var prevVal=target.value;
             closeOverlay();
             try{if(typeof target.focus==='function')target.focus({preventScroll:true});}catch(e){}
             target.selectedIndex=idx;
@@ -334,11 +358,13 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
                 target.options[idx].selected=true;
               }
             }catch(e){}
-            if(prev!==idx){
+            var changed=(prev!==idx)||(prevVal!==val);
+            if(changed){
               try{target.dispatchEvent(new Event('input',{bubbles:true,cancelable:true}));}catch(e){}
               try{target.dispatchEvent(new Event('change',{bubbles:true,cancelable:true}));}catch(e){}
+            }else{
+              try{if(typeof target.blur==='function')target.blur();}catch(e){}
             }
-            try{if(typeof target.blur==='function')target.blur();}catch(e){}
           };
         })(it.i,it.v);
         frag.appendChild(row);
@@ -379,10 +405,14 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
         natBtn.onclick=function(){
           var t=getLiveSelect();
           bypassSelect=t;
-          setTimeout(function(){if(bypassSelect===t)bypassSelect=null;},800);
+          setTimeout(function(){if(bypassSelect===t)bypassSelect=null;},2500);
           closeOverlay();
           try{if(t&&typeof t.focus==='function')t.focus();}catch(e){}
-          try{if(t&&typeof t.showPicker==='function')t.showPicker();}catch(e){}
+          var opened=false;
+          try{if(t&&typeof t.showPicker==='function'){t.showPicker();opened=true;}}catch(e){}
+          if(!opened){
+            try{if(t&&typeof t.click==='function')t.click();}catch(e){}
+          }
         };
         info.appendChild(natBtn);
         frag.appendChild(info);
@@ -432,12 +462,17 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
         observer.observe(observeRoot,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','selected']});
       }
     }catch(e){}
-    var prmHandler=null,prmRef=null;
+    var prmHandler=null,prmRef=null,prmEndTimerA=null,prmEndTimerB=null;
     try{
       if(window.Sys&&Sys.WebForms&&Sys.WebForms.PageRequestManager){
         prmRef=Sys.WebForms.PageRequestManager.getInstance();
         if(prmRef&&prmRef.add_endRequest){
-          prmHandler=function(){setTimeout(function(){refreshOptions(true);},60);};
+          prmHandler=function(){
+            clearTimeout(prmEndTimerA);
+            clearTimeout(prmEndTimerB);
+            prmEndTimerA=setTimeout(function(){refreshOptions(true);},60);
+            prmEndTimerB=setTimeout(function(){refreshOptions(true);},350);
+          };
           prmRef.add_endRequest(prmHandler);
         }
       }
@@ -451,6 +486,8 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
     cleanupActive=function(){
       clearTimeout(dt);
       clearTimeout(mutDt);
+      clearTimeout(prmEndTimerA);
+      clearTimeout(prmEndTimerB);
       clearInterval(pollTimer);
       if(observer){try{observer.disconnect();}catch(e){}}
       if(prmRef&&prmHandler&&prmRef.remove_endRequest){try{prmRef.remove_endRequest(prmHandler);}catch(e){}}
