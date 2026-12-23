@@ -14,6 +14,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -618,7 +621,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     )
 
-                    AnimatedVisibility(
+                    SafeVisibility(
                         visible = currentRoute == ROUTE_HOME || currentRoute == ROUTE_AI,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -690,7 +693,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     }
 
-                    AnimatedVisibility(
+                    SafeVisibility(
                         visible = currentRoute == ROUTE_LOOKUP,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -781,7 +784,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
 
                     // AI Assistant is now directly integrated as ROUTE_HOME above.
 
-                    AnimatedVisibility(
+                    SafeVisibility(
                         visible = currentRoute == ROUTE_GUIDE,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -963,4 +966,22 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             )
         }
     }
+}
+
+
+@Composable
+private fun SafeVisibility(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable AnimatedVisibilityScope.() -> Unit
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = enter,
+        exit = exit,
+        content = content
+    )
 }
