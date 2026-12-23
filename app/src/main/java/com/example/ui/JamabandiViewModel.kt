@@ -113,6 +113,9 @@ class JamabandiViewModel(
     val saveFolderPath: StateFlow<String?> = preferences.saveFolderPathFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    val aiBackendUrl: StateFlow<String> = preferences.aiBackendUrlFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PreferencesRepository.DEFAULT_AI_BACKEND_URL)
+
     private var lastFallbackExport: Triple<File, String, String>? = null
 
     val allRecords: StateFlow<List<SavedRecordEntity>> = repository.allRecords
@@ -1078,47 +1081,78 @@ class JamabandiViewModel(
                 val hints = buildLookupMetadataHints(targetPage, current.selectValues)
 
                 // If the current page is only the compact search index table (e.g. Col 1 | Khewat | Khatoni),
-                // automatically follow the Nakal detail link so the exported PDF contains full land details.
+                // automatically follow the Nakal detail link OR the Nakal button below Search so the PDF has full land details.
                 if (isIndexOnlyNakalTable(targetPage, hints)) {
+                    var lastFollowError: String? = null
                     val detailLink = findNakalDetailLink(targetPage)
-                    if (detailLink != null) {
-                        val fetchedResult = if (detailLink.isPostBack) {
-                            AspNetPortalClient.submitPostBack(
-                                page = targetPage,
-                                eventTarget = detailLink.postBackTarget,
-                                eventArgument = detailLink.postBackArgument,
-                                selectValues = current.selectValues,
-                                radioValues = current.radioValues,
-                                textValues = current.textValues,
-                                submitButton = null,
-                                fetchCaptchaImage = false,
-                                sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
-                            )
-                        } else if (detailLink.url.startsWith("https://", ignoreCase = true)) {
-                            AspNetPortalClient.loadFormPage(
-                                url = detailLink.url,
-                                fetchCaptchaImage = false,
-                                forceFresh = true
-                            )
-                        } else {
-                            Result.failure(IllegalArgumentException("Unsupported Nakal link"))
-                        }
+                    val nakalButton = findNakalSubmitButton(targetPage)
 
-                        fetchedResult.getOrNull()?.let { fetchedPage ->
-                            if (fetchedPage.tables.isNotEmpty() || fetchedPage.rawHtml.isNotBlank()) {
-                                targetPage = fetchedPage
-                                applyPostBackResult(Result.success(fetchedPage), previousPage = page)
+                    val attempts = mutableListOf<suspend () -> Result<NativePortalPage>>()
+                    if (detailLink != null) {
+                        attempts.add {
+                            if (detailLink.isPostBack) {
+                                AspNetPortalClient.submitPostBack(
+                                    page = targetPage,
+                                    eventTarget = detailLink.postBackTarget,
+                                    eventArgument = detailLink.postBackArgument,
+                                    selectValues = current.selectValues,
+                                    radioValues = current.radioValues,
+                                    textValues = current.textValues,
+                                    submitButton = null,
+                                    fetchCaptchaImage = false,
+                                    sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                                )
+                            } else if (detailLink.url.startsWith("https://", ignoreCase = true)) {
+                                AspNetPortalClient.loadFormPage(
+                                    url = detailLink.url,
+                                    fetchCaptchaImage = false,
+                                    forceFresh = true
+                                )
+                            } else {
+                                Result.failure(IllegalArgumentException("Unsupported Nakal link"))
                             }
                         }
                     }
+                    if (nakalButton != null) {
+                        attempts.add {
+                            AspNetPortalClient.submitPostBack(
+                                page = targetPage,
+                                eventTarget = if (nakalButton.isPostBackLink) nakalButton.postBackTarget else "",
+                                eventArgument = if (nakalButton.isPostBackLink) nakalButton.postBackArgument else "",
+                                selectValues = current.selectValues,
+                                radioValues = current.radioValues,
+                                textValues = current.textValues,
+                                submitButton = if (nakalButton.isPostBackLink) null else nakalButton,
+                                fetchCaptchaImage = false,
+                                sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
+                            )
+                        }
+                    }
+
+                    for (attempt in attempts) {
+                        val fetchedResult = attempt()
+                        fetchedResult.onFailure { err ->
+                            lastFollowError = err.message
+                        }
+                        val fetchedPage = fetchedResult.getOrNull() ?: continue
+                        if (fetchedPage.tables.isNotEmpty() || fetchedPage.rawHtml.isNotBlank()) {
+                            val fetchedHints = buildLookupMetadataHints(fetchedPage, current.selectValues)
+                            if (!isIndexOnlyNakalTable(fetchedPage, fetchedHints)) {
+                                targetPage = fetchedPage
+                                applyPostBackResult(Result.success(fetchedPage), previousPage = page)
+                                break
+                            }
+                        }
+                    }
+
                     // Guard against exporting a misleading 1-row index table as a complete Nakal PDF.
                     if (isIndexOnlyNakalTable(targetPage, buildLookupMetadataHints(targetPage, current.selectValues))) {
-                        _events.emit(
-                            UiEvent.ShowMessage(
-                                message = "This is only the search summary row (Khewat/Khatoni). Tap the 'Nakal' link inside the table or use Open in Web Portal to load the full record before saving.",
-                                openVaultAction = false
-                            )
-                        )
+                        val detailMsg = if (!lastFollowError.isNullOrBlank()) {
+                            "Could not load the full Nakal record ($lastFollowError). Try tapping the 'Nakal' button directly or use Open in Web Portal."
+                        } else {
+                            "This is only the search summary row (Khewat/Khatoni). Tap the 'Nakal' button below Search or use Open in Web Portal to load the full record before saving."
+                        }
+                        _events.emit(UiEvent.ShowMessage(message = detailMsg, openVaultAction = false))
                         return@launch
                     }
                 }
@@ -1235,7 +1269,7 @@ class JamabandiViewModel(
                 joinedHeaders.contains("khatauni") || joinedHeaders.contains("खेवट") ||
                 joinedHeaders.contains("खतौनी")
         }
-        val hasNakalAction = findNakalDetailLink(page) != null
+        val hasNakalAction = findNakalDetailLink(page) != null || findNakalSubmitButton(page) != null
         return allCompact && mentionsIndexColumns && hasNakalAction
     }
 
@@ -1245,6 +1279,14 @@ class JamabandiViewModel(
             val lbl = link.label.trim().lowercase()
             lbl == "nakal" || lbl.contains("nakal") || lbl.contains("नकल") ||
                 lbl.contains("view") || lbl.contains("print") || lbl.contains("देखें")
+        }
+    }
+
+    private fun findNakalSubmitButton(page: NativePortalPage): FormSubmitButton? {
+        return page.submitButtons.firstOrNull { btn ->
+            val lbl = btn.label.trim().lowercase()
+            lbl == "nakal" || lbl.contains("nakal") || lbl.contains("नकल") ||
+                lbl.contains("view nakal") || lbl.contains("print nakal")
         }
     }
 

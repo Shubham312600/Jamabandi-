@@ -101,6 +101,8 @@ interface LiveLookupScreenProps {
   onResetSessionToken: () => void;
   onSubmitForm: (button: FormSubmitButton) => void;
   onExportPdf: () => void;
+  onSavePdfToDrive?: () => void;
+  isSavingToDrive?: boolean;
   onOpenInWebPortal: (url: string, section: PortalSectionId) => void;
   onApplyPreset: (preset: PlotPreset) => void;
   onOpenTimerSettings: () => void;
@@ -154,6 +156,8 @@ export function LiveLookupScreen({
   onResetSessionToken,
   onSubmitForm,
   onExportPdf,
+  onSavePdfToDrive,
+  isSavingToDrive = false,
   onOpenInWebPortal,
   onApplyPreset,
   onOpenTimerSettings,
@@ -1327,6 +1331,18 @@ export function LiveLookupScreen({
                 <Download className="h-4 w-4" />
                 <span>{strings.lookupExportPdfCta}</span>
               </button>
+              {onSavePdfToDrive && (
+                <button
+                  type="button"
+                  data-testid="lookup-save-drive-btn"
+                  disabled={isSavingToDrive}
+                  onClick={onSavePdfToDrive}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-primary)] bg-[var(--color-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary-container)] disabled:opacity-60"
+                >
+                  <FileUp className="h-4 w-4" />
+                  <span>{isSavingToDrive ? 'Saving...' : 'Save to Drive'}</span>
+                </button>
+              )}
             </div>
           </div>
 

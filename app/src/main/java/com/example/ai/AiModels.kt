@@ -11,6 +11,11 @@ enum class AiPersona(val id: String, val label: String, val subtitle: String) {
     HINGLISH_BILINGUAL("hinglish_bilingual", "Hinglish", "Simple mixed Hindi + English guidance")
 }
 
+enum class AiModelOption(val id: String, val label: String, val subtitle: String) {
+    HELIUM("gemini-helium", "Gemini Helium", "Balanced reasoning & tool calling"),
+    FLASH_LITE("gemini-3.5-flash-lite", "3.5 Flash Lite", "Fastest lightweight responses")
+}
+
 enum class ToolRiskTier(val level: Int, val label: String) {
     READ_ONLY(0, "Read-only"),
     REVERSIBLE(1, "Reversible"),

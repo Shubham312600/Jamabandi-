@@ -18,7 +18,7 @@ class AiRepository(
     private val baseUrlProvider: () -> String,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(50, TimeUnit.SECONDS)
+        .readTimeout(95, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 ) {
@@ -57,7 +57,8 @@ class AiRepository(
         history: List<AiChatMessage>,
         appContext: JSONObject,
         attachments: List<AiAttachmentMeta>,
-        memoryNotes: List<AiMemoryNote>
+        memoryNotes: List<AiMemoryNote>,
+        model: AiModelOption = AiModelOption.HELIUM
     ): AiChatReply {
         val url = resolveEndpoint("/api/ai/chat")
             ?: return AiChatReply(
@@ -70,6 +71,7 @@ class AiRepository(
                 val payload = JSONObject().apply {
                     put("message", message)
                     put("persona", persona.id)
+                    put("model", model.id)
                     put("appContext", appContext)
                     put("history", JSONArray().apply {
                         history.takeLast(8).forEach { msg ->
@@ -126,7 +128,8 @@ class AiRepository(
         turnStateToken: String,
         results: List<ToolExecutionResult>,
         persona: AiPersona,
-        appContext: JSONObject
+        appContext: JSONObject,
+        model: AiModelOption = AiModelOption.HELIUM
     ): AiChatReply {
         val url = resolveEndpoint("/api/ai/continue")
             ?: return AiChatReply(
@@ -139,6 +142,7 @@ class AiRepository(
                 val payload = JSONObject().apply {
                     put("turnStateToken", turnStateToken)
                     put("persona", persona.id)
+                    put("model", model.id)
                     put("appContext", appContext)
                     put("toolResults", JSONArray().apply {
                         results.forEach { put(it.toJsonObject()) }

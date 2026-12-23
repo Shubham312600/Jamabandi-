@@ -15,6 +15,9 @@ import {
 import type { AppStrings } from '../i18n/strings.ts';
 import type { AppLanguage, CaptchaTokenState } from '../shared/types.ts';
 import type { AppTheme } from '../utils/storage.ts';
+import type { User } from 'firebase/auth';
+import type { DriveFileItem } from '../services/googleAuthDrive.ts';
+import { GoogleAccountDriveCard } from '../components/GoogleAccountDriveCard.tsx';
 import { PORTAL_HOME_URL } from '../data/catalog.ts';
 import { clampSyncTokenTimerSeconds } from '../utils/calculator.ts';
 
@@ -36,6 +39,19 @@ interface SettingsScreenProps {
   onUpdateSyncTokenTimer: (seconds: number) => void;
   onResetSessionToken: () => void;
   onResetDefaults: () => void;
+  authUser: User | null;
+  isCheckingAuth: boolean;
+  isSigningIn: boolean;
+  authNotice: string | null;
+  driveFiles: DriveFileItem[];
+  isLoadingDriveFiles: boolean;
+  driveError: string | null;
+  isUploadingToDrive: boolean;
+  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignOut: () => Promise<void>;
+  onRefreshDriveFiles: () => Promise<void>;
+  onUploadFileToDrive: (file: File) => Promise<void>;
+  onDeleteDriveFile: (fileId: string) => Promise<void>;
 }
 
 export function SettingsScreen({
@@ -56,6 +72,19 @@ export function SettingsScreen({
   onUpdateSyncTokenTimer,
   onResetSessionToken,
   onResetDefaults,
+  authUser,
+  isCheckingAuth,
+  isSigningIn,
+  authNotice,
+  driveFiles,
+  isLoadingDriveFiles,
+  driveError,
+  isUploadingToDrive,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onRefreshDriveFiles,
+  onUploadFileToDrive,
+  onDeleteDriveFile,
 }: SettingsScreenProps) {
   const [draftCustomSeconds, setDraftCustomSeconds] = useState<string | null>(null);
   const customSecondsInput =
@@ -154,8 +183,25 @@ export function SettingsScreen({
           </a>
         </aside>
 
-        {/* Right Single-Elevation Settings Sheet */}
-        <section className="divide-y divide-[var(--color-outline-variant)] rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)]">
+        {/* Right Column: Google Account & Drive + Settings Sheet */}
+        <div className="space-y-6">
+          <GoogleAccountDriveCard
+            language={language}
+            user={authUser}
+            isCheckingAuth={isCheckingAuth}
+            isSigningIn={isSigningIn}
+            authNotice={authNotice}
+            driveFiles={driveFiles}
+            isLoadingFiles={isLoadingDriveFiles}
+            driveError={driveError}
+            isUploading={isUploadingToDrive}
+            onSignIn={onGoogleSignIn}
+            onSignOut={onGoogleSignOut}
+            onRefreshFiles={onRefreshDriveFiles}
+            onUploadFile={onUploadFileToDrive}
+            onDeleteFile={onDeleteDriveFile}
+          />
+          <section className="divide-y divide-[var(--color-outline-variant)] rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)]">
           {/* Language */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div className="flex items-start gap-3">
@@ -517,6 +563,7 @@ export function SettingsScreen({
             </div>
           </div>
         </section>
+        </div>
       </div>
     </div>
   );

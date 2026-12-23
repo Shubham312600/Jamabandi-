@@ -6,6 +6,7 @@ import {
   getAiStatus,
   resetPendingTurnsForTest,
   runAiChatTurn,
+  sanitizeModelId,
   verifyAiAuthHeader,
   type InteractionsClientLike,
 } from './aiAgent.ts';
@@ -188,4 +189,34 @@ test('extractNakalDocument marks output as needs_user_review with warning', asyn
   assert.equal(res.document?.owners.length, 1);
   assert.equal(res.document?.unclearRegions[0], 'Bottom right stamp blurry');
   assert.ok(res.document?.warnings.some((w) => w.includes('AI-extracted draft')));
+});
+
+test('sanitizeModelId allowlists gemini-helium and gemini-3.5-flash-lite and configures minimal thinking for flash lite', async () => {
+  assert.equal(sanitizeModelId('gemini-3.5-flash-lite'), 'gemini-3.5-flash-lite');
+  assert.equal(sanitizeModelId('gemini-helium'), 'gemini-helium');
+  assert.equal(sanitizeModelId('gemini-1.5-flash'), 'gemini-helium');
+  assert.equal(sanitizeModelId('unknown-model'), 'gemini-helium');
+
+  const status = getAiStatus();
+  assert.ok(status.availableModels?.some((m) => m.id === 'gemini-3.5-flash-lite'));
+
+  let seenParams: Record<string, unknown> | null = null;
+  const mockClient: InteractionsClientLike = {
+    interactions: {
+      create: async (params) => {
+        seenParams = params;
+        return { output_text: 'Fast flash-lite response.', steps: [] };
+      },
+    },
+  };
+
+  const turn = await runAiChatTurn(
+    { message: 'What is Khewat?', model: 'gemini-3.5-flash-lite', persona: 'simple_citizen' },
+    mockClient,
+  );
+  assert.equal(turn.ok, true);
+  assert.equal(turn.model, 'gemini-3.5-flash-lite');
+  assert.equal(seenParams?.['model'], 'gemini-3.5-flash-lite');
+  const genCfg = seenParams?.['generation_config'] as { thinking_level?: string } | undefined;
+  assert.equal(genCfg?.thinking_level, 'minimal');
 });

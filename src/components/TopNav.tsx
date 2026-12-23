@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calculator, Globe, Landmark, Languages, Settings, Sparkles, Zap } from 'lucide-react';
+import { Calculator, Globe, Landmark, Languages, Settings, Sparkles, UserCircle2, Zap } from 'lucide-react';
 import type { AppStrings } from '../i18n/strings.ts';
 
 export type WebTab = 'portal' | 'lookup' | 'ai' | 'tools' | 'settings';
@@ -7,15 +7,19 @@ export type WebTab = 'portal' | 'lookup' | 'ai' | 'tools' | 'settings';
 interface TopNavProps {
   activeTab: WebTab;
   strings: AppStrings;
+  userEmail?: string | null;
   onSelectTab: (tab: WebTab) => void;
   onToggleLanguage: () => void;
+  onOpenAccount?: () => void;
 }
 
 export function TopNav({
   activeTab,
   strings,
+  userEmail,
   onSelectTab,
   onToggleLanguage,
+  onOpenAccount,
 }: TopNavProps) {
   const [emblemFailed, setEmblemFailed] = useState(false);
 
@@ -98,8 +102,22 @@ export function TopNav({
             })}
           </nav>
 
-          {/* Zone 3: Quick Language Action */}
-          <div className="flex shrink-0 items-center">
+          {/* Zone 3: Quick Account & Language Actions */}
+          <div className="flex shrink-0 items-center gap-2">
+            {onOpenAccount && (
+              <button
+                type="button"
+                data-testid="topnav-account-btn"
+                onClick={onOpenAccount}
+                title={userEmail || 'Sign in with Google'}
+                className="inline-flex h-8 max-w-[160px] items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-2.5 text-xs font-semibold text-[var(--color-on-surface)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+              >
+                <UserCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+                <span className="hidden truncate sm:inline">
+                  {userEmail ? userEmail.split('@')[0] : 'Sign in'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="topnav-language-btn"

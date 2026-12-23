@@ -70,6 +70,7 @@ import com.example.ai.AiAgentCoordinator
 import com.example.ai.AiAttachmentMeta
 import com.example.ai.AiChatMessage
 import com.example.ai.AiMemoryNote
+import com.example.ai.AiModelOption
 import com.example.ai.AiPersona
 import com.example.ai.AiRepository
 import com.example.ai.AiToolCategory
@@ -107,6 +108,7 @@ fun AiAssistantScreen(
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf(AiSubTab.CHAT) }
     var selectedPersona by remember { mutableStateOf(AiPersona.LAND_GUIDE) }
+    var selectedModel by remember { mutableStateOf(AiModelOption.HELIUM) }
     var draft by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
     var uploadConsent by remember { mutableStateOf(false) }
@@ -209,7 +211,8 @@ fun AiAssistantScreen(
                 history = messages.toList(),
                 appContext = appCtx,
                 attachments = outgoingAttachments,
-                memoryNotes = if (memoryEnabled) memoryNotes.toList() else emptyList()
+                memoryNotes = if (memoryEnabled) memoryNotes.toList() else emptyList(),
+                model = selectedModel
             )
             isSending = false
             if (!reply.ok) {
@@ -256,7 +259,8 @@ fun AiAssistantScreen(
                     put("currentScreen", "ai")
                     put("language", languageCode)
                     put("pageRevision", currentPageRevision)
-                }
+                },
+                model = selectedModel
             )
             if (cont.ok && !cont.reply.isNullOrBlank()) {
                 activeTurnToken = cont.turnStateToken
@@ -341,6 +345,18 @@ fun AiAssistantScreen(
 
         when (subTab) {
             AiSubTab.CHAT -> {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AiModelOption.values().forEach { modelOpt ->
+                        FilterChip(
+                            selected = selectedModel == modelOpt,
+                            onClick = { selectedModel = modelOpt },
+                            label = { Text(modelOpt.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

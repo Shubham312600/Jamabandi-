@@ -5,6 +5,8 @@ import type {
   AiAttachment,
   AiChatApiResponse,
   AiMemoryItem,
+  AiModelId,
+  AiModelOption,
   AiPendingToolCall,
   AiPersonaId,
   AiStatusResponse,
@@ -26,9 +28,23 @@ import {
 } from './aiTools.ts';
 import { getAiQuotaConfigFromEnv, resolveAiAccessMode } from './aiQuota.ts';
 
-export const AI_MODEL_ID = 'gemini-helium';
+export const AI_MODEL_ID: AiModelId = 'gemini-helium';
+export const AI_FLASH_LITE_MODEL_ID: AiModelId = 'gemini-3.5-flash-lite';
+export const AI_ALLOWED_MODELS: AiModelOption[] = [
+  {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    description: 'Balanced reasoning & reliable tool calling',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash Lite',
+    description: 'Fastest lightweight responses',
+  },
+];
+const VALID_MODEL_IDS = new Set<AiModelId>(AI_ALLOWED_MODELS.map((m) => m.id));
 export const AI_MAX_TOOL_CALLS_PER_TURN = 6;
-const AI_REQUEST_TIMEOUT_MS = 45_000;
+const AI_REQUEST_TIMEOUT_MS = 90_000;
 const TURN_STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_PENDING_TURNS = 120;
 
@@ -88,6 +104,7 @@ interface StoredTurnState {
   token: string;
   createdAt: number;
   persona: AiPersonaId;
+  model: AiModelId;
   initialUserText: string;
   steps: AiTurnStep[];
   pendingCallIds: Set<string>;
@@ -146,6 +163,7 @@ export function getAiStatus(): AiStatusResponse {
     authRequired,
     accessMode,
     model: AI_MODEL_ID,
+    availableModels: AI_ALLOWED_MODELS,
     toolCount: JAMABANDI_TOOL_REGISTRY.length,
     maxAttachments: AI_MAX_ATTACHMENTS,
     maxAttachmentBytes: AI_MAX_ATTACHMENT_BYTES,
@@ -182,6 +200,23 @@ function sanitizePersona(raw: unknown): AiPersonaId {
     return raw as AiPersonaId;
   }
   return 'land_guide';
+}
+
+export function sanitizeModelId(raw: unknown, fallback: AiModelId = AI_MODEL_ID): AiModelId {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim() as AiModelId;
+    if (VALID_MODEL_IDS.has(trimmed)) {
+      return trimmed;
+    }
+  }
+  return fallback;
+}
+
+function getThinkingLevel(model: AiModelId, persona?: AiPersonaId): 'minimal' | 'low' | 'medium' {
+  if (model === 'gemini-3.5-flash-lite') {
+    return persona === 'deep_analysis' ? 'low' : 'minimal';
+  }
+  return persona === 'deep_analysis' ? 'medium' : 'low';
 }
 
 function buildSystemInstruction(
@@ -250,7 +285,7 @@ function mapAiError(err: unknown): { errorCode: string; errorMessage: string } {
   if (status === 404 || lower.includes('not found') || lower.includes('model')) {
     return {
       errorCode: 'AI_MODEL_NOT_FOUND',
-      errorMessage: `Configured model "${AI_MODEL_ID}" is currently unavailable.`,
+      errorMessage: 'Selected Gemini model is currently unavailable.',
     };
   }
   if (lower.includes('abort') || lower.includes('timeout')) {
@@ -386,6 +421,7 @@ export async function runAiChatTurn(
   params: {
     message: unknown;
     persona?: unknown;
+    model?: unknown;
     history?: unknown;
     appContext?: unknown;
     attachments?: unknown;
@@ -413,6 +449,7 @@ export async function runAiChatTurn(
   }
 
   const persona = sanitizePersona(params.persona);
+  const model = sanitizeModelId(params.model);
   const safeContext = sanitizeAppContextForAi(params.appContext);
   const memoryNotes = normalizeMemoryItems(params.memoryNotes);
   const historySummary = sanitizeHistoryTurns(params.history);
@@ -431,10 +468,13 @@ export async function runAiChatTurn(
   try {
     const response = await withTimeout(
       client.interactions.create({
-        model: AI_MODEL_ID,
+        model,
         input: inputPayload,
         system_instruction: buildSystemInstruction(persona, safeContext, memoryNotes),
         tools: getGeminiFunctionDeclarations(),
+        generation_config: {
+          thinking_level: getThinkingLevel(model, persona),
+        },
         store: false,
       }),
       AI_REQUEST_TIMEOUT_MS,
@@ -455,6 +495,7 @@ export async function runAiChatTurn(
         token: turnStateToken,
         createdAt: Date.now(),
         persona,
+        model,
         initialUserText: promptText,
         steps: steps as AiTurnStep[],
         pendingCallIds: new Set(pendingCalls.map((c) => c.callId)),
@@ -474,7 +515,7 @@ export async function runAiChatTurn(
 
     return {
       ok: true,
-      model: AI_MODEL_ID,
+      model,
       reply,
       ...(thoughtSummary ? { thoughtSummary } : {}),
       ...(pendingCalls.length > 0 ? { pendingToolCalls: pendingCalls, turnStateToken } : {}),
@@ -494,6 +535,7 @@ export async function continueAiToolTurn(
     turnStateToken: unknown;
     toolResults: unknown;
     persona?: unknown;
+    model?: unknown;
     appContext?: unknown;
     memoryNotes?: unknown;
   },
@@ -571,6 +613,7 @@ export async function continueAiToolTurn(
   }
 
   const persona = sanitizePersona(params.persona ?? stored.persona);
+  const model = sanitizeModelId(params.model, stored.model);
   const safeContext = sanitizeAppContextForAi(params.appContext);
   const memoryNotes = normalizeMemoryItems(params.memoryNotes);
 
@@ -586,10 +629,13 @@ export async function continueAiToolTurn(
   try {
     const response = await withTimeout(
       client.interactions.create({
-        model: AI_MODEL_ID,
+        model,
         input: replayInput,
         system_instruction: buildSystemInstruction(persona, safeContext, memoryNotes),
         tools: getGeminiFunctionDeclarations(),
+        generation_config: {
+          thinking_level: getThinkingLevel(model, persona),
+        },
         store: false,
       }),
       AI_REQUEST_TIMEOUT_MS,
@@ -605,6 +651,7 @@ export async function continueAiToolTurn(
         token: nextTurnToken,
         createdAt: Date.now(),
         persona,
+        model,
         initialUserText: stored.initialUserText,
         steps: [...stored.steps, ...resultSteps, ...(steps as AiTurnStep[])],
         pendingCallIds: new Set(pendingCalls.map((c) => c.callId)),
@@ -622,7 +669,7 @@ export async function continueAiToolTurn(
 
     return {
       ok: true,
-      model: AI_MODEL_ID,
+      model,
       reply,
       ...(extractThoughtSummary(steps) ? { thoughtSummary: extractThoughtSummary(steps) } : {}),
       ...(pendingCalls.length > 0 ? { pendingToolCalls: pendingCalls, turnStateToken: nextTurnToken } : {}),
@@ -714,6 +761,7 @@ export async function extractNakalDocument(
   params: {
     attachment: unknown;
     userNote?: unknown;
+    model?: unknown;
   },
   clientOverride?: InteractionsClientLike,
 ): Promise<{ ok: boolean; document?: NakalStructuredDocument; errorCode?: string; errorMessage?: string }> {
@@ -736,12 +784,13 @@ export async function extractNakalDocument(
   }
 
   const file = check.items[0];
+  const model = sanitizeModelId(params.model);
   const note = typeof params.userNote === 'string' ? params.userNote.trim().slice(0, 500) : '';
 
   try {
     const response = await withTimeout(
       client.interactions.create({
-        model: AI_MODEL_ID,
+        model,
         input: [
           ...buildAttachmentBlocks([file]),
           {
@@ -761,6 +810,9 @@ export async function extractNakalDocument(
           type: 'text',
           mime_type: 'application/json',
           schema: NAKAL_EXTRACTION_SCHEMA,
+        },
+        generation_config: {
+          thinking_level: getThinkingLevel(model),
         },
         store: false,
       }),
@@ -849,7 +901,7 @@ export async function extractNakalDocument(
       ],
       unclearRegions: unclearRaw.map((u) => String(u).slice(0, 300)),
       extraction: {
-        engine: AI_MODEL_ID,
+        engine: model,
         reviewStatus: 'needs_user_review',
       },
     };
@@ -870,6 +922,7 @@ export async function runAiDraft(
     kind: unknown;
     details: unknown;
     language?: unknown;
+    model?: unknown;
   },
   clientOverride?: InteractionsClientLike,
 ): Promise<{ ok: boolean; draft?: string; model?: string; errorCode?: string; errorMessage?: string }> {
@@ -892,16 +945,20 @@ export async function runAiDraft(
       errorMessage: 'Server GEMINI_API_KEY is not configured.',
     };
   }
+  const model = sanitizeModelId(params.model);
   const langLabel = params.language === 'hi' ? 'Hindi (Devanagari)' : 'clear English';
   try {
     const response = await withTimeout(
       client.interactions.create({
-        model: AI_MODEL_ID,
+        model,
         input: `Draft type: ${kind}\nLanguage: ${langLabel}\nDetails provided by user:\n${details}`,
         system_instruction:
           'Generate a practical, clearly labeled non-official draft (application, checklist, summary, or comparison note) for Haryana land records. ' +
           'Never invent missing names, dates, or legal citations. Use placeholders like [Applicant Name] where missing. ' +
           'End with a short reminder that this is a draft for user verification, not an official government filing or legal advice.',
+        generation_config: {
+          thinking_level: getThinkingLevel(model),
+        },
         store: false,
       }),
       AI_REQUEST_TIMEOUT_MS,
@@ -910,7 +967,7 @@ export async function runAiDraft(
     if (!draft) {
       return { ok: false, errorCode: 'DRAFT_EMPTY', errorMessage: 'No draft text returned.' };
     }
-    return { ok: true, draft, model: AI_MODEL_ID };
+    return { ok: true, draft, model };
   } catch (err) {
     const mapped = mapAiError(err);
     return { ok: false, errorCode: mapped.errorCode, errorMessage: mapped.errorMessage };

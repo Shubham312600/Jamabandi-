@@ -959,6 +959,7 @@ app.post('/api/ai/chat', async (req, res) => {
   const result = await runAiChatTurn({
     message: body.message,
     persona: body.persona,
+    model: body.model,
     history: body.history,
     appContext: body.appContext,
     attachments: body.attachments,
@@ -982,6 +983,7 @@ app.post('/api/ai/continue', async (req, res) => {
     turnStateToken: body.turnStateToken,
     toolResults: body.toolResults,
     persona: body.persona,
+    model: body.model,
     appContext: body.appContext,
     memoryNotes: body.memoryNotes,
   });
@@ -1004,6 +1006,7 @@ app.post('/api/ai/extract-nakal', async (req, res) => {
   const result = await extractNakalDocument({
     attachment: body.attachment,
     userNote: body.userNote,
+    model: body.model,
   });
   const status = result.ok
     ? 200
@@ -1021,6 +1024,7 @@ app.post('/api/ai/draft', async (req, res) => {
     kind: body.kind,
     details: body.details,
     language: body.language,
+    model: body.model,
   });
   const status = result.ok
     ? 200

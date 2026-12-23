@@ -24,6 +24,11 @@ private val Context.jamabandiDataStore: DataStore<Preferences> by preferencesDat
 
 class PreferencesRepository(private val context: Context) {
 
+    companion object {
+        const val DEFAULT_AI_BACKEND_URL =
+            "https://ais-pre-qbdn73lgtldbt35vkga4qn-528403783033.asia-east1.run.app"
+    }
+
     private object Keys {
         val LANGUAGE = stringPreferencesKey("app_language")
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
@@ -32,6 +37,7 @@ class PreferencesRepository(private val context: Context) {
         val SYNC_TOKEN_REFRESH_SECONDS = intPreferencesKey("sync_token_refresh_seconds")
         val SAVE_FOLDER_URI = stringPreferencesKey("save_folder_uri")
         val SAVE_FOLDER_PATH = stringPreferencesKey("save_folder_path")
+        val AI_BACKEND_URL = stringPreferencesKey("ai_backend_url")
     }
 
     val languageFlow: Flow<AppLanguage> = context.jamabandiDataStore.data.map { prefs ->
@@ -67,6 +73,10 @@ class PreferencesRepository(private val context: Context) {
 
     val saveFolderPathFlow: Flow<String?> = context.jamabandiDataStore.data.map { prefs ->
         prefs[Keys.SAVE_FOLDER_PATH]?.takeIf { it.isNotBlank() }
+    }
+
+    val aiBackendUrlFlow: Flow<String> = context.jamabandiDataStore.data.map { prefs ->
+        prefs[Keys.AI_BACKEND_URL]?.takeIf { it.startsWith("https://") } ?: DEFAULT_AI_BACKEND_URL
     }
 
     suspend fun setLanguage(language: AppLanguage) {
@@ -114,6 +124,15 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setAiBackendUrl(url: String) {
+        val trimmed = url.trim().trimEnd('/')
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("https://")) return
+        context.jamabandiDataStore.edit { prefs ->
+            if (trimmed.isEmpty()) prefs.remove(Keys.AI_BACKEND_URL)
+            else prefs[Keys.AI_BACKEND_URL] = trimmed
+        }
+    }
+
     suspend fun resetToDefaults() {
         context.jamabandiDataStore.edit { prefs ->
             prefs[Keys.LANGUAGE] = AppLanguage.ENGLISH.code
@@ -123,6 +142,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] = 0
             prefs.remove(Keys.SAVE_FOLDER_URI)
             prefs.remove(Keys.SAVE_FOLDER_PATH)
+            prefs.remove(Keys.AI_BACKEND_URL)
         }
     }
 }

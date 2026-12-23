@@ -16,6 +16,14 @@ export type AiPersonaId =
   | 'deep_analysis'
   | 'hinglish_bilingual';
 
+export type AiModelId = 'gemini-helium' | 'gemini-3.5-flash-lite';
+
+export interface AiModelOption {
+  id: AiModelId;
+  label: string;
+  description: string;
+}
+
 export type AiToolRiskTier = 0 | 1 | 2 | 3;
 
 export type AiToolCategory =
@@ -172,6 +180,7 @@ export interface AiStatusResponse {
   authRequired: boolean;
   accessMode?: 'public_anonymous' | 'bearer_protected';
   model: string;
+  availableModels?: AiModelOption[];
   toolCount: number;
   maxAttachments: number;
   maxAttachmentBytes: number;

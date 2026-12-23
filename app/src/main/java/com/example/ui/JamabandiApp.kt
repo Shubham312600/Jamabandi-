@@ -109,13 +109,14 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val captchaTokenState by viewModel.captchaTokenState.collectAsStateWithLifecycle()
     val syncTokenRefreshSeconds by viewModel.syncTokenRefreshSeconds.collectAsStateWithLifecycle()
     val saveFolderPath by viewModel.saveFolderPath.collectAsStateWithLifecycle()
+    val aiBackendUrl by viewModel.aiBackendUrl.collectAsStateWithLifecycle()
     val syncTokenRemainingSeconds by viewModel.syncTokenRemainingSeconds.collectAsStateWithLifecycle()
     val showTokenRefreshPrompt by viewModel.showTokenRefreshPrompt.collectAsStateWithLifecycle()
     val nativeLookupState by viewModel.nativeLookupState.collectAsStateWithLifecycle()
     val plotPresets by viewModel.plotPresets.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
-    val aiRepository = remember { AiRepository(baseUrlProvider = { "" }) }
+    val aiRepository = remember { AiRepository(baseUrlProvider = { aiBackendUrl }) }
     var currentRoute by rememberSaveable { mutableStateOf(ROUTE_PORTAL) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var showSavePdfDialog by remember { mutableStateOf(false) }

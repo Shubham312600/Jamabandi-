@@ -31,6 +31,8 @@ import type {
   AiChatMessage,
   AiChatSession,
   AiMemoryItem,
+  AiModelId,
+  AiModelOption,
   AiPendingToolCall,
   AiPersonaId,
   AiStatusResponse,
@@ -99,6 +101,23 @@ const PERSONAS: Array<{ id: AiPersonaId; label: string; desc: string }> = [
   { id: 'hinglish_bilingual', label: 'Hinglish', desc: 'Simple mixed Hindi + English guidance' },
 ];
 
+const DEFAULT_MODELS: AiModelOption[] = [
+  {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    description: 'Balanced reasoning & tool calling',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash Lite',
+    description: 'Fastest lightweight responses',
+  },
+];
+
+function sanitizeSelectedModel(raw: unknown): AiModelId {
+  return raw === 'gemini-3.5-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-helium';
+}
+
 const QUICK_PROMPTS = [
   'Estimate stamp duty for ₹50,00,000 urban female buyer',
   'Convert 2 kanal 5 marla to sq yd and sq m',
@@ -164,10 +183,15 @@ export function AiAssistantScreen({
   const [statusError, setStatusError] = useState<string | null>(null);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
 
-  const [savedPrefs] = useState<{ persona: AiPersonaId; memoryEnabled: boolean }>(() =>
-    loadJson(AI_PREFS_KEY, { persona: 'land_guide', memoryEnabled: false }),
-  );
+  const [savedPrefs] = useState<{
+    persona: AiPersonaId;
+    memoryEnabled: boolean;
+    model?: AiModelId;
+  }>(() => loadJson(AI_PREFS_KEY, { persona: 'land_guide', memoryEnabled: false, model: 'gemini-helium' }));
   const [persona, setPersona] = useState<AiPersonaId>(savedPrefs.persona);
+  const [selectedModel, setSelectedModel] = useState<AiModelId>(() =>
+    sanitizeSelectedModel(savedPrefs.model),
+  );
   const [memoryEnabled, setMemoryEnabled] = useState<boolean>(savedPrefs.memoryEnabled);
   const [memoryItems, setMemoryItems] = useState<AiMemoryItem[]>(() =>
     loadJson(AI_MEMORY_KEY, []),
@@ -236,11 +260,14 @@ export function AiAssistantScreen({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(AI_PREFS_KEY, JSON.stringify({ persona, memoryEnabled }));
+      window.localStorage.setItem(
+        AI_PREFS_KEY,
+        JSON.stringify({ persona, memoryEnabled, model: selectedModel }),
+      );
     } catch {
       // ignore quota errors
     }
-  }, [persona, memoryEnabled]);
+  }, [persona, memoryEnabled, selectedModel]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -385,6 +412,7 @@ export function AiAssistantScreen({
             turnStateToken: turnToken,
             toolResults: results,
             persona,
+            model: selectedModel,
             appContext,
             memoryNotes: memoryEnabled ? memoryItems : [],
           }),
@@ -426,7 +454,7 @@ export function AiAssistantScreen({
         setIsSending(false);
       }
     },
-    [appContext, appendMessage, memoryEnabled, memoryItems, persona, runtime],
+    [appContext, appendMessage, memoryEnabled, memoryItems, persona, runtime, selectedModel],
   );
 
   const handleSendMessage = async (overrideText?: string) => {
@@ -469,6 +497,7 @@ export function AiAssistantScreen({
         body: JSON.stringify({
           message: text,
           persona,
+          model: selectedModel,
           history: historyPayload,
           appContext,
           attachments: sendingAttachments,
@@ -609,6 +638,7 @@ export function AiAssistantScreen({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          model: selectedModel,
           attachment: {
             id: `nakal_up_${Date.now()}`,
             name: file.name,
@@ -758,7 +788,7 @@ export function AiAssistantScreen({
               {isCheckingStatus
                 ? 'Checking...'
                 : status?.available
-                  ? `Server AI Ready (${status.model})`
+                  ? `Server AI Ready (${selectedModel})`
                   : 'Server AI Key Not Set'}
             </span>
             {status?.accessMode === 'public_anonymous' && (
@@ -831,8 +861,36 @@ export function AiAssistantScreen({
       {/* -------------------- CHAT TAB -------------------- */}
       {subTab === 'chat' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-          {/* Sidebar: Personas & Sessions */}
+          {/* Sidebar: Model, Personas & Sessions */}
           <aside className="space-y-3 lg:col-span-1">
+            <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-3">
+              <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)]">
+                Model
+              </h2>
+              <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="Gemini model">
+                {(status?.availableModels?.length ? status.availableModels : DEFAULT_MODELS).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedModel === m.id}
+                    data-testid={`ai-model-${m.id}`}
+                    onClick={() => setSelectedModel(m.id)}
+                    className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                      selectedModel === m.id
+                        ? 'border-[#20C7C2] bg-[#0B2344] text-white'
+                        : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:border-[var(--color-primary)]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{m.label}</div>
+                    <div className={`text-[10px] ${selectedModel === m.id ? 'text-slate-300' : 'text-[var(--color-on-surface-variant)]'}`}>
+                      {m.description}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-3">
               <div className="mb-2 flex items-center justify-between">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)]">
@@ -1116,7 +1174,7 @@ export function AiAssistantScreen({
               {isSending && (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-[#20C7C2]/30 bg-[#0B2344] px-3 py-2 text-xs text-[#20C7C2]">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  Thinking with Gemini ({status?.model || 'gemini-helium'})...
+                  Thinking with Gemini ({selectedModel})...
                 </div>
               )}
               <div ref={chatEndRef} />

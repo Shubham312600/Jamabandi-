@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import { TopNav, type WebTab } from './components/TopNav.tsx';
 import { TokenRefreshDialog } from './components/TokenRefreshDialog.tsx';
 import { PortalScreen } from './screens/PortalScreen.tsx';
@@ -7,6 +8,18 @@ import { LiveLookupScreen } from './screens/LiveLookupScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { UtilitiesScreen } from './screens/UtilitiesScreen.tsx';
 import { AiAssistantScreen } from './screens/AiAssistantScreen.tsx';
+import {
+  deleteJamabandiDriveFile,
+  DRIVE_FOLDER_NAME,
+  DriveAuthExpiredError,
+  getInMemoryDriveToken,
+  initGoogleAuth,
+  listJamabandiDriveFiles,
+  signInWithGoogleForDrive,
+  signOutGoogleAccount,
+  uploadFileToJamabandiDrive,
+  type DriveFileItem,
+} from './services/googleAuthDrive.ts';
 import { isErrorPageUrl, PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
 import type {
@@ -111,6 +124,17 @@ export function App() {
     hasActiveSessionCookie: false,
   }));
   const [isRefreshingToken, setIsRefreshingToken] = useState(false);
+
+  // Google Account & Drive Backup state (in-memory access token only)
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([]);
+  const [isLoadingDriveFiles, setIsLoadingDriveFiles] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [isUploadingToDrive, setIsUploadingToDrive] = useState(false);
+  const [isSavingToDrive, setIsSavingToDrive] = useState(false);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const sessionTokenRef = useRef<string | null>(null);
@@ -1189,11 +1213,206 @@ export function App() {
     showToast(stringsFor(DEFAULT_PREFERENCES.language).settingsResetDefaultsToast);
   }, [resetTimerCountdown, showToast]);
 
+  const refreshDriveFiles = useCallback(async (tokenOverride?: string) => {
+    const token = tokenOverride ?? getInMemoryDriveToken();
+    if (!token) {
+      setDriveFiles([]);
+      setDriveError('Please sign in with Google to access your Drive backup folder.');
+      return;
+    }
+    setIsLoadingDriveFiles(true);
+    setDriveError(null);
+    try {
+      const { files } = await listJamabandiDriveFiles(token);
+      setDriveFiles(files);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        setAuthUser(null);
+        setDriveFiles([]);
+        setAuthNotice(err.message);
+      } else {
+        setDriveError(err instanceof Error ? err.message : 'Unable to load Google Drive files.');
+      }
+    } finally {
+      setIsLoadingDriveFiles(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = initGoogleAuth(
+      (user, accessToken) => {
+        setAuthUser(user);
+        setIsCheckingAuth(false);
+        setAuthNotice(null);
+        void refreshDriveFiles(accessToken);
+      },
+      () => {
+        setAuthUser(null);
+        setDriveFiles([]);
+        setDriveError(null);
+        setIsCheckingAuth(false);
+      },
+    );
+    return unsubscribe;
+  }, [refreshDriveFiles]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setIsSigningIn(true);
+    setAuthNotice(null);
+    setDriveError(null);
+    try {
+      const { user, accessToken } = await signInWithGoogleForDrive();
+      setAuthUser(user);
+      showToast(`Signed in as ${user.email ?? 'Google account'}`);
+      await refreshDriveFiles(accessToken);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        setAuthNotice('Sign-in was cancelled before finishing.');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthNotice('Popup was blocked by the browser. Please allow popups and try again.');
+      } else {
+        setAuthNotice(err instanceof Error ? err.message : 'Google sign-in failed. Please try again.');
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [refreshDriveFiles, showToast]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    try {
+      await signOutGoogleAccount();
+      setAuthUser(null);
+      setDriveFiles([]);
+      setDriveError(null);
+      setAuthNotice(null);
+      showToast('Signed out of Google account');
+    } catch (err) {
+      setAuthNotice(err instanceof Error ? err.message : 'Unable to sign out right now.');
+    }
+  }, [showToast]);
+
+  const handleRefreshDriveFiles = useCallback(async () => {
+    await refreshDriveFiles();
+  }, [refreshDriveFiles]);
+
+  const handleUploadFileToDrive = useCallback(
+    async (file: File) => {
+      const token = getInMemoryDriveToken();
+      if (!token) {
+        setAuthNotice('Please sign in with Google to upload files to Drive.');
+        return;
+      }
+      setIsUploadingToDrive(true);
+      setDriveError(null);
+      try {
+        const created = await uploadFileToJamabandiDrive(
+          token,
+          file.name,
+          file,
+          file.type || 'application/octet-stream',
+        );
+        setDriveFiles((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
+        showToast(`Uploaded "${created.name}" to ${DRIVE_FOLDER_NAME}`);
+      } catch (err) {
+        if (err instanceof DriveAuthExpiredError) {
+          setAuthUser(null);
+          setDriveFiles([]);
+          setAuthNotice(err.message);
+        } else {
+          setDriveError(err instanceof Error ? err.message : 'Upload to Google Drive failed.');
+        }
+      } finally {
+        setIsUploadingToDrive(false);
+      }
+    },
+    [showToast],
+  );
+
+  const handleDeleteDriveFile = useCallback(
+    async (fileId: string) => {
+      const token = getInMemoryDriveToken();
+      if (!token) {
+        setAuthNotice('Please sign in with Google to manage Drive files.');
+        return;
+      }
+      setDriveError(null);
+      try {
+        await deleteJamabandiDriveFile(token, fileId);
+        setDriveFiles((prev) => prev.filter((f) => f.id !== fileId));
+        showToast('Removed file from Google Drive');
+      } catch (err) {
+        if (err instanceof DriveAuthExpiredError) {
+          setAuthUser(null);
+          setDriveFiles([]);
+          setAuthNotice(err.message);
+        } else {
+          setDriveError(err instanceof Error ? err.message : 'Unable to delete file from Drive.');
+        }
+      }
+    },
+    [showToast],
+  );
+
+  const handleSaveLookupPdfToDrive = useCallback(async () => {
+    if (!lookupPage || lookupPage.tables.length === 0) {
+      showToast('No result table loaded yet to save.');
+      return;
+    }
+    const token = getInMemoryDriveToken();
+    if (!authUser || !token) {
+      setActiveTab('settings');
+      setAuthNotice('Sign in with Google below to save PDFs directly to your Drive.');
+      showToast('Sign in with Google in Settings to save to Drive.');
+      return;
+    }
+    setIsSavingToDrive(true);
+    try {
+      const title = lookupPage.pageTitle || `Jamabandi_${lookupSection}`;
+      const selectedSummary = lookupPage.selectFields
+        .map((f) => {
+          const val = selectValues[f.name] ?? f.selectedValue;
+          const opt = f.options.find((o) => o.value === val);
+          return opt && val && val !== '-1' && val !== '0' ? `${f.label}: ${opt.label}` : null;
+        })
+        .filter((x): x is string => Boolean(x))
+        .join('  |  ');
+      const sourceLabel = lookupPage.currentUrl || PORTAL_HOME_URL;
+      const { dataUrl } = generatePdfDataUrlFromTables({
+        title,
+        sourceUrl: sourceLabel,
+        tables: lookupPage.tables,
+        serverNotice: lookupPage.serverNotice,
+        metadataLine: selectedSummary
+          ? `${selectedSummary}  |  Source: ${sourceLabel}`
+          : undefined,
+      });
+      const safeFileName = `${title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80)}.pdf`;
+      const created = await uploadFileToJamabandiDrive(token, safeFileName, dataUrl, 'application/pdf');
+      setDriveFiles((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
+      showToast(`Saved "${created.name}" to Google Drive (${DRIVE_FOLDER_NAME})`);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        setAuthUser(null);
+        setDriveFiles([]);
+        setAuthNotice(err.message);
+        setActiveTab('settings');
+        showToast('Google Drive session expired. Please sign in again.');
+      } else {
+        showToast(err instanceof Error ? err.message : 'Unable to save PDF to Google Drive.');
+      }
+    } finally {
+      setIsSavingToDrive(false);
+    }
+  }, [authUser, lookupPage, lookupSection, selectValues, showToast]);
+
   return (
     <div className="min-h-screen bg-[var(--color-background)] text-[var(--color-on-background)]">
       <TopNav
         activeTab={activeTab}
         strings={strings}
+        userEmail={authUser?.email ?? null}
+        onOpenAccount={() => handleSelectTab('settings')}
         onSelectTab={handleSelectTab}
         onToggleLanguage={() =>
           setPrefs((p) => ({ ...p, language: p.language === 'en' ? 'hi' : 'en' }))
@@ -1291,6 +1510,8 @@ export function App() {
             onResetSessionToken={() => void handleResetSessionToken()}
             onSubmitForm={(btn) => void handleSubmitLookupForm(btn)}
             onExportPdf={handleExportLookupPdf}
+            onSavePdfToDrive={() => void handleSaveLookupPdfToDrive()}
+            isSavingToDrive={isSavingToDrive}
             onOpenInWebPortal={handleOpenInWebPortal}
             onApplyPreset={handleApplyPreset}
             onOpenTimerSettings={() => handleSelectTab('settings')}
@@ -1376,6 +1597,19 @@ export function App() {
             onUpdateSyncTokenTimer={handleUpdateSyncTokenTimer}
             onResetSessionToken={() => void handleResetSessionToken()}
             onResetDefaults={handleResetDefaults}
+            authUser={authUser}
+            isCheckingAuth={isCheckingAuth}
+            isSigningIn={isSigningIn}
+            authNotice={authNotice}
+            driveFiles={driveFiles}
+            isLoadingDriveFiles={isLoadingDriveFiles}
+            driveError={driveError}
+            isUploadingToDrive={isUploadingToDrive}
+            onGoogleSignIn={handleGoogleSignIn}
+            onGoogleSignOut={handleGoogleSignOut}
+            onRefreshDriveFiles={handleRefreshDriveFiles}
+            onUploadFileToDrive={handleUploadFileToDrive}
+            onDeleteDriveFile={handleDeleteDriveFile}
           />
         )}
       </main>
