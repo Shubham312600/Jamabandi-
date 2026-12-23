@@ -744,9 +744,8 @@ class JamabandiViewModel(
 
             if (field.triggersPostBack) {
                 val latestState = _nativeLookupState.value
-                val latestPage = latestState.page ?: resetPage
                 // Do not send a doomed ASP.NET postback when showing offline cached bootstrap without __VIEWSTATE
-                if (latestPage.hiddenFields.isEmpty()) {
+                if (resetPage.hiddenFields.isEmpty()) {
                     openNativeLookup(
                         section = current.section,
                         explicitUrl = sanitizeModuleUrl(current.section, current.targetUrl),
@@ -757,7 +756,7 @@ class JamabandiViewModel(
                 _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
                 try {
                     val result = AspNetPortalClient.submitPostBack(
-                        page = latestPage,
+                        page = resetPage,
                         eventTarget = field.postBackTarget.ifBlank { field.name },
                         eventArgument = field.postBackArgument,
                         selectValues = updatedSelects,
@@ -767,7 +766,7 @@ class JamabandiViewModel(
                         sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl),
                         allowSafeLookupRetry = true
                     )
-                    applyPostBackResult(result, previousPage = latestPage, lookupLabel = field.label)
+                    applyPostBackResult(result, previousPage = resetPage, lookupLabel = field.label)
                 } catch (ce: CancellationException) {
                     _nativeLookupState.update { it.copy(isPostingBack = false) }
                     throw ce

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1563,9 +1564,15 @@ private fun SearchableOptionPickerDialog(
     var query by remember { mutableStateOf("") }
     val filtered = remember(options, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) options else options.filter { it.label.lowercase().contains(q) }
+        if (q.isEmpty()) options else options.filter {
+            it.label.lowercase().contains(q) || it.value.lowercase().contains(q)
+        }
     }
-    val hasOnlyPlaceholder = options.size <= 1
+    val hasOnlyPlaceholder = options.size <= 1 || options.all { opt ->
+        val v = opt.value.trim().lowercase()
+        val l = opt.label.trim().lowercase()
+        v.isBlank() || v == "-1" || v == "0" || l.startsWith("select") || l.startsWith("--")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1642,7 +1649,10 @@ private fun SearchableOptionPickerDialog(
                         .fillMaxWidth()
                         .heightIn(max = 340.dp)
                 ) {
-                    items(filtered) { opt ->
+                    itemsIndexed(
+                        items = filtered,
+                        key = { idx, opt -> "${idx}_${opt.value}_${opt.label}" }
+                    ) { _, opt ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

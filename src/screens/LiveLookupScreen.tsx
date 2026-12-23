@@ -57,6 +57,10 @@ import type {
 } from '../shared/types.ts';
 import { formatCountdownMmSs } from '../utils/calculator.ts';
 import { shouldDisableSelectField } from '../utils/resilience.ts';
+import {
+  hasSelectableDropdownOptions,
+  isKhasraOrRecordSelectField,
+} from '../utils/aspNetForm.ts';
 
 interface LiveLookupScreenProps {
   strings: AppStrings;
@@ -870,37 +874,63 @@ export function LiveLookupScreen({
                     const selectDomId = `select_${field.id || field.name.replace(/[^a-zA-Z0-9]/g, '_')}`;
                     const isWaitingForParent = shouldDisableSelectField(page.selectFields, fieldIdx, false);
                     const isDisabled = shouldDisableSelectField(page.selectFields, fieldIdx, isPostingBack);
+                    const isRecordField = isKhasraOrRecordSelectField(field);
+                    const hasRealOptions = hasSelectableDropdownOptions(field.options);
                     const FieldIcon = getSelectIcon(field);
                     return (
-                      <div key={field.name} className="flex items-center gap-3">
-                        <FieldIcon className="h-5 w-5 shrink-0 text-[#063B83] dark:text-[#20C7C2]" aria-hidden="true" />
-                        <div className="relative min-w-0 flex-1 rounded-2xl border border-[var(--color-outline)]/80 bg-[var(--color-background)] px-3.5 py-2 focus-within:border-[var(--color-primary)]">
-                          <label
-                            htmlFor={selectDomId}
-                            className="block truncate text-[11px] font-semibold text-[var(--color-on-surface)]"
-                          >
-                            {field.label}
-                          </label>
-                          <select
-                            id={selectDomId}
-                            data-testid={`lookup-select-${field.id || field.name}`}
-                            value={value}
-                            disabled={isDisabled}
-                            title={isWaitingForParent ? 'Select preceding option first' : undefined}
-                            onChange={(e) => onSelectDropdownChange(field, e.target.value)}
-                            className="w-full appearance-none bg-transparent pr-6 text-sm text-[var(--color-on-surface-variant)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            {field.options.map((opt) => (
-                              <option key={`${opt.value}-${opt.label}`} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown
-                            className="pointer-events-none absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--color-on-surface-variant)]"
-                            aria-hidden="true"
-                          />
+                      <div key={field.name} className="space-y-1">
+                        <div className="flex items-center gap-3">
+                          <FieldIcon className="h-5 w-5 shrink-0 text-[#063B83] dark:text-[#20C7C2]" aria-hidden="true" />
+                          <div className="relative min-w-0 flex-1 rounded-2xl border border-[var(--color-outline)]/80 bg-[var(--color-background)] px-3.5 py-2 focus-within:border-[var(--color-primary)]">
+                            <div className="flex items-center justify-between gap-2 pr-6">
+                              <label
+                                htmlFor={selectDomId}
+                                className="block truncate text-[11px] font-semibold text-[var(--color-on-surface)]"
+                              >
+                                {field.label}
+                              </label>
+                              {isRecordField && hasRealOptions && (
+                                <span className="shrink-0 text-[10px] font-semibold text-[#007CE0] dark:text-[#55BEFF]">
+                                  {field.options.length}
+                                </span>
+                              )}
+                            </div>
+                            <select
+                              id={selectDomId}
+                              data-testid={`lookup-select-${field.id || field.name}`}
+                              value={value}
+                              disabled={isDisabled}
+                              title={isWaitingForParent ? 'Select preceding option first' : undefined}
+                              onChange={(e) => onSelectDropdownChange(field, e.target.value)}
+                              className="w-full appearance-none bg-transparent pr-6 text-sm text-[var(--color-on-surface-variant)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {field.options.map((opt, optIdx) => (
+                                <option key={`${optIdx}-${opt.value}-${opt.label}`} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown
+                              className="pointer-events-none absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--color-on-surface-variant)]"
+                              aria-hidden="true"
+                            />
+                          </div>
                         </div>
+                        {isRecordField && !hasRealOptions && (
+                          <div className="flex items-center justify-between gap-2 pl-8 pr-1 text-[11px] text-[var(--color-on-surface-variant)]">
+                            <span>
+                              Select District, Tehsil, Village, Year &amp; Search By above to load {field.label} options.
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isLoading || isPostingBack}
+                              onClick={onReloadPage}
+                              className="shrink-0 font-semibold text-[#007CE0] hover:underline disabled:opacity-50 dark:text-[#55BEFF]"
+                            >
+                              Refresh
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

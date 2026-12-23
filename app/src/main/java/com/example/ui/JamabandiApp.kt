@@ -14,8 +14,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,7 +95,6 @@ import com.example.ai.AiRepository
 import com.example.ai.GeminiKeyStore
 import com.example.ai.ToolExecutionResult
 import com.example.ui.screens.AiAssistantScreen
-import com.example.ui.screens.AiFirstHomeScreen
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.NativeLookupScreen
 import com.example.ui.screens.PdfReaderScreen
@@ -246,7 +243,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     }
 
     val navigateToRoute: (String) -> Unit = { route ->
-        currentRoute = route
+        currentRoute = if (route == ROUTE_AI) {
+            aiLaunchSubTab = "chat"
+            aiLaunchNonce = System.currentTimeMillis()
+            ROUTE_HOME
+        } else {
+            route
+        }
     }
 
     val pickSaveFolderLauncher = rememberLauncherForActivityResult(
@@ -615,48 +618,79 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     )
 
-                    SafeAnimatedVisibility(
-                        visible = currentRoute == ROUTE_HOME,
+                    AnimatedVisibility(
+                        visible = currentRoute == ROUTE_HOME || currentRoute == ROUTE_AI,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
                     ) {
-                        val isHindi = language.code == "hi"
-                        val aiKeyConfigured = geminiKeyStore.hasKey()
-                        val aiStatusLabel = when {
-                            aiConnectionMode == AiConnectionMode.DIRECT_GEMINI && aiKeyConfigured ->
-                                if (isHindi) "ऑनलाइन" else "Online"
-                            aiConnectionMode == AiConnectionMode.COMPANION_SERVER && aiBackendUrl.isNotBlank() ->
-                                if (isHindi) "सर्वर मोड" else "Server"
-                            else -> if (isHindi) "सेटअप करें" else "Setup AI"
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    if (isDarkTheme) SoftBlueTokens.DarkSkyTop else SoftBlueTokens.SkyTop
+                                )
+                        ) {
+                            AiAssistantScreen(
+                                aiRepository = aiRepository,
+                                geminiKeyStore = geminiKeyStore,
+                                connectionMode = aiConnectionMode,
+                                backendUrl = aiBackendUrl,
+                                selectedModelId = aiModelId,
+                                onSelectConnectionMode = { mode ->
+                                    viewModel.setAiConnectionMode(mode.id)
+                                },
+                                onSaveBackendUrl = { url ->
+                                    viewModel.setAiBackendUrl(url)
+                                },
+                                onSelectModel = { model ->
+                                    viewModel.setAiModelId(model.id)
+                                },
+                                languageCode = language.code,
+                                currentPageRevision = nativeLookupState.lastLiveSuccessAtMillis ?: 0L,
+                                recentRecords = allRecords,
+                                onOpenRecord = { rec -> activePdfRecord = rec },
+                                onOpenSmartFetchNakal = {
+                                    navigateToRoute(ROUTE_LOOKUP)
+                                    viewModel.openNativeLookup(PortalSection.NAKAL)
+                                },
+                                onOpenWebPortal = {
+                                    navigateToRoute(ROUTE_PORTAL)
+                                },
+                                onShowMessage = { msg ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                                onExecuteLocalTool = { toolName, args, callId ->
+                                    when (toolName) {
+                                        "navigate_to_screen" -> {
+                                            when (args.optString("screen")) {
+                                                "portal" -> navigateToRoute(ROUTE_PORTAL)
+                                                "lookup" -> navigateToRoute(ROUTE_LOOKUP)
+                                                "settings" -> navigateToRoute(ROUTE_GUIDE)
+                                                else -> navigateToRoute(ROUTE_HOME)
+                                            }
+                                            ToolExecutionResult(callId, true, toolName, "Navigated to ${args.optString("screen")}.")
+                                        }
+                                        "request_captcha_from_user",
+                                        "fetch_jamabandi_nakal",
+                                        "submit_portal_lookup" -> {
+                                            navigateToRoute(ROUTE_LOOKUP)
+                                            viewModel.openNativeLookup(PortalSection.NAKAL)
+                                            ToolExecutionResult(callId, true, toolName, "Opened Smart Fetch for manual user confirmation and CAPTCHA.", requiresUserAction = true)
+                                        }
+                                        else -> ToolExecutionResult(callId, false, toolName, "This tool requires running inside the companion web app or approved local bridge.", errorCode = "UNSUPPORTED_LOCAL")
+                                    }
+                                },
+                                initialSubTabKey = aiLaunchSubTab,
+                                initialDraft = aiLaunchDraft,
+                                initialPersona = aiLaunchPersona,
+                                launchNonce = aiLaunchNonce
+                            )
                         }
-                        val launchAi: (String, String, AiPersona?) -> Unit = { tab, prompt, persona ->
-                            aiLaunchSubTab = tab
-                            aiLaunchDraft = prompt
-                            aiLaunchPersona = persona
-                            aiLaunchNonce = System.currentTimeMillis()
-                            navigateToRoute(ROUTE_AI)
-                        }
-                        AiFirstHomeScreen(
-                            isHindi = isHindi,
-                            aiStatusLabel = aiStatusLabel,
-                            aiStatusReady = (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI && aiKeyConfigured) ||
-                                (aiConnectionMode == AiConnectionMode.COMPANION_SERVER && aiBackendUrl.isNotBlank()),
-                            recentRecords = allRecords,
-                            onOpenAiChat = { prefill -> launchAi("chat", prefill.orEmpty(), null) },
-                            onOpenAiNakal = { launchAi("nakal", "", null) },
-                            onOpenAiTools = { launchAi("tools", "", null) },
-                            onOpenAiSimpleCitizen = { launchAi("chat", "", AiPersona.SIMPLE_CITIZEN) },
-                            onOpenSmartFetch = { section ->
-                                navigateToRoute(ROUTE_LOOKUP)
-                                viewModel.openNativeLookup(section)
-                            },
-                            onOpenWebPortal = { navigateToRoute(ROUTE_PORTAL) },
-                            onOpenRecord = { rec -> activePdfRecord = rec },
-                            onOpenAttachmentInAi = { launchAi("chat", "", null) }
-                        )
                     }
 
-                    SafeAnimatedVisibility(
+                    AnimatedVisibility(
                         visible = currentRoute == ROUTE_LOOKUP,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -745,77 +779,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     }
 
-                    SafeAnimatedVisibility(
-                        visible = currentRoute == ROUTE_AI,
-                        enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
-                        exit = fadeOut(tween(150))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    if (isDarkTheme) SoftBlueTokens.DarkSkyTop else SoftBlueTokens.SkyTop
-                                )
-                        ) {
-                            AiAssistantScreen(
-                                aiRepository = aiRepository,
-                                geminiKeyStore = geminiKeyStore,
-                                connectionMode = aiConnectionMode,
-                                backendUrl = aiBackendUrl,
-                                selectedModelId = aiModelId,
-                                onSelectConnectionMode = { mode ->
-                                    viewModel.setAiConnectionMode(mode.id)
-                                },
-                                onSaveBackendUrl = { url ->
-                                    viewModel.setAiBackendUrl(url)
-                                },
-                                onSelectModel = { model ->
-                                    viewModel.setAiModelId(model.id)
-                                },
-                                languageCode = language.code,
-                                currentPageRevision = nativeLookupState.lastLiveSuccessAtMillis ?: 0L,
-                                onOpenSmartFetchNakal = {
-                                    navigateToRoute(ROUTE_LOOKUP)
-                                    viewModel.openNativeLookup(PortalSection.NAKAL)
-                                },
-                                onOpenWebPortal = {
-                                    navigateToRoute(ROUTE_PORTAL)
-                                },
-                                onShowMessage = { msg ->
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(msg)
-                                    }
-                                },
-                                onExecuteLocalTool = { toolName, args, callId ->
-                                    when (toolName) {
-                                        "navigate_to_screen" -> {
-                                            when (args.optString("screen")) {
-                                                "portal" -> navigateToRoute(ROUTE_PORTAL)
-                                                "lookup" -> navigateToRoute(ROUTE_LOOKUP)
-                                                "settings" -> navigateToRoute(ROUTE_GUIDE)
-                                                else -> navigateToRoute(ROUTE_AI)
-                                            }
-                                            ToolExecutionResult(callId, true, toolName, "Navigated to ${args.optString("screen")}.")
-                                        }
-                                        "request_captcha_from_user",
-                                        "fetch_jamabandi_nakal",
-                                        "submit_portal_lookup" -> {
-                                            navigateToRoute(ROUTE_LOOKUP)
-                                            viewModel.openNativeLookup(PortalSection.NAKAL)
-                                            ToolExecutionResult(callId, true, toolName, "Opened Smart Fetch for manual user confirmation and CAPTCHA.", requiresUserAction = true)
-                                        }
-                                        else -> ToolExecutionResult(callId, false, toolName, "This tool requires running inside the companion web app or approved local bridge.", errorCode = "UNSUPPORTED_LOCAL")
-                                    }
-                                },
-                                initialSubTabKey = aiLaunchSubTab,
-                                initialDraft = aiLaunchDraft,
-                                initialPersona = aiLaunchPersona,
-                                launchNonce = aiLaunchNonce
-                            )
-                        }
-                    }
+                    // AI Assistant is now directly integrated as ROUTE_HOME above.
 
-                    SafeAnimatedVisibility(
+                    AnimatedVisibility(
                         visible = currentRoute == ROUTE_GUIDE,
                         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
                         exit = fadeOut(tween(150))
@@ -996,22 +962,5 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 onClose = { activePdfRecord = null }
             )
         }
-    }
-}
-
-
-@Composable
-private fun SafeAnimatedVisibility(
-    visible: Boolean,
-    enter: EnterTransition,
-    exit: ExitTransition = ExitTransition.None,
-    content: @Composable () -> Unit
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = enter,
-        exit = exit
-    ) {
-        content()
     }
 }

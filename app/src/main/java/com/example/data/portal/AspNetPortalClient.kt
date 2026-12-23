@@ -89,6 +89,39 @@ object AspNetPortalClient {
     private const val WARM_NAKAL_TTL_MS = 45_000L
     private val DO_POST_BACK_REGEX =
         Regex("__doPostBack\\(\\s*\\\\?['\"]([^'\"\\\\]*)\\\\?['\"]\\s*(?:,\\s*\\\\?['\"]([^'\"\\\\]*)\\\\?['\"])?\\s*\\)", RegexOption.IGNORE_CASE)
+    private val WEBFORM_POSTBACK_REGEX =
+        Regex("WebForm_DoPostBackWithOptions\\(\\s*new\\s+WebForm_PostBackOptions\\(\\s*\\\\?['\"]([^'\"\\\\]*)\\\\?['\"]\\s*(?:,\\s*\\\\?['\"]([^'\"\\\\]*)\\\\?['\"])?", RegexOption.IGNORE_CASE)
+
+    private fun parsePostBackSnippet(snippet: String): Triple<Boolean, String, String> {
+        val raw = snippet.trim()
+        if (raw.isEmpty()) return Triple(false, "", "")
+        DO_POST_BACK_REGEX.find(raw)?.let { m ->
+            return Triple(
+                true,
+                m.groupValues.getOrNull(1).orEmpty(),
+                m.groupValues.getOrNull(2).orEmpty()
+            )
+        }
+        WEBFORM_POSTBACK_REGEX.find(raw)?.let { m ->
+            return Triple(
+                true,
+                m.groupValues.getOrNull(1).orEmpty(),
+                m.groupValues.getOrNull(2).orEmpty()
+            )
+        }
+        val triggers = raw.contains("__doPostBack", ignoreCase = true) ||
+            raw.contains("WebForm_DoPostBackWithOptions", ignoreCase = true)
+        return Triple(triggers, "", "")
+    }
+
+    private fun isKhasraOrRecordSelect(label: String, id: String, name: String): Boolean {
+        val hay = "$label $id $name".lowercase()
+        return listOf(
+            "khasra", "khatra", "khesra", "murabba", "mustatil", "killa",
+            "survey", "khewat", "khatoni", "khatauni",
+            "खसरा", "मुरब्बा", "मुस्ततील", "खेवट", "खतौनी"
+        ).any { hay.contains(it) }
+    }
     const val UNCERTAIN_POST_MESSAGE =
         "The portal connection was interrupted. We cannot confirm whether the request was processed. Return to the portal page and check its current state before submitting again."
 
@@ -1819,24 +1852,38 @@ object AspNetPortalClient {
             }
         }
 
-        // 2. Select dropdowns
+        // 2. Select dropdowns (fallback to whole document if form tag wraps only part of controls)
         val selectFields = mutableListOf<FormSelectField>()
-        formScope.select("select").forEach { selectEl ->
+        val selectNodes = formScope.select("select").ifEmpty { doc.select("select") }
+        selectNodes.forEach { selectEl ->
             val name = selectEl.attr("name").trim()
             if (name.isBlank()) return@forEach
             val id = selectEl.attr("id").trim()
+            val label = resolveFieldLabel(doc, selectEl, id, name)
             val options = selectEl.select("option").map { opt ->
+                val optLabel = opt.text().replace(Regex("\\s+"), " ").trim()
+                val optValue = if (opt.hasAttr("value")) opt.attr("value") else optLabel
                 SelectOption(
-                    value = opt.attr("value"),
-                    label = opt.text().replace(Regex("\\s+"), " ").trim(),
+                    value = optValue,
+                    label = optLabel,
                     selected = opt.hasAttr("selected")
                 )
+            }.toMutableList()
+            if (options.isEmpty()) {
+                val style = selectEl.attr("style").lowercase().replace(" ", "")
+                val hidden = style.contains("display:none") || style.contains("visibility:hidden")
+                if (hidden || !isKhasraOrRecordSelect(label, id, name)) return@forEach
+                options.add(
+                    SelectOption(
+                        value = "",
+                        label = "Select ${label.ifBlank { "Option" }}",
+                        selected = true
+                    )
+                )
             }
-            if (options.isEmpty()) return@forEach
             val selectedVal = options.firstOrNull { it.selected }?.value ?: options.first().value
-            val onChange = selectEl.attr("onchange")
-            val pbMatch = DO_POST_BACK_REGEX.find(onChange)
-            val label = resolveFieldLabel(doc, selectEl, id, name)
+            val onChangeSnippet = "${selectEl.attr("onchange")} ${selectEl.parent()?.attr("onchange").orEmpty()}"
+            val (triggersPb, pbTarget, pbArg) = parsePostBackSnippet(onChangeSnippet)
             selectFields.add(
                 FormSelectField(
                     name = name,
@@ -1844,9 +1891,9 @@ object AspNetPortalClient {
                     label = label,
                     options = options,
                     selectedValue = selectedVal,
-                    triggersPostBack = onChange.contains("__doPostBack", ignoreCase = true),
-                    postBackTarget = pbMatch?.groupValues?.getOrNull(1).orEmpty(),
-                    postBackArgument = pbMatch?.groupValues?.getOrNull(2).orEmpty()
+                    triggersPostBack = triggersPb,
+                    postBackTarget = pbTarget,
+                    postBackArgument = pbArg
                 )
             )
         }
@@ -1872,10 +1919,7 @@ object AspNetPortalClient {
             val checked = radio.hasAttr("checked")
             val parentSnippet = "${radio.parent()?.attr("onclick").orEmpty()} ${radio.parent()?.attr("onchange").orEmpty()}"
             val postBackSnippet = "${radio.attr("onclick")} ${radio.attr("onchange")} $parentSnippet"
-            val triggersPostBack = postBackSnippet.contains("__doPostBack", ignoreCase = true)
-            val postBackMatch = DO_POST_BACK_REGEX.find(postBackSnippet)
-            val postBackTarget = postBackMatch?.groupValues?.getOrNull(1).orEmpty()
-            val postBackArgument = postBackMatch?.groupValues?.getOrNull(2).orEmpty()
+            val (triggersPostBack, postBackTarget, postBackArgument) = parsePostBackSnippet(postBackSnippet)
             val optionLabel = findLabelForId(doc, id)?.text()?.replace(Regex("\\s+"), " ")?.trim()
                 ?.takeIf { it.isNotBlank() }
                 ?: radio.closest("label")?.text()?.replace(Regex("\\s+"), " ")?.trim()

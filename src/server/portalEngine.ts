@@ -43,6 +43,11 @@ import {
   runWithResilience,
   sanitizePageForSnapshotCache,
 } from './resilientFetcher.ts';
+import {
+  extractAspNetPostBack,
+  isKhasraOrRecordSelectField,
+  normalizeSelectOptionValue,
+} from '../utils/aspNetForm.ts';
 
 export { hostsSharePortalSession };
 
@@ -1447,30 +1452,46 @@ export async function parseHtmlToPage(
   };
 
   const selectFields: FormSelectField[] = [];
-  scope.find('select').each((_, el) => {
+  const selectCandidates = scope.find('select');
+  const selectNodes = selectCandidates.length > 0 ? selectCandidates : $('select');
+  selectNodes.each((_, el) => {
     const sel = $(el);
     const name = (sel.attr('name') || '').trim();
     if (!name) return;
     const id = (sel.attr('id') || '').trim();
+    const label = resolveFieldLabel(sel, id, name);
     const options: SelectOption[] = [];
     sel.find('option').each((__, opt) => {
       const optEl = $(opt);
+      const optLabel = optEl.text().replace(/\s+/g, ' ').trim();
       options.push({
-        value: optEl.attr('value') ?? '',
-        label: optEl.text().replace(/\s+/g, ' ').trim(),
+        value: normalizeSelectOptionValue(optEl.attr('value'), optLabel),
+        label: optLabel,
         selected: optEl.attr('selected') !== undefined,
       });
     });
-    if (options.length === 0) return;
+    if (options.length === 0) {
+      if (!isKhasraOrRecordSelectField({ label, id, name })) return;
+      const style = (sel.attr('style') || '').toLowerCase().replace(/\s+/g, '');
+      if (style.includes('display:none') || style.includes('visibility:hidden')) return;
+      options.push({
+        value: '',
+        label: `Select ${label || 'Option'}`,
+        selected: true,
+      });
+    }
     const selectedValue = (options.find((o) => o.selected) ?? options[0]).value;
-    const onChange = sel.attr('onchange') || '';
+    const onChangeSnippet = `${sel.attr('onchange') || ''} ${sel.parent().attr('onchange') || ''}`;
+    const pb = extractAspNetPostBack(onChangeSnippet);
     selectFields.push({
       name,
       id,
-      label: resolveFieldLabel(sel, id, name),
+      label,
       options,
       selectedValue,
-      triggersPostBack: onChange.toLowerCase().includes('__dopostback'),
+      triggersPostBack: pb.triggersPostBack,
+      postBackTarget: pb.postBackTarget || undefined,
+      postBackArgument: pb.postBackArgument || undefined,
     });
   });
 
@@ -1488,10 +1509,9 @@ export async function parseHtmlToPage(
     const id = (radio.attr('id') || '').trim();
     const value = radio.attr('value') ?? '';
     const checked = radio.attr('checked') !== undefined;
-    const snippet = `${radio.attr('onclick') || ''} ${radio.attr('onchange') || ''}`;
-    const triggersPostBack = snippet.toLowerCase().includes('__dopostback');
-    const pbMatch = snippet.match(/__doPostBack\(\s*\\?['"]([^'"\\]*)\\?['"]\s*(?:,\s*\\?['"]([^'"\\]*)\\?['"])?/i);
-    const postBackTarget = pbMatch ? pbMatch[1] : '';
+    const parentSnippet = `${radio.parent().attr('onclick') || ''} ${radio.parent().attr('onchange') || ''}`;
+    const snippet = `${radio.attr('onclick') || ''} ${radio.attr('onchange') || ''} ${parentSnippet}`;
+    const pb = extractAspNetPostBack(snippet);
     const nextEl = radio.next();
     const nextTag = nextEl.prop('tagName')?.toLowerCase() || '';
     const siblingText =
@@ -1509,8 +1529,9 @@ export async function parseHtmlToPage(
       value,
       label: optLabel,
       checked,
-      triggersPostBack,
-      postBackTarget,
+      triggersPostBack: pb.triggersPostBack,
+      postBackTarget: pb.postBackTarget,
+      postBackArgument: pb.postBackArgument || undefined,
     });
   });
 

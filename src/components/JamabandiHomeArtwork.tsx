@@ -306,27 +306,58 @@ export function SoftBlueBackgroundCurve() {
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 430 220"
+      viewBox="0 0 430 340"
       preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-x-0 bottom-[132px] h-[190px] w-full opacity-70 dark:opacity-15 lg:bottom-[80px]"
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-[340px] w-full opacity-90 dark:opacity-20"
     >
       <path
-        d="M-10 38C70 112 195 162 440 166L440 220L-10 220Z"
+        d="M-10 190C80 120 195 16 440 0L440 340L-10 340Z"
         fill="url(#softCurveFill)"
       />
       <path
-        d="M-10 38C70 112 195 162 440 166"
+        d="M-10 205C90 140 205 150 440 128"
         stroke="#FFFFFF"
-        strokeWidth="6"
-        strokeOpacity="0.6"
+        strokeWidth="12"
+        strokeOpacity="0.62"
         fill="none"
       />
       <defs>
-        <linearGradient id="softCurveFill" x1="0" y1="38" x2="0" y2="220" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#CBEBFB" stopOpacity="0.35" />
-          <stop offset="100%" stopColor="#E1F4FE" stopOpacity="0.05" />
+        <linearGradient id="softCurveFill" x1="0" y1="0" x2="0" y2="340" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#BFE4FB" stopOpacity="0.48" />
+          <stop offset="55%" stopColor="#D8F0FE" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#EDF8FF" stopOpacity="0.55" />
         </linearGradient>
       </defs>
+    </svg>
+  );
+}
+
+/**
+ * Compact 4-color Google "G" emblem used in the Gemini model selector pill.
+ */
+export function GoogleGMark({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={`shrink-0 ${className}`}
+    >
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
     </svg>
   );
 }

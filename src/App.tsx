@@ -8,7 +8,6 @@ import { LiveLookupScreen } from './screens/LiveLookupScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { UtilitiesScreen } from './screens/UtilitiesScreen.tsx';
 import { AiAssistantScreen } from './screens/AiAssistantScreen.tsx';
-import { AiHomeScreen } from './screens/AiHomeScreen.tsx';
 import {
   deleteJamabandiDriveFile,
   DRIVE_FOLDER_NAME,
@@ -84,6 +83,7 @@ import {
   saveBrowserPageSnapshot,
   saveRetryQueueItem,
 } from './utils/resilience.ts';
+import { resolveSelectPostBackEvent } from './utils/aspNetForm.ts';
 
 interface ToastMessage {
   id: number;
@@ -93,7 +93,7 @@ interface ToastMessage {
 export function App() {
   const [prefs, setPrefs] = useState<AppPreferences>(() => loadPreferences());
   const [activeTab, setActiveTab] = useState<WebTab>('home');
-  const [aiLaunchIntent, setAiLaunchIntent] = useState<{
+  const [aiLaunchIntent] = useState<{
     id: number;
     subTab?: 'chat' | 'nakal' | 'tools' | 'memory';
     draft?: string;
@@ -785,14 +785,16 @@ export function App() {
     setIsPostingBack(true);
     setLookupError(null);
     try {
+      const { eventTarget, eventArgument } = resolveSelectPostBackEvent(field);
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
         headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
-          page: lookupPage,
-          eventTarget: field.name,
-          eventArgument: '',
+          // Send updatedPage so cleared dependent selects never post stale old Khasra/Year values
+          page: updatedPage,
+          eventTarget,
+          eventArgument,
           selectValues: updatedSelects,
           radioValues,
           textValues,
@@ -824,6 +826,11 @@ export function App() {
     const seq = ++requestSeqRef.current;
     setIsPostingBack(true);
     setLookupError(null);
+    const mergedSelects: Record<string, string> = {};
+    for (const sf of lookupPage.selectFields) {
+      if (sf.selectedValue) mergedSelects[sf.name] = sf.selectedValue;
+    }
+    Object.assign(mergedSelects, selectValues);
     try {
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
@@ -832,10 +839,11 @@ export function App() {
           sessionId,
           page: lookupPage,
           eventTarget: opt.postBackTarget || group.name,
-          eventArgument: '',
-          selectValues,
+          eventArgument: opt.postBackArgument || '',
+          selectValues: mergedSelects,
           radioValues: updatedRadios,
           textValues,
+          fetchCaptchaImage: Boolean(lookupPage.captchaImageUrl),
           sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
         }),
       });
@@ -1620,56 +1628,48 @@ export function App() {
         }
       />
 
-      <main key={activeTab} className="animate-page-enter">
-        {activeTab === 'home' && (
-          <AiHomeScreen
+      <main key={activeTab === 'ai' ? 'home' : activeTab} className="animate-page-enter">
+        {(activeTab === 'home' || activeTab === 'ai') && (
+          <AiAssistantScreen
             language={prefs.language}
+            appContext={aiAppContext}
             vaultRecords={vaultRecords}
-            onOpenAiChat={(opts) => {
-              setAiLaunchIntent({
-                id: Date.now(),
-                subTab: 'chat',
-                draft: opts?.draft,
-                persona: opts?.persona,
-                autoFocus: opts?.autoFocus,
-                openAttachmentPicker: opts?.openAttachmentPicker,
-              });
-              setActiveTab('ai');
-            }}
-            onOpenAiNakal={() => {
-              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal', focusSection: 'extract' });
-              setActiveTab('ai');
-            }}
-            onOpenAiCompare={() => {
-              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal', focusSection: 'compare' });
-              setActiveTab('ai');
-            }}
-            onOpenAiTools={() => {
-              setAiLaunchIntent({ id: Date.now(), subTab: 'tools' });
-              setActiveTab('ai');
-            }}
-            onOpenSmartFetch={(section) => {
-              setActiveTab('lookup');
-              void loadLookupModule(section);
-            }}
-            onOpenWebPortal={() => setActiveTab('portal')}
-            onOpenLandGuide={() => {
-              setAiLaunchIntent({
-                id: Date.now(),
-                subTab: 'chat',
-                persona: 'land_guide',
-                draft:
-                  prefs.language === 'hi'
-                    ? 'हरियाणा भूमि रिकॉर्ड शब्द (जमाबंदी, नकल, खेवट, खतौनी, खसरा, इंतकाल, गिरदावरी) आसान चरणों में समझाएं।'
-                    : 'Explain Haryana land record terms (Jamabandi, Nakal, Khewat, Khatauni, Khasra, Mutation, Girdawari) in simple steps.',
-                autoFocus: true,
-              });
-              setActiveTab('ai');
-            }}
-            onOpenVaultRecord={(recordId) => {
-              setSelectedVaultRecordId(recordId);
-              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal' });
-              setActiveTab('ai');
+            selectedRecordId={selectedVaultRecordId}
+            onSelectVaultRecord={(id) => setSelectedVaultRecordId(id || null)}
+            onSaveExtractedRecord={handleSaveExtractedRecord}
+            onNotify={showToast}
+            launchIntent={aiLaunchIntent}
+            executorRuntimeBase={{
+              appContext: aiAppContext,
+              lookupPage,
+              vaultRecords,
+              selectedRecordId: selectedVaultRecordId,
+              onNavigateTab: handleSelectTab,
+              onOpenService: (moduleId, destination) => {
+                if (destination === 'portal') {
+                  handleOpenInWebPortal(resolvePortalUrl(moduleId, discoveredMenu), moduleId);
+                } else {
+                  setActiveTab('lookup');
+                  void loadLookupModule(moduleId);
+                }
+              },
+              onSelectDropdownOption: (field, value) => {
+                void handleSelectDropdownChange(field, value);
+              },
+              onRunDiagnostics: (moduleId) => handleRunDiagnostics(moduleId),
+              onRefreshPortalPage: (moduleId) =>
+                loadLookupModule(moduleId ?? lookupSection, undefined, true),
+              onResyncSession: () => handleResyncApi(),
+              onExportCurrentResultPdf: () => {
+                if (!lookupPage?.tables || lookupPage.tables.length === 0) return false;
+                handleExportLookupPdf();
+                return true;
+              },
+              onUpdateVaultRecords: handleUpdateVaultRecords,
+              onSelectVaultRecord: (id) => setSelectedVaultRecordId(id || null),
+              onSetLanguage: (lang) => setPrefs((p) => ({ ...p, language: lang })),
+              onSetTheme: (t) => setPrefs((p) => ({ ...p, theme: t })),
+              onNotify: showToast,
             }}
           />
         )}
@@ -1769,51 +1769,6 @@ export function App() {
             onOpenInWebPortal={handleOpenInWebPortal}
             onApplyPreset={handleApplyPreset}
             onOpenTimerSettings={() => handleSelectTab('settings')}
-          />
-        )}
-
-        {activeTab === 'ai' && (
-          <AiAssistantScreen
-            language={prefs.language}
-            appContext={aiAppContext}
-            vaultRecords={vaultRecords}
-            selectedRecordId={selectedVaultRecordId}
-            onSelectVaultRecord={(id) => setSelectedVaultRecordId(id || null)}
-            onSaveExtractedRecord={handleSaveExtractedRecord}
-            onNotify={showToast}
-            launchIntent={aiLaunchIntent}
-            executorRuntimeBase={{
-              appContext: aiAppContext,
-              lookupPage,
-              vaultRecords,
-              selectedRecordId: selectedVaultRecordId,
-              onNavigateTab: handleSelectTab,
-              onOpenService: (moduleId, destination) => {
-                if (destination === 'portal') {
-                  handleOpenInWebPortal(resolvePortalUrl(moduleId, discoveredMenu), moduleId);
-                } else {
-                  setActiveTab('lookup');
-                  void loadLookupModule(moduleId);
-                }
-              },
-              onSelectDropdownOption: (field, value) => {
-                void handleSelectDropdownChange(field, value);
-              },
-              onRunDiagnostics: (moduleId) => handleRunDiagnostics(moduleId),
-              onRefreshPortalPage: (moduleId) =>
-                loadLookupModule(moduleId ?? lookupSection, undefined, true),
-              onResyncSession: () => handleResyncApi(),
-              onExportCurrentResultPdf: () => {
-                if (!lookupPage?.tables || lookupPage.tables.length === 0) return false;
-                handleExportLookupPdf();
-                return true;
-              },
-              onUpdateVaultRecords: handleUpdateVaultRecords,
-              onSelectVaultRecord: (id) => setSelectedVaultRecordId(id || null),
-              onSetLanguage: (lang) => setPrefs((p) => ({ ...p, language: lang })),
-              onSetTheme: (t) => setPrefs((p) => ({ ...p, theme: t })),
-              onNotify: showToast,
-            }}
           />
         )}
 

@@ -57,21 +57,30 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
@@ -81,6 +90,8 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -142,8 +153,10 @@ import com.example.ai.NakalCalculator
 import com.example.ai.PendingToolCall
 import com.example.ai.ToolApprovalPolicy
 import com.example.ai.ToolExecutionResult
+import com.example.data.local.SavedRecordEntity
 import com.example.ui.components.AiRobotAvatar
 import com.example.ui.components.FloatingPillToast
+import com.example.ui.components.GoogleGMark
 import com.example.ui.components.NamasteShimmerSweep
 import com.example.ui.components.OnlineStatusPill
 import com.example.ui.components.SoftBlueBackgroundCurve
@@ -164,13 +177,25 @@ private enum class AiSubTab(val labelEn: String, val labelHi: String) {
     CHAT("Chat", "चैट"),
     NAKAL("Nakal", "नकल"),
     TOOLS("AI Tools", "AI टूल्स"),
+    ACTIVITY("Recent Activity", "गतिविधि"),
     MEMORY("Memory", "मेमोरी")
 }
+
+private data class ChatSessionRecord(
+    val id: String,
+    val title: String,
+    val updatedAtMillis: Long,
+    val messages: List<AiChatMessage>
+)
 
 private data class StructuredRow(val label: String, val value: String)
 
 private fun formatChatTime(millis: Long): String = runCatching {
     SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date(millis))
+}.getOrDefault("")
+
+private fun formatActivityDate(millis: Long): String = runCatching {
+    SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(millis))
 }.getOrDefault("")
 
 private fun extractStructuredRows(msg: AiChatMessage): List<StructuredRow> {
@@ -359,6 +384,8 @@ fun AiAssistantScreen(
     onSelectModel: (AiModelOption) -> Unit,
     languageCode: String,
     currentPageRevision: Long,
+    recentRecords: List<SavedRecordEntity> = emptyList(),
+    onOpenRecord: (SavedRecordEntity) -> Unit = {},
     onOpenSmartFetchNakal: () -> Unit,
     onOpenWebPortal: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -385,6 +412,7 @@ fun AiAssistantScreen(
             subTab = when (initialSubTabKey) {
                 "nakal" -> AiSubTab.NAKAL
                 "tools" -> AiSubTab.TOOLS
+                "activity" -> AiSubTab.ACTIVITY
                 "memory" -> AiSubTab.MEMORY
                 else -> AiSubTab.CHAT
             }
@@ -403,15 +431,12 @@ fun AiAssistantScreen(
     var newMemoryText by remember { mutableStateOf("") }
     var toolCategoryFilter by remember { mutableStateOf<AiToolCategory?>(null) }
 
-    // On-device Gemini API key & server setup state
+    // On-device Gemini API key & server setup state (collapsed by default for clean Home chat UI)
     var hasSavedKey by remember { mutableStateOf(geminiKeyStore.hasKey()) }
     var maskedKey by remember { mutableStateOf(geminiKeyStore.maskedPreview().orEmpty()) }
-    var showSetupPanel by remember {
-        mutableStateOf(
-            if (connectionMode == AiConnectionMode.DIRECT_GEMINI) !geminiKeyStore.hasKey()
-            else backendUrl.isBlank()
-        )
-    }
+    var showSetupPanel by remember { mutableStateOf(false) }
+    var showModelMenu by remember { mutableStateOf(false) }
+    var showHistoryModal by remember { mutableStateOf(false) }
     var keyDraft by remember { mutableStateOf("") }
     var urlDraft by remember(backendUrl) { mutableStateOf(backendUrl) }
     var isTestingKey by remember { mutableStateOf(false) }
@@ -423,8 +448,10 @@ fun AiAssistantScreen(
     var shareUnit by remember { mutableStateOf("kanal") }
     var shareFractionInput by remember { mutableStateOf("") }
 
-    // Chat UI & Easter egg state
+    // Chat UI, multi-session history & Easter egg state
     val messages = remember { mutableStateListOf<AiChatMessage>() }
+    val chatSessions = remember { mutableStateListOf<ChatSessionRecord>() }
+    var activeSessionId by remember { mutableStateOf("sess_${System.currentTimeMillis()}") }
     val attachments = remember { mutableStateListOf<AiAttachmentMeta>() }
     val memoryNotes = remember { mutableStateListOf<AiMemoryNote>() }
     var activeTurnToken by remember { mutableStateOf<String?>(null) }
@@ -535,6 +562,46 @@ fun AiAssistantScreen(
                 "Namaste! Happy to help with your land records."
             }
         }
+    }
+
+    fun persistCurrentSessionIfNeeded() {
+        if (messages.isEmpty()) return
+        val firstUser = messages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
+        val title = if (firstUser.isNotBlank()) firstUser.take(44) else "Land Record Chat"
+        val updated = ChatSessionRecord(
+            id = activeSessionId,
+            title = title,
+            updatedAtMillis = messages.lastOrNull()?.createdAtMillis ?: System.currentTimeMillis(),
+            messages = messages.toList()
+        )
+        val idx = chatSessions.indexOfFirst { it.id == activeSessionId }
+        if (idx >= 0) {
+            chatSessions[idx] = updated
+        } else {
+            chatSessions.add(0, updated)
+        }
+    }
+
+    fun startNewChatSession() {
+        persistCurrentSessionIfNeeded()
+        messages.clear()
+        attachments.clear()
+        activeTurnToken = null
+        activeSessionId = "sess_${System.currentTimeMillis()}"
+        showHistoryModal = false
+    }
+
+    fun resumeChatSession(session: ChatSessionRecord) {
+        if (session.id == activeSessionId) {
+            showHistoryModal = false
+            return
+        }
+        persistCurrentSessionIfNeeded()
+        activeSessionId = session.id
+        messages.clear()
+        messages.addAll(session.messages)
+        activeTurnToken = null
+        showHistoryModal = false
     }
 
     fun sendPrompt(overrideText: String? = null) {
@@ -680,13 +747,13 @@ fun AiAssistantScreen(
         SoftBlueBackgroundCurve(isDark = isDark)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Soft Blue AI Assistant Identity Card + Sub-tabs
+            // Top Soft Blue AI Assistant Identity Card + 4-pill Feature Tabs + Utility Row
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 680.dp)
                     .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
@@ -704,14 +771,14 @@ fun AiAssistantScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             AiRobotAvatar(
                                 celebrate = robotCelebrate,
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(56.dp)
                                     .clip(CircleShape)
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
@@ -720,107 +787,250 @@ fun AiAssistantScreen(
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
                                         text = if (isHindi) "जमाबंदी AI सहायक" else "Jamabandi AI Assistant",
-                                        fontSize = 14.5.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = primaryInk,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                                        modifier = Modifier.weight(1f)
                                     )
                                     OnlineStatusPill(
                                         label = statusText,
                                         isOnline = isConnected,
                                         sonarBurstId = sonarBurstId,
                                         isDark = isDark,
-                                        onClick = { sonarBurstId += 1 }
+                                        onClick = {
+                                            sonarBurstId += 1
+                                            showSetupPanel = !showSetupPanel
+                                        }
                                     )
                                 }
                                 Text(
-                                    text = when {
-                                        connectionMode == AiConnectionMode.DIRECT_GEMINI && hasSavedKey ->
-                                            "Direct Gemini • $maskedKey"
-                                        connectionMode == AiConnectionMode.COMPANION_SERVER && backendUrl.isNotBlank() ->
-                                            "Connected via HTTPS server"
-                                        else -> if (isHindi) {
-                                            "API कुंजी जोड़ने के लिए सेटअप खोलें"
-                                        } else {
-                                            "Add your Gemini key or server URL"
-                                        }
+                                    text = if (isHindi) {
+                                        "हिंदी, अंग्रेज़ी या हिंग्लिश में अपने भूमि रिकॉर्ड के बारे में कुछ भी पूछें"
+                                    } else {
+                                        "Ask anything about your land records in Hindi, English or Hinglish"
                                     },
-                                    fontSize = 11.sp,
-                                    color = mutedInk,
-                                    maxLines = 1,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
+                                    color = if (isDark) SoftBlueTokens.DarkMutedInk else SoftBlueTokens.BodyInk,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            val setupInteraction = remember { MutableInteractionSource() }
-                            Surface(
-                                shape = CircleShape,
-                                color = if (showSetupPanel) accentInk else (if (isDark) Color(0xFF14355E) else Color(0xFFEAF5FE)),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (showSetupPanel) accentInk else (if (isDark) Color(0xFF2B5889) else Color(0xFF9ED5F6))
-                                ),
-                                modifier = Modifier
-                                    .pressScale(setupInteraction, 0.93f)
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        interactionSource = setupInteraction,
-                                        indication = null
-                                    ) { showSetupPanel = !showSetupPanel }
-                            ) {
-                                Text(
-                                    text = if (showSetupPanel) "Hide" else "Setup",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (showSetupPanel) Color.White else accentInk,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // Compact Soft Blue sub-tab pills
+                // Compact 4-pill feature-tab row matching screenshot: Chat | Nakal | AI Tools | Recent Activity
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AiSubTab.values().forEach { tab ->
-                        val selected = subTab == tab
+                    val primaryTabs = listOf(
+                        Triple(AiSubTab.CHAT, Icons.Filled.ChatBubbleOutline, if (isHindi) "चैट" else "Chat"),
+                        Triple(AiSubTab.NAKAL, Icons.Filled.Description, if (isHindi) "नकल" else "Nakal"),
+                        Triple(AiSubTab.TOOLS, Icons.Filled.Build, if (isHindi) "AI टूल्स" else "AI Tools"),
+                        Triple(AiSubTab.ACTIVITY, Icons.Filled.History, if (isHindi) "गतिविधि" else "Recent Activity")
+                    )
+                    primaryTabs.forEach { (tab, iconVec, tabLabel) ->
+                        val selected = subTab == tab || (tab == AiSubTab.TOOLS && subTab == AiSubTab.MEMORY)
                         val tabInteraction = remember { MutableInteractionSource() }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) accentInk else cardBg,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) accentInk else cardBorder
-                            ),
+                        val weightValue = when (tab) {
+                            AiSubTab.ACTIVITY -> 1.28f
+                            AiSubTab.TOOLS -> 1.02f
+                            else -> 0.85f
+                        }
+                        Box(
                             modifier = Modifier
+                                .weight(weightValue)
                                 .pressScale(tabInteraction, 0.94f)
+                                .shadow(
+                                    elevation = if (selected && !isDark) 5.dp else if (!isDark) 2.dp else 0.dp,
+                                    shape = CircleShape
+                                )
                                 .clip(CircleShape)
+                                .background(
+                                    if (selected) {
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF1895F6), Color(0xFF0068D8))
+                                        )
+                                    } else {
+                                        Brush.linearGradient(
+                                            if (isDark) listOf(Color(0xFF102747), Color(0xFF102747))
+                                            else listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.96f))
+                                        )
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) Color(0xFF1E90FF).copy(alpha = 0.45f)
+                                    else if (isDark) Color(0xFF244670) else Color(0xFFD5E9F8),
+                                    CircleShape
+                                )
                                 .clickable(
                                     interactionSource = tabInteraction,
                                     indication = null
                                 ) { subTab = tab }
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = iconVec,
+                                    contentDescription = null,
+                                    tint = if (selected) Color.White else accentInk,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = tabLabel,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (selected) Color.White else primaryInk,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Utility row on Chat tab: G Gemini v (left)  |  Chat History > (right)
+                if (subTab == AiSubTab.CHAT) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            val shortModelLabel = if (selectedModel.label.contains("Pro", ignoreCase = true)) {
+                                "Gemini Pro"
+                            } else {
+                                "Gemini"
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isDark) Color(0xFF102747) else Color.White.copy(alpha = 0.96f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isDark) Color(0xFF244670) else Color(0xFFCDE6F8)
+                                ),
+                                shadowElevation = if (isDark) 0.dp else 2.dp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { showModelMenu = true }
+                                    .testTag("gemini_model_selector")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    GoogleGMark(modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = shortModelLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = primaryInk
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Choose model",
+                                        tint = primaryInk,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showModelMenu,
+                                onDismissRequest = { showModelMenu = false }
+                            ) {
+                                AiModelOption.values().forEach { modelOpt ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                GoogleGMark(modifier = Modifier.size(14.dp))
+                                                Text(
+                                                    text = modelOpt.label,
+                                                    fontWeight = if (selectedModel == modelOpt) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selectedModel == modelOpt) SoftBlueTokens.AccentDeep else primaryInk
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectModel(modelOpt)
+                                            showModelMenu = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                AiPersona.values().forEach { persona ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Mode: ${persona.label}",
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selectedPersona == persona) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (selectedPersona == persona) SoftBlueTokens.AccentDeep else mutedInk
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedPersona = persona
+                                            showModelMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    persistCurrentSessionIfNeeded()
+                                    showHistoryModal = true
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("chat_history_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = null,
+                                tint = accentInk,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = if (isHindi) tab.labelHi else tab.labelEn,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (selected) Color.White else primaryInk,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                                text = if (isHindi) "चैट इतिहास" else "Chat History",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryInk
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = accentInk,
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -849,8 +1059,8 @@ fun AiAssistantScreen(
                                     .fillMaxWidth()
                                     .widthIn(max = 680.dp)
                                     .align(Alignment.CenterHorizontally),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 // Collapsible API Setup panel
                                 if (showSetupPanel) {
@@ -1011,112 +1221,97 @@ fun AiAssistantScreen(
                                     }
                                 }
 
-                                // Compact model & persona chips
-                                item(key = "model_persona_row") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            AiModelOption.values().forEach { modelOpt ->
-                                                FilterChip(
-                                                    selected = selectedModel == modelOpt,
-                                                    onClick = { onSelectModel(modelOpt) },
-                                                    label = { Text(modelOpt.label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold) },
-                                                    colors = FilterChipDefaults.filterChipColors(
-                                                        selectedContainerColor = accentInk,
-                                                        selectedLabelColor = Color.White,
-                                                        containerColor = cardBg,
-                                                        labelColor = primaryInk
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            AiPersona.values().forEach { persona ->
-                                                FilterChip(
-                                                    selected = selectedPersona == persona,
-                                                    onClick = { selectedPersona = persona },
-                                                    label = { Text(persona.label, fontSize = 10.5.sp) },
-                                                    colors = FilterChipDefaults.filterChipColors(
-                                                        selectedContainerColor = if (isDark) Color(0xFF1A4B7A) else Color(0xFFD9F1FE),
-                                                        selectedLabelColor = primaryInk,
-                                                        containerColor = cardBg,
-                                                        labelColor = mutedInk
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Empty state welcome card
+                                // Open airy greeting bubble when chat is empty (matches screenshot)
                                 if (messages.isEmpty()) {
-                                    item(key = "chat_empty_card") {
-                                        Surface(
-                                            shape = RoundedCornerShape(24.dp),
-                                            color = cardBg,
-                                            border = BorderStroke(1.dp, cardBorder),
-                                            shadowElevation = if (isDark) 0.dp else 4.dp,
-                                            modifier = Modifier.fillMaxWidth()
+                                    item(key = "chat_greeting_bubble") {
+                                        val greetingTime = remember { formatChatTime(System.currentTimeMillis()) }
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Column(
+                                            Row(
+                                                verticalAlignment = Alignment.Bottom,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                AiRobotAvatar(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null
+                                                        ) { handleRobotTap() }
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .widthIn(max = 260.dp)
+                                                        .clip(
+                                                            RoundedCornerShape(
+                                                                topStart = 18.dp,
+                                                                topEnd = 18.dp,
+                                                                bottomEnd = 18.dp,
+                                                                bottomStart = 6.dp
+                                                            )
+                                                        )
+                                                        .background(
+                                                            if (isDark) SoftBlueTokens.DarkAssistantBubbleBg
+                                                            else SoftBlueTokens.AssistantBubbleBg
+                                                        )
+                                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isHindi) {
+                                                            "नमस्ते! 👋\nआज मैं आपकी क्या मदद कर सकता हूँ?"
+                                                        } else {
+                                                            "Hello! 👋\nHow can I help you today?"
+                                                        },
+                                                        fontSize = 14.sp,
+                                                        lineHeight = 20.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = primaryInk
+                                                    )
+                                                }
+                                                if (greetingTime.isNotBlank()) {
+                                                    Text(
+                                                        text = greetingTime,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = mutedInk,
+                                                        modifier = Modifier.padding(bottom = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(18.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                    .padding(start = 48.dp)
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                AiRobotAvatar(modifier = Modifier.size(62.dp))
-                                                Text(
-                                                    text = if (isHindi) "जमाबंदी AI से कुछ भी पूछें" else "Ask Jamabandi AI anything",
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = primaryInk
-                                                )
-                                                Text(
-                                                    text = if (isHindi) {
-                                                        "आधिकारिक रिकॉर्ड हमेशा jamabandi.nic.in से मैनुअल CAPTCHA के साथ आते हैं।"
-                                                    } else {
-                                                        "Official land records always come from jamabandi.nic.in with manual CAPTCHA entry."
-                                                    },
-                                                    fontSize = 12.sp,
-                                                    color = mutedInk
-                                                )
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .horizontalScroll(rememberScrollState()),
-                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                                ) {
-                                                    listOf(
-                                                        "Explain Khewat & Khasra",
-                                                        "Stamp Duty ₹50L urban",
-                                                        "Convert 2 kanal 5 marla",
-                                                        "Open Jamabandi Nakal"
-                                                    ).forEach { prompt ->
-                                                        Surface(
-                                                            shape = CircleShape,
-                                                            color = if (isDark) SoftBlueTokens.DarkRowBg else Color(0xFFEFF8FE),
-                                                            border = BorderStroke(
-                                                                1.dp,
-                                                                if (isDark) Color(0xFF244670) else Color(0xFFBFE2F6)
-                                                            ),
-                                                            modifier = Modifier
-                                                                .clip(CircleShape)
-                                                                .clickable { sendPrompt(prompt) }
-                                                        ) {
-                                                            Text(
-                                                                text = prompt,
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = primaryInk,
-                                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                                            )
-                                                        }
+                                                listOf(
+                                                    "Show me my latest Nakal record",
+                                                    "Explain Khewat & Khasra",
+                                                    "Stamp Duty ₹50L urban",
+                                                    "Convert 2 kanal 5 marla"
+                                                ).forEach { prompt ->
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (isDark) Color(0xFF102747) else Color.White.copy(alpha = 0.85f),
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (isDark) Color(0xFF244670) else Color(0xFFC0E2F8)
+                                                        ),
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .clickable { sendPrompt(prompt) }
+                                                    ) {
+                                                        Text(
+                                                            text = prompt,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = primaryInk,
+                                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                                        )
                                                     }
                                                 }
                                             }
@@ -1324,44 +1519,49 @@ fun AiAssistantScreen(
                                                     modifier = Modifier.size(19.dp)
                                                 )
                                             }
-
-                                            val sendInteraction = remember { MutableInteractionSource() }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(42.dp)
-                                                    .pressScale(sendInteraction, 0.9f)
-                                                    .alpha(if (canSend) 1f else 0.52f)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        Brush.linearGradient(
-                                                            colors = listOf(
-                                                                SoftBlueTokens.AccentBright,
-                                                                SoftBlueTokens.AccentDeep
-                                                            )
-                                                        )
-                                                    )
-                                                    .clickable(
-                                                        enabled = canSend,
-                                                        interactionSource = sendInteraction,
-                                                        indication = null,
-                                                        role = Role.Button,
-                                                        onClick = { sendPrompt() }
-                                                    )
-                                                    .testTag("ai_chat_composer_send"),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                                    contentDescription = "Send",
-                                                    tint = Color.White,
-                                                    modifier = Modifier
-                                                        .size(20.dp)
-                                                        .graphicsLayer {
-                                                            translationX = sendGlide.value
-                                                        }
-                                                )
-                                            }
                                         }
+                                    }
+
+                                    // Separate circular royal-blue paper-plane Send button matching screenshot
+                                    val sendInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .pressScale(sendInteraction, 0.9f)
+                                            .shadow(
+                                                elevation = if (isDark) 0.dp else 5.dp,
+                                                shape = CircleShape
+                                            )
+                                            .alpha(if (canSend) 1f else 0.78f)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color(0xFF1895F6),
+                                                        Color(0xFF0068D8)
+                                                    )
+                                                )
+                                            )
+                                            .clickable(
+                                                enabled = canSend,
+                                                interactionSource = sendInteraction,
+                                                indication = null,
+                                                role = Role.Button,
+                                                onClick = { sendPrompt() }
+                                            )
+                                            .testTag("ai_chat_composer_send"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .size(21.dp)
+                                                .graphicsLayer {
+                                                    translationX = sendGlide.value
+                                                }
+                                        )
                                     }
                                 }
                             }
@@ -1503,6 +1703,46 @@ fun AiAssistantScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            item(key = "tools_memory_shortcut") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = cardBg,
+                                    border = BorderStroke(1.dp, cardBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Filled.Security, contentDescription = null, tint = accentInk, modifier = Modifier.size(18.dp))
+                                            Column {
+                                                Text(
+                                                    text = if (isHindi) "ऑप्ट-इन मेमोरी" else "Opt-in Memory",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.5.sp,
+                                                    color = primaryInk
+                                                )
+                                                Text(
+                                                    text = "${memoryNotes.size} saved • ${if (memoryEnabled) "On" else "Off"}",
+                                                    fontSize = 10.5.sp,
+                                                    color = mutedInk
+                                                )
+                                            }
+                                        }
+                                        OutlinedButton(onClick = { subTab = AiSubTab.MEMORY }) {
+                                            Text(if (isHindi) "प्रबंधित करें" else "Manage", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
                             item {
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1551,6 +1791,131 @@ fun AiAssistantScreen(
                                         }
                                         Text(tool.description, fontSize = 11.5.sp, color = bodyInk)
                                         Text(tool.name, fontSize = 10.sp, color = mutedInk)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AiSubTab.ACTIVITY -> {
+                        val activeRecords = remember(recentRecords) {
+                            recentRecords.filter { it.trashedAtMillis == null }
+                        }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (activeRecords.isEmpty()) {
+                                item(key = "activity_empty") {
+                                    Surface(
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = cardBg,
+                                        border = BorderStroke(1.dp, cardBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.History,
+                                                contentDescription = null,
+                                                tint = accentInk,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                            Text(
+                                                text = if (isHindi) "अभी कोई सहेजा गया रिकॉर्ड नहीं" else "No recent saved activity yet",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 14.sp,
+                                                color = primaryInk
+                                            )
+                                            Text(
+                                                text = if (isHindi) {
+                                                    "स्मार्ट फ़ेच से आधिकारिक नकल सहेजने के बाद वह यहाँ दिखाई देगी।"
+                                                } else {
+                                                    "Official Nakal PDFs you save from Smart Fetch will appear here."
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = mutedInk
+                                            )
+                                            Button(
+                                                onClick = onOpenSmartFetchNakal,
+                                                colors = ButtonDefaults.buttonColors(containerColor = SoftBlueTokens.AccentDeep)
+                                            ) {
+                                                Text(if (isHindi) "स्मार्ट फ़ेच खोलें" else "Open Smart Fetch", color = Color.White, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                items(activeRecords.take(25), key = { it.id }) { rec ->
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = cardBg,
+                                        border = BorderStroke(1.dp, cardBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable { onOpenRecord(rec) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = SoftBlueTokens.SuccessCircle,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = rec.title.ifBlank { "${rec.recordType} Record" },
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = primaryInk,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val meta = listOfNotNull(
+                                                    rec.village.takeIf { it.isNotBlank() }?.let { "Village: $it" },
+                                                    formatActivityDate(rec.savedAtMillis).takeIf { it.isNotBlank() }
+                                                ).joinToString(" • ")
+                                                Text(
+                                                    text = meta.ifBlank { rec.recordType },
+                                                    fontSize = 11.sp,
+                                                    color = mutedInk,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isDark) Color(0xFF14355E) else SoftBlueTokens.DocCircleBg
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Description,
+                                                    contentDescription = "Open PDF",
+                                                    tint = accentInk,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1768,6 +2133,151 @@ fun AiAssistantScreen(
                 }
             }
         }
+
+        // Chat History Modal Dialog (saved AI conversations, distinct from Recent Activity)
+        if (showHistoryModal) {
+            Dialog(onDismissRequest = { showHistoryModal = false }) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (isDark) Color(0xFF0D2140) else Color.White,
+                    border = BorderStroke(1.dp, cardBorder),
+                    shadowElevation = 18.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = null,
+                                    tint = accentInk,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (isHindi) "चैट इतिहास" else "Chat History",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = primaryInk
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(onClick = { startNewChatSession() }) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text(if (isHindi) "नई चैट" else "New Chat", fontSize = 11.sp)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showHistoryModal = false },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = mutedInk, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = if (isDark) SoftBlueTokens.DarkCardBorder else SoftBlueTokens.DividerIce)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (chatSessions.isEmpty()) {
+                                Text(
+                                    text = if (isHindi) {
+                                        "अभी कोई सहेजी गई बातचीत नहीं है। चैट में प्रश्न पूछें।"
+                                    } else {
+                                        "No saved conversations yet. Send a message in Chat to start."
+                                    },
+                                    fontSize = 12.5.sp,
+                                    color = mutedInk
+                                )
+                            } else {
+                                chatSessions.forEach { sess ->
+                                    val isCurrent = sess.id == activeSessionId
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isCurrent) {
+                                            if (isDark) Color(0xFF173A64) else Color(0xFFE5F4FE)
+                                        } else {
+                                            if (isDark) Color(0xFF102747) else Color(0xFFF5FAFF)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isCurrent) accentInk.copy(alpha = 0.55f) else cardBorder
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { resumeChatSession(sess) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = sess.title,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = primaryInk,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${sess.messages.size} messages • ${formatChatTime(sess.updatedAtMillis)}",
+                                                    fontSize = 10.5.sp,
+                                                    color = mutedInk
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        chatSessions.remove(sess)
+                                                        if (sess.id == activeSessionId) {
+                                                            messages.clear()
+                                                            activeSessionId = "sess_${System.currentTimeMillis()}"
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.DeleteOutline,
+                                                    contentDescription = "Delete conversation",
+                                                    tint = mutedInk,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1776,12 +2286,6 @@ private fun UserChatBubble(
     msg: AiChatMessage,
     isDark: Boolean
 ) {
-    val shape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 6.dp,
-        bottomEnd = 20.dp,
-        bottomStart = 20.dp
-    )
     var visible by remember(msg.id) { mutableStateOf(false) }
     LaunchedEffect(msg.id) { visible = true }
 
@@ -1789,75 +2293,87 @@ private fun UserChatBubble(
         visible = visible,
         enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 }
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.CenterEnd
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("chat_user_bubble"),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Surface(
-                shape = shape,
-                color = if (isDark) SoftBlueTokens.DarkUserBubbleBg else SoftBlueTokens.UserBubbleBg,
-                border = BorderStroke(
-                    1.dp,
-                    if (isDark) SoftBlueTokens.DarkUserBubbleBorder else SoftBlueTokens.UserBubbleBorder
-                ),
-                shadowElevation = if (isDark) 0.dp else 2.dp,
-                modifier = Modifier
-                    .widthIn(max = 310.dp)
-                    .testTag("chat_user_bubble")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = msg.text,
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isDark) Color.White else SoftBlueTokens.Navy,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isDark) SoftBlueTokens.DarkAccentLight.copy(alpha = 0.2f)
-                                    else SoftBlueTokens.Accent.copy(alpha = 0.14f)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Person,
-                                contentDescription = null,
-                                tint = if (isDark) SoftBlueTokens.DarkAccentLight else SoftBlueTokens.Accent,
-                                modifier = Modifier.size(14.dp)
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 265.dp)
+                        .shadow(elevation = if (isDark) 0.dp else 4.dp, shape = CircleShape)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    SoftBlueTokens.UserPillStart,
+                                    SoftBlueTokens.UserPillEnd
+                                )
                             )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = formatChatTime(msg.createdAtMillis),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isDark) Color(0xFFA9C9E8) else Color(0xFF476F8B)
                         )
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = msg.text,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isDark) Color(0xFF1A4B7A) else Color(0xFFE3F2FD)
+                        )
+                        .border(2.dp, Color.White.copy(alpha = if (isDark) 0.25f else 0.9f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF1895F6), Color(0xFF0068D8))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "Sent",
-                            tint = if (isDark) SoftBlueTokens.DarkAccentLight else SoftBlueTokens.Accent,
-                            modifier = Modifier.size(13.dp)
+                            imageVector = Icons.Filled.Person,
+                            contentDescription = "User",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
+            }
+            Row(
+                modifier = Modifier.padding(end = 46.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = formatChatTime(msg.createdAtMillis),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isDark) Color(0xFFA9C9E8) else Color(0xFF476F8B)
+                )
+                Icon(
+                    imageVector = Icons.Filled.DoneAll,
+                    contentDescription = "Delivered",
+                    tint = if (isDark) SoftBlueTokens.DarkAccentLight else SoftBlueTokens.UserPillStart,
+                    modifier = Modifier.size(14.dp)
+                )
             }
         }
     }
@@ -1877,6 +2393,7 @@ private fun AssistantChatCard(
     onDenyTool: (PendingToolCall) -> Unit
 ) {
     val structuredRows = remember(msg.id, msg.toolResults) { extractStructuredRows(msg) }
+    val isRichCard = structuredRows.isNotEmpty() || msg.pendingToolCalls.isNotEmpty() || msg.errorCode != null
     var visible by remember(msg.id) { mutableStateOf(false) }
     LaunchedEffect(msg.id) { visible = true }
 
@@ -1888,6 +2405,92 @@ private fun AssistantChatCard(
         visible = visible,
         enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 5 }
     ) {
+        if (!isRichCard) {
+            // Airy pale-blue pill bubble with timestamp beside bottom-right (matches screenshot)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("chat_assistant_card"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AiRobotAvatar(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onRobotTap
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .widthIn(max = 270.dp)
+                            .clip(
+                                RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomEnd = 18.dp,
+                                    bottomStart = 6.dp
+                                )
+                            )
+                            .background(
+                                if (isDark) SoftBlueTokens.DarkAssistantBubbleBg
+                                else SoftBlueTokens.AssistantBubbleBg
+                            )
+                            .clickable(onClick = onViewDetails)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = msg.text,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = primaryInk
+                        )
+                    }
+                    Text(
+                        text = formatChatTime(msg.createdAtMillis),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isDark) SoftBlueTokens.DarkMutedInk else SoftBlueTokens.SubtleInk,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.padding(start = 46.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CardActionPill(
+                        icon = if (isCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                        label = if (isCopied) (if (isHindi) "कॉपी हुआ" else "Copied") else (if (isHindi) "कॉपी" else "Copy"),
+                        isDark = isDark,
+                        highlighted = isCopied,
+                        onClick = onCopy
+                    )
+                    CardActionPill(
+                        icon = Icons.Filled.Download,
+                        label = "PDF",
+                        isDark = isDark,
+                        onClick = onDownloadPdf
+                    )
+                    CardActionPill(
+                        icon = Icons.Filled.Search,
+                        label = if (isHindi) "विवरण" else "Details",
+                        isDark = isDark,
+                        onClick = onViewDetails
+                    )
+                }
+            }
+            return@AnimatedVisibility
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1898,7 +2501,7 @@ private fun AssistantChatCard(
             AiRobotAvatar(
                 modifier = Modifier
                     .padding(top = 2.dp)
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

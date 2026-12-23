@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   Bot,
   Building2,
   Calculator,
   Calendar,
   Check,
+  CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Copy,
   Download,
@@ -18,16 +20,16 @@ import {
   Home,
   Info,
   MapPin,
+  MessageSquareText,
   Mic,
   MicOff,
   Paperclip,
   PieChart,
   Plus,
-  RefreshCw,
   Ruler,
   Search,
+  Send,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Trash2,
   User,
@@ -36,7 +38,11 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { AiRobotAvatar, SoftBlueBackgroundCurve } from '../components/JamabandiHomeArtwork.tsx';
+import {
+  AiRobotAvatar,
+  GoogleGMark,
+  SoftBlueBackgroundCurve,
+} from '../components/JamabandiHomeArtwork.tsx';
 import { downloadDataUrlAsPdf, generatePdfDataUrlFromTables } from '../utils/storage.ts';
 import type {
   AiAppContextSnapshot,
@@ -67,7 +73,7 @@ import {
 } from '../utils/nakalIntelligence.ts';
 import { executeJamabandiTool, type AiExecutorRuntime } from '../utils/aiExecutor.ts';
 
-type AiSubTab = 'chat' | 'nakal' | 'tools' | 'memory';
+type AiSubTab = 'chat' | 'nakal' | 'tools' | 'activity' | 'memory';
 
 let localMsgCounter = 1;
 function makeChatMessage(
@@ -142,7 +148,7 @@ function sanitizeSelectedModel(raw: unknown): AiModelId {
 }
 
 const QUICK_PROMPTS = [
-  'Estimate stamp duty for ₹50,00,000 urban female buyer',
+  'Estimate stamp duty for ₹50L urban female buyer',
   'Convert 2 kanal 5 marla to sq yd and sq m',
   'Calculate 3/1581 share of 12 kanal land',
   'Explain Khewat, Khatauni, and Khasra simply',
@@ -405,6 +411,8 @@ export function AiAssistantScreen({
   });
   const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0]?.id ?? '');
   const [showSessions, setShowSessions] = useState(false);
+  const [showModelMenu, setShowModelMenu] = useState(false);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [draftInput, setDraftInput] = useState('');
   const [attachments, setAttachments] = useState<AiAttachment[]>([]);
@@ -424,6 +432,33 @@ export function AiAssistantScreen({
   const robotTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
   const celebrateTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!showModelMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setShowModelMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowModelMenu(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showModelMenu]);
+
+  useEffect(() => {
+    if (!showSessions) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSessions(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [showSessions]);
 
   // Tools filter
   const [toolFilter, setToolFilter] = useState<'all' | AiToolCategory>('all');
@@ -1205,49 +1240,80 @@ export function AiAssistantScreen({
         ? 'अनुपलब्ध'
         : 'Offline';
 
+  const isChatView = subTab === 'chat';
+  const availableModels = status?.availableModels?.length ? status.availableModels : DEFAULT_MODELS;
+  const activeModelObj =
+    availableModels.find((m) => m.id === selectedModel) ?? availableModels[0];
+  const recentActiveRecords = useMemo(
+    () => vaultRecords.filter((rec) => rec.trashedAtMillis == null),
+    [vaultRecords],
+  );
+  const formatActivityTime = (millis: number): string => {
+    try {
+      return new Date(millis).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '';
+    }
+  };
+
   return (
-    <div className="relative min-h-[calc(100dvh-64px)] overflow-x-clip bg-gradient-to-b from-[#D7F0FD] via-[#E5F6FE] to-[#DCF2FD] pb-[154px] dark:from-[#06152B] dark:via-[#081D3A] dark:to-[#071831] lg:pb-[98px]">
+    <div
+      className={`relative bg-gradient-to-b from-[#D7F0FD] via-[#E5F6FE] to-[#DCF2FD] dark:from-[#06152B] dark:via-[#081D3A] dark:to-[#071831] ${
+        isChatView
+          ? 'flex h-[calc(100dvh-64px)] flex-col overflow-hidden pb-[74px] lg:pb-2.5'
+          : 'min-h-[calc(100dvh-64px)] overflow-x-clip pb-[96px] lg:pb-8'
+      }`}
+    >
       <SoftBlueBackgroundCurve />
 
       <div
-        className={`relative z-10 mx-auto w-full px-3 pt-3 sm:px-4 ${
-          subTab === 'chat' ? 'max-w-xl' : 'max-w-5xl'
+        className={`relative z-10 mx-auto w-full px-3 pt-2.5 sm:px-4 ${
+          isChatView ? 'flex min-h-0 max-w-xl flex-1 flex-col' : 'max-w-5xl'
         }`}
       >
-      {/* Top Soft Blue AI Identity Card (matches Home reference) */}
-      <div className="animate-card-enter relative mb-2.5 overflow-hidden rounded-[24px] border border-[#C6E4F5] bg-white/95 px-3 py-2.5 shadow-[0_6px_22px_rgba(14,82,135,0.08)] backdrop-blur-sm dark:border-[#1E3B63] dark:bg-[#0D2140]/95 sm:px-3.5 sm:py-3">
-        {namasteGlowId > 0 && (
-          <div
-            key={namasteGlowId}
-            aria-hidden="true"
-            className="animate-namaste-glow pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-transparent via-[#52EEFF]/35 to-transparent"
-          />
-        )}
-        <div className="relative z-10 flex items-center gap-2.5 sm:gap-3.5">
-          <button
-            type="button"
-            data-testid="ai-robot-avatar-btn"
-            aria-label={isHindi ? 'जमाबंदी AI रोबोट' : 'Jamabandi AI Robot'}
-            onClick={handleRobotTap}
-            className="btn-press shrink-0 rounded-full focus:outline-none"
-          >
-            <AiRobotAvatar
-              className="h-[66px] w-[66px] sm:h-[78px] sm:w-[78px]"
-              celebrate={robotCelebrate}
+        {/* 1. Jamabandi AI Assistant Identity Card */}
+        <div className="animate-card-enter relative mb-2 shrink-0 overflow-hidden rounded-[22px] border border-[#C6E4F5] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(14,82,135,0.08)] backdrop-blur-sm dark:border-[#1E3B63] dark:bg-[#0D2140]/95 sm:px-3.5 sm:py-2.5">
+          {namasteGlowId > 0 && (
+            <div
+              key={namasteGlowId}
+              aria-hidden="true"
+              className="animate-namaste-glow pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-transparent via-[#52EEFF]/35 to-transparent"
             />
-          </button>
+          )}
+          <div className="relative z-10 flex items-center gap-2.5 sm:gap-3.5">
+            <button
+              type="button"
+              data-testid="ai-robot-avatar-btn"
+              aria-label={isHindi ? 'जमाबंदी AI रोबोट' : 'Jamabandi AI Robot'}
+              onClick={handleRobotTap}
+              className="btn-press shrink-0 rounded-full focus:outline-none"
+            >
+              <AiRobotAvatar
+                className="h-[60px] w-[60px] sm:h-[70px] sm:w-[70px]"
+                celebrate={robotCelebrate}
+              />
+            </button>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-1.5">
-              <h1 className="font-display whitespace-nowrap text-[14.5px] font-bold leading-tight tracking-[-0.02em] text-[#003C71] dark:text-white sm:text-[18px] sm:tracking-[-0.01em]">
-                {isHindi ? 'जमाबंदी AI सहायक' : 'Jamabandi AI Assistant'}
-              </h1>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <h1 className="font-display whitespace-nowrap text-[14.5px] font-bold leading-tight tracking-[-0.02em] text-[#003C71] dark:text-white sm:text-[17.5px] sm:tracking-[-0.01em]">
+                  {isHindi ? 'जमाबंदी AI सहायक' : 'Jamabandi AI Assistant'}
+                </h1>
 
-              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   data-testid="ai-status-badge"
-                  onClick={() => setSonarBurstId((id) => id + 1)}
+                  title={isHindi ? 'स्थिति जांचने के लिए टैप करें' : 'Tap to refresh status'}
+                  onClick={() => {
+                    setSonarBurstId((id) => id + 1);
+                    void fetchStatus();
+                  }}
                   className={`relative inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold sm:gap-1.5 sm:px-2.5 sm:text-[11px] ${
                     aiStatusState === 'online'
                       ? 'border-[#BCEBD0] bg-[#D9F8E5] text-[#0E8F47]'
@@ -1283,501 +1349,510 @@ export function AiAssistantScreen({
                   </span>
                   {aiStatusLabel}
                 </button>
-
-                <button
-                  type="button"
-                  aria-label="Refresh AI status"
-                  title="Refresh AI status"
-                  onClick={() => void fetchStatus()}
-                  className="btn-press flex h-6 w-6 items-center justify-center rounded-full border border-[#D4EAFB] bg-[#F2FAFF] text-[#007CE0] hover:bg-[#E1F3FE] dark:border-[#244670] dark:bg-[#102747] dark:text-[#55BEFF]"
-                >
-                  <RefreshCw className={`h-3 w-3 ${isCheckingStatus ? 'animate-spin' : ''}`} aria-hidden="true" />
-                </button>
               </div>
-            </div>
 
-            <p className="mt-0.5 text-[12px] font-medium leading-[1.32] text-[#0A4675] dark:text-[#BDD7F2] sm:text-[13px]">
-              {isHindi
-                ? 'हिंदी, अंग्रेज़ी या हिंग्लिश में अपने भूमि रिकॉर्ड के बारे में पूछें'
-                : 'Ask anything about your land records in Hindi, English or Hinglish'}
-            </p>
+              <p className="mt-0.5 text-[11.5px] font-medium leading-[1.3] text-[#0A4675] dark:text-[#BDD7F2] sm:text-[13px]">
+                {isHindi
+                  ? 'हिंदी, अंग्रेज़ी या हिंग्लिश में अपने भूमि रिकॉर्ड के बारे में पूछें'
+                  : 'Ask anything about your land records in Hindi, English or Hinglish'}
+              </p>
+            </div>
           </div>
+
+          {statusError && (
+            <p className="mt-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[10.5px] text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+              Unable to reach AI status: {statusError}
+            </p>
+          )}
+          {!status?.available && !statusError && status?.note && (
+            <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10.5px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+              {status.note}
+            </p>
+          )}
         </div>
 
-        {statusError && (
-          <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
-            Unable to reach `/api/ai/status`: {statusError}
-          </p>
-        )}
-        {!status?.available && !statusError && status?.note && (
-          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-            {status.note}
-          </p>
-        )}
-      </div>
-
-      {/* Compact Soft Blue Sub-Navigation Pills */}
-      <div className="no-scrollbar mb-2.5 flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
-        {(
-          [
-            { id: 'chat', label: isHindi ? 'चैट' : 'Chat', icon: Bot },
-            { id: 'nakal', label: isHindi ? 'नकल इंटेलिजेंस' : 'Nakal Intelligence', icon: FileSearch },
-            { id: 'tools', label: `${isHindi ? 'AI टूल्स' : 'AI Tools'} (${JAMABANDI_TOOL_REGISTRY.length})`, icon: Wrench },
-            { id: 'memory', label: isHindi ? 'मेमोरी' : 'Memory', icon: ShieldCheck },
-          ] as Array<{ id: AiSubTab; label: string; icon: typeof Bot }>
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = subTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              data-testid={`ai-subtab-${tab.id}`}
-              onClick={() => setSubTab(tab.id)}
-              className={`btn-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11.5px] font-semibold shadow-sm ${
-                active
-                  ? 'border-[#007CE0] bg-gradient-to-r from-[#0B6CD4] to-[#007CE0] text-white'
-                  : 'border-[#C6E4F5] bg-white/90 text-[#0A4675] hover:border-[#8AD1F6] hover:bg-white dark:border-[#1E3B63] dark:bg-[#0D2140]/90 dark:text-[#CBE6FF]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* -------------------- CHAT TAB (Exact Soft Blue Reference UI) -------------------- */}
-      {subTab === 'chat' && (
-        <div className="space-y-3">
-          {/* Compact Soft Blue Model / Persona / Sessions Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-[#C6E4F5] bg-white/85 px-2.5 py-2 shadow-[0_3px_12px_rgba(14,82,135,0.05)] backdrop-blur-sm dark:border-[#1E3B63] dark:bg-[#0D2140]/85">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div
-                className="inline-flex rounded-full border border-[#CBE6F7] bg-[#EFF8FE] p-0.5 dark:border-[#244670] dark:bg-[#0A1D38]"
-                role="radiogroup"
-                aria-label="Gemini model"
-              >
-                {(status?.availableModels?.length ? status.availableModels : DEFAULT_MODELS).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selectedModel === m.id}
-                    data-testid={`ai-model-${m.id}`}
-                    title={m.description}
-                    onClick={() => setSelectedModel(m.id)}
-                    className={`btn-press whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-semibold ${
-                      selectedModel === m.id
-                        ? 'bg-[#007CE0] text-white shadow-sm'
-                        : 'text-[#316083] hover:text-[#003C71] dark:text-[#A9C6E4] dark:hover:text-white'
-                    }`}
-                  >
-                    {m.id === 'gemini-3.5-flash-lite' ? 'Flash Lite' : 'Helium'}
-                  </button>
-                ))}
-              </div>
-
-              <label className="inline-flex items-center">
-                <span className="sr-only">Assistant persona</span>
-                <select
-                  aria-label="Assistant persona"
-                  value={persona}
-                  onChange={(e) => setPersona(e.target.value as typeof persona)}
-                  className="rounded-full border border-[#CBE6F7] bg-[#EFF8FE] px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] focus:border-[#007CE0] focus:outline-none dark:border-[#244670] dark:bg-[#0A1D38] dark:text-white"
-                >
-                  {PERSONAS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="flex items-center gap-1">
+        {/* 2. Compact 4-Pill Feature Tab Row: Chat | Nakal | AI Tools | Recent Activity */}
+        <div
+          role="tablist"
+          aria-label={isHindi ? 'सहायक अनुभाग' : 'Assistant sections'}
+          className="mb-2 flex shrink-0 items-center justify-between gap-1 sm:gap-2"
+        >
+          {(
+            [
+              { id: 'chat', label: isHindi ? 'चैट' : 'Chat', icon: MessageSquareText },
+              { id: 'nakal', label: isHindi ? 'नकल' : 'Nakal', icon: FileText },
+              { id: 'tools', label: isHindi ? 'AI टूल्स' : 'AI Tools', icon: Wrench },
+              { id: 'activity', label: isHindi ? 'गतिविधि' : 'Recent Activity', icon: History },
+            ] as Array<{ id: AiSubTab; label: string; icon: typeof Bot }>
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
               <button
+                key={tab.id}
                 type="button"
-                aria-expanded={showSessions}
-                onClick={() => setShowSessions((v) => !v)}
-                className={`btn-press inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold ${
-                  showSessions
-                    ? 'border-[#007CE0] bg-[#007CE0] text-white'
-                    : 'border-[#CBE6F7] bg-[#EFF8FE] text-[#003C71] hover:border-[#8AD1F6] dark:border-[#244670] dark:bg-[#0A1D38] dark:text-[#CBE6FF]'
+                role="tab"
+                aria-selected={active}
+                data-testid={`ai-subtab-${tab.id}`}
+                onClick={() => {
+                  setShowModelMenu(false);
+                  setSubTab(tab.id);
+                }}
+                className={`btn-press inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1.5 text-[10.5px] font-bold shadow-[0_2px_8px_rgba(14,82,135,0.08)] transition-all sm:flex-1 sm:gap-1.5 sm:px-3.5 sm:text-[12px] ${
+                  active
+                    ? 'border-[#0070E0] bg-gradient-to-r from-[#1895F6] to-[#0068D8] text-white shadow-[0_4px_12px_rgba(0,104,216,0.3)]'
+                    : 'border-[#C6E4F5] bg-white/95 text-[#003C71] hover:border-[#8AD1F6] hover:bg-white dark:border-[#1E3B63] dark:bg-[#0D2140]/95 dark:text-[#CBE6FF]'
                 }`}
               >
-                <History className="h-3 w-3" aria-hidden="true" />
-                <span>{sessions.length}</span>
+                <Icon
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    active ? 'text-white' : 'text-[#007CE0] dark:text-[#55BEFF]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{tab.label}</span>
               </button>
+            );
+          })}
+        </div>
+
+        {/* -------------------- CHAT TAB (Exact Open Airy Soft Blue Screenshot UI) -------------------- */}
+        {isChatView && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* 3. Utility Row: Left Compact Gemini Pill Dropdown | Right Chat History > */}
+            <div className="relative z-20 mb-2 flex shrink-0 items-center justify-between gap-2 px-0.5">
+              <div ref={modelMenuRef} className="relative">
+                <button
+                  type="button"
+                  data-testid="ai-model-dropdown-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={showModelMenu}
+                  onClick={() => setShowModelMenu((v) => !v)}
+                  className="btn-press inline-flex items-center gap-1.5 rounded-full border border-[#CBE6F7] bg-white/95 px-3 py-1.5 text-[12.5px] font-bold text-[#003C71] shadow-[0_3px_10px_rgba(14,82,135,0.08)] hover:border-[#8AD1F6] dark:border-[#244670] dark:bg-[#0D2140]/95 dark:text-white"
+                >
+                  <GoogleGMark className="h-[17px] w-[17px]" />
+                  <span>Gemini</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[#003C71] transition-transform dark:text-[#A9C6E4] ${
+                      showModelMenu ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {showModelMenu && (
+                  <div
+                    role="menu"
+                    aria-label={isHindi ? 'Gemini मॉडल चुनें' : 'Select Gemini model'}
+                    data-testid="ai-model-menu"
+                    className="animate-modal-in absolute left-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-2xl border border-[#C6E4F5] bg-white/98 p-1.5 shadow-[0_12px_32px_rgba(14,82,135,0.18)] backdrop-blur-md dark:border-[#1E3B63] dark:bg-[#0D2140]"
+                  >
+                    <p className="px-2.5 pb-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#54758A] dark:text-[#8FB0CE]">
+                      {isHindi ? 'मॉडल' : 'Supported Models'}
+                    </p>
+                    {availableModels.map((m) => {
+                      const active = selectedModel === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          data-testid={`ai-model-${m.id}`}
+                          onClick={() => {
+                            setSelectedModel(m.id);
+                            setShowModelMenu(false);
+                          }}
+                          className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                            active
+                              ? 'bg-[#E5F4FE] text-[#003C71] dark:bg-[#17355B] dark:text-white'
+                              : 'text-[#0A4675] hover:bg-[#F3FAFF] dark:text-[#CBE6FF] dark:hover:bg-white/5'
+                          }`}
+                        >
+                          <GoogleGMark className="mt-0.5 h-4 w-4" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12px] font-bold">{m.label}</span>
+                            <span className="block truncate text-[10.5px] text-[#54758A] dark:text-[#8FB0CE]">
+                              {m.description}
+                            </span>
+                          </span>
+                          {active && (
+                            <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <div className="mt-1 border-t border-[#E4F1FA] pt-1.5 px-2.5 pb-1 dark:border-[#1E3B63]">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-[#54758A] dark:text-[#8FB0CE]">
+                        {isHindi ? 'असिस्टेंट शैली' : 'Persona'}
+                      </label>
+                      <select
+                        aria-label="Assistant persona"
+                        value={persona}
+                        onChange={(e) => setPersona(e.target.value as typeof persona)}
+                        className="mt-1 w-full rounded-lg border border-[#CBE6F7] bg-[#F4FAFF] px-2 py-1 text-[11px] font-semibold text-[#003C71] focus:border-[#007CE0] focus:outline-none dark:border-[#244670] dark:bg-[#0A1D38] dark:text-white"
+                      >
+                        {PERSONAS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 truncate text-[10px] text-[#54758A] dark:text-[#8FB0CE]">
+                        {activeModelObj?.label} • {isHindi ? 'चैट सुरक्षित रहेगी' : 'Context preserved'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
-                title="New conversation"
-                aria-label="New conversation"
+                data-testid="ai-chat-history-btn"
                 onClick={() => {
-                  const next = createEmptySession(persona);
-                  setSessions((prev) => [next, ...prev]);
-                  setActiveSessionId(next.id);
+                  setShowModelMenu(false);
+                  setShowSessions(true);
                 }}
-                className="btn-press inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#8AD1F6] bg-[#D9F1FE] text-[#007CE0] hover:bg-[#C6E9FD] dark:border-[#2B5889] dark:bg-[#17355B] dark:text-[#55BEFF]"
+                className="btn-press inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12.5px] font-bold text-[#005BB5] transition-colors hover:bg-white/60 dark:text-[#66C4FF] dark:hover:bg-white/10"
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                title="Export current chat"
-                aria-label="Export current chat"
-                onClick={exportSessionJson}
-                className="btn-press inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#CBE6F7] bg-[#EFF8FE] text-[#316083] hover:text-[#007CE0] dark:border-[#244670] dark:bg-[#0A1D38] dark:text-[#A9C6E4]"
-              >
-                <Download className="h-3 w-3" aria-hidden="true" />
+                <History className="h-[17px] w-[17px] text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                <span>{isHindi ? 'चैट इतिहास' : 'Chat History'}</span>
+                <ChevronRight className="h-4 w-4 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
               </button>
             </div>
-          </div>
 
-          {/* Collapsible Sessions Drawer */}
-          {showSessions && (
-            <div className="animate-card-enter rounded-[20px] border border-[#C6E4F5] bg-white/95 p-3 shadow-[0_6px_20px_rgba(14,82,135,0.08)] dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
-              <div className="grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                {sessions.map((s) => (
-                  <div
-                    key={s.id}
-                    className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-xs ${
-                      s.id === activeSession?.id
-                        ? 'border-[#8AD1F6] bg-[#E3F3FD] font-semibold text-[#003C71] dark:border-[#2B5889] dark:bg-[#17355B] dark:text-white'
-                        : 'border-[#DCEEF9] bg-[#F6FBFF] text-[#316083] hover:bg-[#EAF6FE] dark:border-[#1E3B63] dark:bg-[#102747] dark:text-[#A9C6E4]'
-                    }`}
-                  >
+            {/* 4. Open Airy Soft Blue Conversation Area (no heavy outer box!) */}
+            <section
+              aria-label={isHindi ? 'AI बातचीत' : 'AI conversation'}
+              data-testid="chat-message-stream"
+              className="no-scrollbar min-h-0 flex-1 space-y-3.5 overflow-y-auto px-0.5 py-2"
+            >
+              {/* Fresh-chat friendly greeting bubble when no messages exist yet */}
+              {(!activeSession || activeSession.messages.length === 0) && (
+                <div className="space-y-3">
+                  <div className="animate-msg-ai flex items-end gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveSessionId(s.id);
-                        setShowSessions(false);
-                      }}
-                      className="min-w-0 flex-1 truncate text-left"
+                      aria-label="Jamabandi AI Avatar"
+                      onClick={handleRobotTap}
+                      className="btn-press shrink-0 rounded-full focus:outline-none"
                     >
-                      {s.title}
+                      <AiRobotAvatar className="h-10 w-10" />
                     </button>
-                    {sessions.length > 1 && (
+                    <div className="max-w-[74%] rounded-[18px] rounded-tl-[6px] bg-[#CBE6FB] px-3.5 py-2.5 text-[13.5px] font-medium leading-snug text-[#003C71] shadow-[0_2px_8px_rgba(14,82,135,0.06)] dark:bg-[#15365E] dark:text-white">
+                      {isHindi
+                        ? 'नमस्ते! 👋\nआज मैं आपकी क्या मदद कर सकता हूँ?'
+                        : 'Hello! 👋\nHow can I help you today?'}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pl-12">
+                    {QUICK_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => void handleSendMessage(prompt)}
+                        className="btn-press rounded-full border border-[#BFE2F6] bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-[#003C71] shadow-sm hover:border-[#6CC4F2] hover:bg-white dark:border-[#244670] dark:bg-[#112A4A] dark:text-[#DCEEFF]"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeSession?.messages.map((msg) => {
+                if (msg.role === 'user') {
+                  return (
+                    <div
+                      key={msg.id}
+                      data-testid="chat-user-bubble"
+                      className="animate-msg-user flex flex-col items-end"
+                    >
+                      <div className="flex max-w-[92%] items-center justify-end gap-2">
+                        <div className="rounded-full bg-gradient-to-r from-[#0074E0] to-[#0064D0] px-4 py-2.5 text-white shadow-[0_4px_14px_rgba(0,100,208,0.28)]">
+                          <p className="whitespace-pre-wrap text-[13px] font-semibold leading-snug sm:text-[13.5px]">
+                            {msg.text}
+                          </p>
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {msg.attachments.map((att) => (
+                                <span
+                                  key={att.id}
+                                  className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-medium text-white"
+                                >
+                                  <Paperclip className="h-2.5 w-2.5" aria-hidden="true" />
+                                  {att.name} ({formatBytes(att.sizeBytes)})
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-white/80 bg-[#1B92F5] text-white shadow-[0_3px_10px_rgba(0,116,224,0.26)]"
+                        >
+                          <User className="h-4.5 w-4.5 fill-current" />
+                        </span>
+                      </div>
+                      <div className="mr-10 mt-1 flex items-center gap-1 text-[10.5px] font-medium text-[#3C6687] dark:text-[#A9C9E8]">
+                        <span>{formatChatTimestamp(msg.createdAtMillis)}</span>
+                        <CheckCheck className="h-3.5 w-3.5 text-[#007CE0] dark:text-[#55BEFF]" aria-label="Sent" />
+                      </div>
+                    </div>
+                  );
+                }
+
+                const structuredRows = extractStructuredRows(msg);
+                const noteText = getCardNoteText(msg, isHindi);
+                const isCopied = copiedMsgId === msg.id;
+                const isRichReply =
+                  Boolean(msg.error) ||
+                  structuredRows.length > 0 ||
+                  Boolean(msg.pendingToolCalls?.length) ||
+                  Boolean(msg.toolResults?.length);
+
+                if (!isRichReply) {
+                  return (
+                    <div
+                      key={msg.id}
+                      data-testid="chat-assistant-card"
+                      className="animate-msg-ai flex items-end gap-2"
+                    >
                       <button
                         type="button"
-                        aria-label={`Delete ${s.title}`}
-                        onClick={() => {
-                          setSessions((prev) => prev.filter((item) => item.id !== s.id));
-                          if (activeSessionId === s.id) {
-                            const fallback = sessions.find((item) => item.id !== s.id);
-                            if (fallback) setActiveSessionId(fallback.id);
-                          }
-                        }}
-                        className="ml-1.5 text-[#54758A] hover:text-red-500"
+                        aria-label="Jamabandi AI Avatar"
+                        onClick={handleRobotTap}
+                        className="btn-press shrink-0 rounded-full focus:outline-none"
                       >
-                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        <AiRobotAvatar className="h-10 w-10" />
                       </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+                      <div className="max-w-[72%] rounded-[18px] rounded-tl-[6px] bg-[#CBE6FB] px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-[#003C71] shadow-[0_2px_8px_rgba(14,82,135,0.06)] dark:bg-[#15365E] dark:text-white sm:text-[13.5px]">
+                        {renderFormattedMessage(msg.text)}
+                      </div>
+                      <span className="mb-0.5 shrink-0 text-[10.5px] font-medium text-[#3C6687] dark:text-[#8FB0CE]">
+                        {formatChatTimestamp(msg.createdAtMillis)}
+                      </span>
+                    </div>
+                  );
+                }
 
-          {/* Airy Soft Blue Conversation Stream (directly on ice-blue canvas like reference) */}
-          <section className="space-y-3.5 py-1">
-            {(!activeSession || activeSession.messages.length === 0) && (
-              <div className="animate-card-enter rounded-[24px] border border-[#C6E4F5] bg-white/95 p-5 text-center shadow-[0_6px_22px_rgba(14,82,135,0.08)] dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
-                <div className="mx-auto mb-2.5 flex justify-center">
-                  <AiRobotAvatar className="h-14 w-14" />
-                </div>
-                <h2 className="font-display text-[15.5px] font-bold text-[#003C71] dark:text-white">
-                  {isHindi ? 'जमाबंदी AI से कुछ भी पूछें' : 'Ask Jamabandi AI or run a safe tool'}
-                </h2>
-                <p className="mx-auto mt-1 max-w-md text-[12px] text-[#316083] dark:text-[#A9C6E4]">
-                  {isHindi
-                    ? 'आधिकारिक भूमि रिकॉर्ड हमेशा jamabandi.nic.in से मैनुअल CAPTCHA के साथ आते हैं।'
-                    : 'Official land records always come from jamabandi.nic.in with manual CAPTCHA entry. Deterministic calculators never guess.'}
-                </p>
-                <div className="mt-3.5 flex flex-wrap justify-center gap-1.5">
-                  {QUICK_PROMPTS.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => void handleSendMessage(prompt)}
-                      className="btn-press rounded-full border border-[#BFE2F6] bg-[#EFF8FE] px-3 py-1.5 text-[11.5px] font-medium text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#DFF1FD] dark:border-[#244670] dark:bg-[#112A4A] dark:text-[#DCEEFF]"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {activeSession?.messages.map((msg) => {
-              if (msg.role === 'user') {
                 return (
                   <div
                     key={msg.id}
-                    data-testid="chat-user-bubble"
-                    className="animate-msg-user flex justify-end"
+                    data-testid="chat-assistant-card"
+                    className="animate-msg-ai flex items-start gap-2"
                   >
-                    <div className="relative max-w-[84%] rounded-[20px] rounded-tr-[6px] border border-[#9ED5F6] bg-[#D9F1FE] px-3.5 py-2.5 text-[#003C71] shadow-[0_3px_12px_rgba(14,82,135,0.06)] dark:border-[#2D679D] dark:bg-[#143B68] dark:text-white">
-                      <div className="flex items-start justify-between gap-2.5">
-                        <p className="whitespace-pre-wrap text-[13.5px] font-semibold leading-snug">
-                          {msg.text}
-                        </p>
-                        <span
-                          aria-hidden="true"
-                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#007CE0]/12 text-[#007CE0] dark:bg-[#55BEFF]/20 dark:text-[#55BEFF]"
-                        >
-                          <User className="h-4 w-4 fill-current" />
-                        </span>
+                    <button
+                      type="button"
+                      aria-label="Jamabandi AI Avatar"
+                      onClick={handleRobotTap}
+                      className="btn-press mt-0.5 shrink-0 rounded-full focus:outline-none"
+                    >
+                      <AiRobotAvatar className="h-9 w-9 sm:h-10 sm:w-10" />
+                    </button>
+
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div
+                        className={`rounded-[20px] rounded-tl-[6px] border p-3.5 shadow-[0_5px_18px_rgba(14,82,135,0.08)] backdrop-blur-sm ${
+                          msg.error
+                            ? 'border-red-300/80 bg-[#FFF5F5] text-[#4A1C1C] dark:border-red-700/50 dark:bg-[#2B1519] dark:text-red-100'
+                            : 'border-[#C8E5F4] bg-white/95 text-[#245778] dark:border-[#1E3B63] dark:bg-[#0D2140]/95 dark:text-[#DCEEFF]'
+                        }`}
+                      >
+                        <div className="text-[13px] font-medium leading-relaxed text-[#003C71] dark:text-white">
+                          {renderFormattedMessage(msg.text)}
+                        </div>
+
+                        {structuredRows.length > 0 && (
+                          <div className="mt-2.5 border-t border-[#DCEEF9] pt-2.5 dark:border-[#1E3B63]">
+                            <dl className="space-y-1.5">
+                              {structuredRows.map((row, idx) => {
+                                const RowIcon = pickFieldIcon(row.label);
+                                return (
+                                  <div
+                                    key={`${msg.id}_row_${idx}`}
+                                    style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}
+                                    className="animate-row-enter flex items-baseline gap-2 text-[12px]"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#E6F4FE] text-[#007CE0] dark:bg-[#17355B] dark:text-[#55BEFF]"
+                                    >
+                                      <RowIcon className="h-3.5 w-3.5" />
+                                    </span>
+                                    <dt className="w-[40%] max-w-[132px] shrink-0 font-semibold text-[#245778] dark:text-[#A9C6E4]">
+                                      {row.label}
+                                    </dt>
+                                    <span aria-hidden="true" className="text-[#54758A]">:</span>
+                                    <dd className="min-w-0 flex-1 break-words font-bold text-[#003C71] dark:text-white">
+                                      {row.value}
+                                    </dd>
+                                  </div>
+                                );
+                              })}
+                            </dl>
+                          </div>
+                        )}
+
+                        <div className="mt-2.5 flex items-start gap-2 rounded-[12px] border border-[#C8E5F4] bg-[#E3F3FD] px-2.5 py-2 text-[11px] leading-snug text-[#245778] dark:border-[#244D7A] dark:bg-[#122D4E] dark:text-[#CBE6FF]">
+                          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                          <div>
+                            <span className="font-bold text-[#003C71] dark:text-white">
+                              {isHindi ? 'नोट:' : 'Note:'}
+                            </span>{' '}
+                            <span>{noteText}</span>
+                          </div>
+                        </div>
+
+                        <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px] font-medium text-[#54758A] dark:text-[#8FB0CE]">
+                          {msg.modelUsed && (
+                            <span className="opacity-80">
+                              {msg.modelUsed === 'gemini-3.5-flash-lite' ? 'Flash Lite' : 'Helium'}
+                            </span>
+                          )}
+                          <span>{formatChatTimestamp(msg.createdAtMillis)}</span>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[#E6F2FA] pt-2 dark:border-[#1E3B63] sm:gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="ai-action-copy"
+                            onClick={() => void handleCopyMessage(msg)}
+                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                          >
+                            {isCopied ? (
+                              <Check className="animate-pop-check h-3 w-3 text-[#0EB05B]" aria-hidden="true" />
+                            ) : (
+                              <Copy className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                            )}
+                            <span>{isCopied ? (isHindi ? 'कॉपी हुआ' : 'Copied') : (isHindi ? 'कॉपी' : 'Copy')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="ai-action-pdf"
+                            onClick={() => handleDownloadMessagePdf(msg)}
+                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                          >
+                            <Download className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                            <span>{isHindi ? 'PDF डाउनलोड' : 'Download PDF'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="ai-action-details"
+                            onClick={() => setDetailModalMsg(msg)}
+                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                          >
+                            <Search className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                            <span>{isHindi ? 'विवरण देखें' : 'View Details'}</span>
+                          </button>
+                        </div>
                       </div>
-                      {msg.attachments && msg.attachments.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {msg.attachments.map((att) => (
+
+                      {msg.toolResults && msg.toolResults.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pl-1">
+                          {msg.toolResults.map((res, idx) => (
                             <span
-                              key={att.id}
-                              className="inline-flex items-center gap-1 rounded-full border border-[#9ED5F6] bg-white/75 px-2 py-0.5 text-[10px] font-medium text-[#003C71] dark:border-[#3972A8] dark:bg-[#0C2647] dark:text-[#DCEEFF]"
+                              key={`${msg.id}_tb_${idx}`}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                                res.ok
+                                  ? 'border-[#BCEBD0] bg-[#D9F8E5] text-[#0E8F47]'
+                                  : 'border-[#F2C7CB] bg-[#FDEEEF] text-[#B8323E]'
+                              }`}
                             >
-                              <Paperclip className="h-3 w-3" aria-hidden="true" />
-                              {att.name} ({formatBytes(att.sizeBytes)})
+                              {res.ok ? (
+                                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                <XCircle className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>{res.tool}</span>
                             </span>
                           ))}
                         </div>
                       )}
-                      <div className="mt-1.5 flex items-center justify-end gap-1 text-[10.5px] font-medium text-[#476F8B] dark:text-[#A9C9E8]">
-                        <span>{formatChatTimestamp(msg.createdAtMillis)}</span>
-                        <Check className="h-3.5 w-3.5 text-[#007CE0] dark:text-[#55BEFF]" aria-label="Sent" />
-                      </div>
+
+                      {msg.pendingToolCalls && msg.pendingToolCalls.length > 0 && (
+                        <div className="space-y-2">
+                          {msg.pendingToolCalls.map((call) => {
+                            const executed = executedIds[call.callId];
+                            const denied = deniedIds.has(call.callId);
+                            return (
+                              <div
+                                key={call.callId}
+                                className="animate-card-enter rounded-[18px] border border-amber-300 bg-[#FFF9EB] p-3 text-xs text-[#4B3200] shadow-sm dark:border-amber-600/50 dark:bg-[#2F2410] dark:text-amber-100"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 font-bold">
+                                    <ShieldAlert className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                                    {call.title}
+                                  </span>
+                                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold">
+                                    Tier {call.riskTier} • {describeToolRiskTier(call.riskTier)}
+                                  </span>
+                                </div>
+                                <pre className="mt-1.5 overflow-x-auto rounded-lg bg-black/5 p-2 text-[10px] dark:bg-black/25">
+                                  {JSON.stringify(call.arguments, null, 2)}
+                                </pre>
+                                {executed ? (
+                                  <p className="mt-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    {executed.ok ? 'Executed:' : 'Failed:'} {executed.summary}
+                                  </p>
+                                ) : denied ? (
+                                  <p className="mt-2 text-[11px] font-semibold opacity-75">
+                                    Denied by user.
+                                  </p>
+                                ) : (
+                                  <div className="mt-2 flex gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={isSending}
+                                      onClick={() => void handleApproveCall(call)}
+                                      className="btn-press rounded-full bg-[#007CE0] px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"
+                                    >
+                                      Approve &amp; Run
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isSending}
+                                      onClick={() => handleDenyCall(call)}
+                                      className="btn-press rounded-full border border-[#BFE2F6] bg-white px-3.5 py-1.5 text-[11px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] disabled:opacity-50"
+                                    >
+                                      Deny
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
-              }
+              })}
 
-              const structuredRows = extractStructuredRows(msg);
-              const noteText = getCardNoteText(msg, isHindi);
-              const isCopied = copiedMsgId === msg.id;
-
-              return (
+              {/* 5. Soft Pale-Blue 3-Dot Typing Indicator */}
+              {isSending && (
                 <div
-                  key={msg.id}
-                  data-testid="chat-assistant-card"
-                  className="animate-msg-ai flex items-start gap-2"
+                  role="status"
+                  aria-label="Jamabandi AI is preparing a response"
+                  data-testid="ai-typing-indicator"
+                  className="animate-msg-ai flex items-center gap-2"
                 >
-                  <button
-                    type="button"
-                    aria-label="Jamabandi AI Avatar"
-                    onClick={handleRobotTap}
-                    className="btn-press mt-0.5 shrink-0 rounded-full focus:outline-none"
-                  >
-                    <AiRobotAvatar className="h-9 w-9 sm:h-10 sm:w-10" />
-                  </button>
-
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div
-                      className={`rounded-[22px] border p-3.5 shadow-[0_6px_22px_rgba(14,82,135,0.08)] backdrop-blur-sm sm:p-4 ${
-                        msg.error
-                          ? 'border-red-300/80 bg-[#FFF5F5] text-[#4A1C1C] dark:border-red-700/50 dark:bg-[#2B1519] dark:text-red-100'
-                          : 'border-[#C8E5F4] bg-white/95 text-[#245778] dark:border-[#1E3B63] dark:bg-[#0D2140]/95 dark:text-[#DCEEFF]'
-                      }`}
-                    >
-                      {/* Main reply prose */}
-                      <div className="text-[13px] font-medium leading-relaxed text-[#003C71] dark:text-white">
-                        {renderFormattedMessage(msg.text)}
-                      </div>
-
-                      {/* Real structured key-value rows (from toolResults — never fabricated) */}
-                      {structuredRows.length > 0 && (
-                        <div className="mt-3 border-t border-[#DCEEF9] pt-2.5 dark:border-[#1E3B63]">
-                          <dl className="space-y-2">
-                            {structuredRows.map((row, idx) => {
-                              const RowIcon = pickFieldIcon(row.label);
-                              return (
-                                <div
-                                  key={`${msg.id}_row_${idx}`}
-                                  style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}
-                                  className="animate-row-enter flex items-baseline gap-2.5 text-[12.5px]"
-                                >
-                                  <span
-                                    aria-hidden="true"
-                                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#E6F4FE] text-[#007CE0] dark:bg-[#17355B] dark:text-[#55BEFF]"
-                                  >
-                                    <RowIcon className="h-3.5 w-3.5" />
-                                  </span>
-                                  <dt className="w-[42%] max-w-[140px] shrink-0 font-semibold text-[#245778] dark:text-[#A9C6E4]">
-                                    {row.label}
-                                  </dt>
-                                  <span aria-hidden="true" className="text-[#54758A]">:</span>
-                                  <dd className="min-w-0 flex-1 break-words font-bold text-[#003C71] dark:text-white">
-                                    {row.value}
-                                  </dd>
-                                </div>
-                              );
-                            })}
-                          </dl>
-                        </div>
-                      )}
-
-                      {/* Soft Blue Note Info Panel */}
-                      <div className="mt-3 flex items-start gap-2 rounded-[14px] border border-[#C8E5F4] bg-[#E3F3FD] px-3 py-2 text-[11.5px] leading-snug text-[#245778] dark:border-[#244D7A] dark:bg-[#122D4E] dark:text-[#CBE6FF]">
-                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
-                        <div>
-                          <span className="font-bold text-[#003C71] dark:text-white">
-                            {isHindi ? 'नोट:' : 'Note:'}
-                          </span>{' '}
-                          <span>{noteText}</span>
-                        </div>
-                      </div>
-
-                      {/* Timestamp */}
-                      <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px] font-medium text-[#54758A] dark:text-[#8FB0CE]">
-                        {msg.modelUsed && (
-                          <span className="opacity-80">{msg.modelUsed === 'gemini-3.5-flash-lite' ? 'Flash Lite' : 'Helium'}</span>
-                        )}
-                        <span>{formatChatTimestamp(msg.createdAtMillis)}</span>
-                      </div>
-
-                      {/* Compact Outlined Pill Action Buttons (Copy | Download PDF | View Details) */}
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-[#E6F2FA] pt-2.5 dark:border-[#1E3B63] sm:gap-1.5">
-                        <button
-                          type="button"
-                          data-testid="ai-action-copy"
-                          onClick={() => void handleCopyMessage(msg)}
-                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white dark:hover:bg-[#16345B] sm:px-2.5 sm:text-[11px]"
-                        >
-                          {isCopied ? (
-                            <Check className="animate-pop-check h-3 w-3 text-[#0EB05B] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-                          ) : (
-                            <Copy className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-                          )}
-                          <span>{isCopied ? (isHindi ? 'कॉपी हुआ' : 'Copied') : (isHindi ? 'कॉपी' : 'Copy')}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          data-testid="ai-action-pdf"
-                          onClick={() => handleDownloadMessagePdf(msg)}
-                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white dark:hover:bg-[#16345B] sm:px-2.5 sm:text-[11px]"
-                        >
-                          <Download className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-                          <span>{isHindi ? 'PDF डाउनलोड' : 'Download PDF'}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          data-testid="ai-action-details"
-                          onClick={() => setDetailModalMsg(msg)}
-                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white dark:hover:bg-[#16345B] sm:px-2.5 sm:text-[11px]"
-                        >
-                          <Search className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-                          <span>{isHindi ? 'विवरण देखें' : 'View Details'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Tool status badge summary when toolResults present */}
-                    {msg.toolResults && msg.toolResults.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pl-1">
-                        {msg.toolResults.map((res, idx) => (
-                          <span
-                            key={`${msg.id}_tb_${idx}`}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                              res.ok
-                                ? 'border-[#BCEBD0] bg-[#D9F8E5] text-[#0E8F47]'
-                                : 'border-[#F2C7CB] bg-[#FDEEEF] text-[#B8323E]'
-                            }`}
-                          >
-                            {res.ok ? (
-                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            ) : (
-                              <XCircle className="h-3 w-3" aria-hidden="true" />
-                            )}
-                            <span>{res.tool}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Pending Approval Cards (Tier 2-3) */}
-                    {msg.pendingToolCalls && msg.pendingToolCalls.length > 0 && (
-                      <div className="space-y-2">
-                        {msg.pendingToolCalls.map((call) => {
-                          const executed = executedIds[call.callId];
-                          const denied = deniedIds.has(call.callId);
-                          return (
-                            <div
-                              key={call.callId}
-                              className="animate-card-enter rounded-[18px] border border-amber-300 bg-[#FFF9EB] p-3 text-xs text-[#4B3200] shadow-sm dark:border-amber-600/50 dark:bg-[#2F2410] dark:text-amber-100"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1.5 font-bold">
-                                  <ShieldAlert className="h-4 w-4 text-amber-500" aria-hidden="true" />
-                                  {call.title}
-                                </span>
-                                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold">
-                                  Tier {call.riskTier} • {describeToolRiskTier(call.riskTier)}
-                                </span>
-                              </div>
-                              <pre className="mt-1.5 overflow-x-auto rounded-lg bg-black/5 p-2 text-[10px] dark:bg-black/25">
-                                {JSON.stringify(call.arguments, null, 2)}
-                              </pre>
-                              {executed ? (
-                                <p className="mt-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                  {executed.ok ? 'Executed:' : 'Failed:'} {executed.summary}
-                                </p>
-                              ) : denied ? (
-                                <p className="mt-2 text-[11px] font-semibold opacity-75">
-                                  Denied by user.
-                                </p>
-                              ) : (
-                                <div className="mt-2 flex gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={isSending}
-                                    onClick={() => void handleApproveCall(call)}
-                                    className="btn-press rounded-full bg-[#007CE0] px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"
-                                  >
-                                    Approve & Run
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isSending}
-                                    onClick={() => handleDenyCall(call)}
-                                    className="btn-press rounded-full border border-[#BFE2F6] bg-white px-3.5 py-1.5 text-[11px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] disabled:opacity-50"
-                                  >
-                                    Deny
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                  <AiRobotAvatar className="h-10 w-10" />
+                  <div className="inline-flex items-center gap-1.5 rounded-[18px] rounded-tl-[6px] bg-[#CBE6FB] px-4 py-3 shadow-[0_2px_8px_rgba(14,82,135,0.06)] dark:bg-[#15365E]">
+                    <span className="typing-dot h-2 w-2 rounded-full bg-[#0074E0]" style={{ animationDelay: '0ms' }} />
+                    <span className="typing-dot h-2 w-2 rounded-full bg-[#0074E0]" style={{ animationDelay: '160ms' }} />
+                    <span className="typing-dot h-2 w-2 rounded-full bg-[#0074E0]" style={{ animationDelay: '320ms' }} />
                   </div>
                 </div>
-              );
-            })}
+              )}
+              <div ref={chatEndRef} />
+            </section>
 
-            {/* Sequential 3-Dot Typing Indicator */}
-            {isSending && (
-              <div
-                role="status"
-                aria-label="Jamabandi AI is preparing a response"
-                data-testid="ai-typing-indicator"
-                className="animate-msg-ai flex items-center gap-2"
-              >
-                <AiRobotAvatar className="h-9 w-9 sm:h-10 sm:w-10" />
-                <div className="inline-flex items-center gap-1.5 rounded-[18px] border border-[#C8E5F4] bg-white/95 px-4 py-3 shadow-[0_4px_16px_rgba(14,82,135,0.08)] dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
-                  <span className="typing-dot h-2 w-2 rounded-full bg-[#007CE0]" style={{ animationDelay: '0ms' }} />
-                  <span className="typing-dot h-2 w-2 rounded-full bg-[#18B8F2]" style={{ animationDelay: '160ms' }} />
-                  <span className="typing-dot h-2 w-2 rounded-full bg-[#52D1FF]" style={{ animationDelay: '320ms' }} />
-                </div>
-              </div>
-            )}
-            <div ref={chatEndRef} />
-          </section>
-
-          {/* Soft Blue Fixed Bottom Composer (matches Home reference) */}
-          <div className="fixed inset-x-0 bottom-[74px] z-20 px-3 pb-1.5 pt-1 lg:bottom-4">
-            <div className="mx-auto max-w-xl space-y-1.5">
+            {/* 6. Anchored Message Composer immediately above Bottom Nav */}
+            <div data-testid="home-ai-composer" className="shrink-0 space-y-1.5 pb-1 pt-2">
               {attachments.length > 0 && (
                 <div className="animate-card-enter space-y-1.5 rounded-2xl border border-[#C6E4F5] bg-white/95 p-2.5 shadow-md dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
                   <div className="flex flex-wrap gap-1.5">
@@ -1831,12 +1906,12 @@ export function AiAssistantScreen({
                   title="Attach PDF or image (max 4, 5 MB each)"
                   aria-label={isHindi ? 'फ़ाइल संलग्न करें' : 'Attach document'}
                   onClick={() => fileInputRef.current?.click()}
-                  className="btn-press flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full border border-[#C6E4F5] bg-white/95 text-[#007CE0] shadow-[0_4px_16px_rgba(14,82,135,0.1)] hover:bg-[#F2FAFF] dark:border-[#244670] dark:bg-[#102747] dark:text-[#55BEFF]"
+                  className="btn-press flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full border border-[#C6E4F5] bg-white/95 text-[#007CE0] shadow-[0_4px_16px_rgba(14,82,135,0.1)] hover:bg-[#F2FAFF] dark:border-[#244670] dark:bg-[#102747] dark:text-[#55BEFF]"
                 >
-                  <Paperclip className="h-[21px] w-[21px] -rotate-12" aria-hidden="true" />
+                  <Paperclip className="h-[20px] w-[20px] -rotate-12" aria-hidden="true" />
                 </button>
 
-                <div className="flex h-[52px] min-w-0 flex-1 items-center rounded-full border border-[#BEE0F4] bg-white/95 pl-4 pr-1.5 shadow-[0_4px_18px_rgba(14,82,135,0.1)] focus-within:border-[#3AA4ED] dark:border-[#244670] dark:bg-[#102747]">
+                <div className="flex h-[50px] min-w-0 flex-1 items-center rounded-full border border-[#BEE0F4] bg-white/95 pl-4 pr-1.5 shadow-[0_4px_18px_rgba(14,82,135,0.1)] focus-within:border-[#3AA4ED] dark:border-[#244670] dark:bg-[#102747]">
                   <textarea
                     ref={chatInputRef}
                     rows={1}
@@ -1854,7 +1929,7 @@ export function AiAssistantScreen({
                         ? 'खेवट, नकल, ज़मीन के बारे में पूछें...'
                         : 'Ask about Khewat, Nakal, Land...'
                     }
-                    className="h-9 min-w-0 flex-1 resize-none overflow-hidden whitespace-nowrap bg-transparent py-0 text-[12.5px] font-medium leading-[36px] text-[#003C71] placeholder-[#6B8AA3] focus:outline-none dark:text-white dark:placeholder-[#89A8C7] sm:text-[14px]"
+                    className="h-9 min-w-0 flex-1 resize-none overflow-hidden whitespace-nowrap bg-transparent py-0 text-[12.5px] font-medium leading-[36px] text-[#003C71] placeholder-[#6B8AA3] focus:outline-none dark:text-white dark:placeholder-[#89A8C7] sm:text-[13.5px]"
                   />
 
                   <button
@@ -1862,7 +1937,7 @@ export function AiAssistantScreen({
                     title="Voice dictation"
                     aria-label={isListening ? 'Stop voice dictation' : 'Voice dictation'}
                     onClick={handleVoiceToggle}
-                    className={`btn-press mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                    className={`btn-press mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
                       isListening
                         ? 'bg-red-500/15 text-red-500'
                         : 'text-[#54758A] hover:bg-[#EFF8FE] hover:text-[#007CE0] dark:text-[#A9C6E4]'
@@ -1877,11 +1952,11 @@ export function AiAssistantScreen({
                     aria-label={isHindi ? 'AI को भेजें' : 'Send to AI'}
                     disabled={isSending || (!draftInput.trim() && attachments.length === 0)}
                     onClick={() => void handleSendMessage()}
-                    className="btn-press flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1B9BF7] to-[#0069D9] text-white shadow-[0_4px_12px_rgba(0,105,217,0.34)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-55"
+                    className="btn-press flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1B9BF7] to-[#0069D9] text-white shadow-[0_4px_12px_rgba(0,105,217,0.34)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-55"
                   >
-                    <ArrowRight
+                    <Send
                       key={sendLaunchId}
-                      className={`h-5 w-5 stroke-[2.6] ${sendLaunchId > 0 ? 'animate-send-launch' : ''}`}
+                      className={`h-[18px] w-[18px] -translate-x-[1px] ${sendLaunchId > 0 ? 'animate-send-launch' : ''}`}
                       aria-hidden="true"
                     />
                   </button>
@@ -1889,8 +1964,114 @@ export function AiAssistantScreen({
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* Chat History Modal (saved AI conversations — distinct from Recent Activity) */}
+        {showSessions && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isHindi ? 'चैट इतिहास' : 'Chat History'}
+            data-testid="ai-chat-history-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          >
+            <div
+              className="animate-backdrop-in fixed inset-0 bg-[#051B36]/45 backdrop-blur-[1px]"
+              onClick={() => setShowSessions(false)}
+            />
+            <div className="animate-modal-in relative z-10 flex max-h-[78vh] w-full max-w-md flex-col overflow-hidden rounded-[24px] border border-[#C6E4F5] bg-white shadow-2xl dark:border-[#1E3B63] dark:bg-[#0D2140]">
+              <div className="flex items-center justify-between border-b border-[#DCEEF9] px-4 py-3 dark:border-[#1E3B63]">
+                <div className="flex items-center gap-2">
+                  <History className="h-5 w-5 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                  <h2 className="font-display text-base font-bold text-[#003C71] dark:text-white">
+                    {isHindi ? 'चैट इतिहास' : 'Chat History'}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Export current chat"
+                    title="Export current chat"
+                    onClick={exportSessionJson}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-[#CBE6F7] bg-[#EFF8FE] text-[#003C71] hover:bg-[#DFF1FD] dark:border-[#244670] dark:bg-[#102747] dark:text-[#A9C6E4]"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="ai-new-chat-btn"
+                    onClick={() => {
+                      const next = createEmptySession(persona);
+                      setSessions((prev) => [next, ...prev]);
+                      setActiveSessionId(next.id);
+                      setShowSessions(false);
+                      setSubTab('chat');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#007CE0] px-2.5 py-1 text-[11px] font-bold text-white hover:brightness-105"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isHindi ? 'नई चैट' : 'New Chat'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isHindi ? 'बंद करें' : 'Close'}
+                    onClick={() => setShowSessions(false)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-[#376385] hover:bg-[#EAF5FE] dark:text-[#A9C6E4] dark:hover:bg-white/10"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 space-y-1.5 overflow-y-auto p-3.5">
+                {sessions.map((s) => {
+                  const isActiveSession = s.id === activeSession?.id;
+                  return (
+                    <div
+                      key={s.id}
+                      className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-xs ${
+                        isActiveSession
+                          ? 'border-[#8AD1F6] bg-[#E3F3FD] font-semibold text-[#003C71] dark:border-[#2B5889] dark:bg-[#17355B] dark:text-white'
+                          : 'border-[#DCEEF9] bg-[#F6FBFF] text-[#316083] hover:bg-[#EAF6FE] dark:border-[#1E3B63] dark:bg-[#102747] dark:text-[#A9C6E4]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSessionId(s.id);
+                          setShowSessions(false);
+                          setSubTab('chat');
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <span className="block truncate text-[12.5px] font-bold">{s.title}</span>
+                        <span className="block truncate text-[10.5px] opacity-75">
+                          {s.messages.length} {isHindi ? 'संदेश' : 'messages'} • {formatActivityTime(s.updatedAtMillis || s.createdAtMillis)}
+                        </span>
+                      </button>
+                      {sessions.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${s.title}`}
+                          onClick={() => {
+                            setSessions((prev) => prev.filter((item) => item.id !== s.id));
+                            if (activeSessionId === s.id) {
+                              const fallback = sessions.find((item) => item.id !== s.id);
+                              if (fallback) setActiveSessionId(fallback.id);
+                            }
+                          }}
+                          className="rounded-full p-1.5 text-[#54758A] hover:bg-red-50 hover:text-red-500"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* -------------------- NAKAL INTELLIGENCE TAB -------------------- */}
       {subTab === 'nakal' && (
@@ -2244,10 +2425,107 @@ export function AiAssistantScreen({
               </div>
             ))}
           </div>
+          <div className="mt-4 flex items-center justify-between rounded-2xl border border-[#C6E4F5] bg-white/90 px-3.5 py-2.5 text-xs dark:border-[#1E3B63] dark:bg-[#0D2140]/90">
+            <div className="min-w-0">
+              <p className="font-bold text-[#003C71] dark:text-white">
+                {isHindi ? 'सहायक मेमोरी (वैकल्पिक)' : 'Assistant Memory (Opt-in)'}
+              </p>
+              <p className="text-[11px] text-[#54758A] dark:text-[#8FB0CE]">
+                {memoryEnabled ? (isHindi ? 'सक्रिय' : 'Enabled') : (isHindi ? 'बंद' : 'Off')} • {memoryItems.length}{' '}
+                {isHindi ? 'नोट्स' : 'notes'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubTab('memory')}
+              className="btn-press shrink-0 rounded-full border border-[#BFE2F6] bg-[#EFF8FE] px-3 py-1.5 text-[11px] font-bold text-[#003C71] hover:bg-[#DFF1FD] dark:border-[#244670] dark:bg-[#102747] dark:text-[#CBE6FF]"
+            >
+              {isHindi ? 'प्रबंधित करें' : 'Manage'}
+            </button>
+          </div>
         </div>
       )}
 
-      {/* -------------------- MEMORY TAB -------------------- */}
+      {/* -------------------- RECENT ACTIVITY TAB (real vaultRecords — distinct from Chat History) -------------------- */}
+      {subTab === 'activity' && (
+        <div
+          data-testid="ai-recent-activity-panel"
+          className="animate-card-enter rounded-[24px] border border-[#C6E4F5] bg-white/95 p-4 shadow-[0_6px_22px_rgba(14,82,135,0.08)] dark:border-[#1E3B63] dark:bg-[#0D2140]/95"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <History className="h-5 w-5 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+              <h2 className="font-display text-[15.5px] font-bold text-[#003C71] dark:text-white">
+                {isHindi ? 'हाल की गतिविधि' : 'Recent Activity'}
+              </h2>
+            </div>
+            <span className="text-[11px] font-semibold text-[#54758A] dark:text-[#8FB0CE]">
+              {recentActiveRecords.length} {isHindi ? 'रिकॉर्ड' : 'records'}
+            </span>
+          </div>
+
+          {recentActiveRecords.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#E5F4FE] text-[#007CE0] dark:bg-[#17355B] dark:text-[#55BEFF]">
+                <History className="h-6 w-6" aria-hidden="true" />
+              </span>
+              <p className="text-sm font-bold text-[#003C71] dark:text-white">
+                {isHindi ? 'अभी कोई हालिया गतिविधि नहीं है' : 'No recent activity yet'}
+              </p>
+              <p className="max-w-xs text-xs text-[#477191] dark:text-[#A9C6E4]">
+                {isHindi
+                  ? 'जब आप कोई नकल निकालेंगे या रिकॉर्ड सहेजेंगे, वह यहाँ दिखाई देगा।'
+                  : 'Fetched Nakals and saved land records will appear here automatically.'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {recentActiveRecords.map((rec) => {
+                const details = [
+                  rec.village ? (isHindi ? `गांव: ${rec.village}` : `Village: ${rec.village}`) : null,
+                  formatActivityTime(rec.savedAtMillis),
+                ]
+                  .filter(Boolean)
+                  .join(' • ');
+                return (
+                  <button
+                    key={rec.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectVaultRecord(rec.id);
+                      setSubTab('nakal');
+                    }}
+                    className="flex w-full items-center gap-3 rounded-[18px] border border-[#DCF0FA] bg-[#F1F9FF] px-3 py-2.5 text-left transition-colors hover:border-[#A8D9F6] hover:bg-[#E7F5FE] active:scale-[0.99] dark:border-[#1E3B63] dark:bg-[#112A4A] dark:hover:bg-[#16345B]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0EB05B] text-white shadow-[0_2px_8px_rgba(14,176,91,0.28)]"
+                    >
+                      <Check className="h-5 w-5 stroke-[2.8]" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13.5px] font-bold leading-snug text-[#003C71] dark:text-white">
+                        {rec.title}
+                      </p>
+                      <p className="truncate text-[11.5px] font-medium text-[#376385] dark:text-[#A9C6E4]">
+                        {details}
+                      </p>
+                    </div>
+                    <span
+                      aria-hidden="true"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#B5E0FA] bg-[#CFEBFD] text-[#007CE0] dark:border-[#2B5889] dark:bg-[#183C66] dark:text-[#66C4FF]"
+                    >
+                      <FileText className="h-4 w-4" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* -------------------- MEMORY TAB (preserved — accessible via AI Tools > Manage) -------------------- */}
       {subTab === 'memory' && (
         <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

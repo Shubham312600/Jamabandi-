@@ -84,8 +84,8 @@ export function TopNav({
       window.setTimeout(() => setEmblemCelebrate(true), 10);
       setEasterToast(
         strings.navHomeTab === 'होम'
-          ? 'जमाबंदी v2.1.0 • हरियाणा भूमि रिकॉर्ड सहायक'
-          : 'Jamabandi v2.1.0 • Independent Land Record Companion',
+          ? 'जमाबंदी v2.1.2 • हरियाणा भूमि रिकॉर्ड सहायक'
+          : 'Jamabandi v2.1.2 • Independent Land Record Companion',
       );
       if (easterTimerRef.current !== null) window.clearTimeout(easterTimerRef.current);
       easterTimerRef.current = window.setTimeout(() => {
@@ -172,7 +172,7 @@ export function TopNav({
           <nav aria-label="Primary" className="hidden h-full items-center gap-1 lg:flex">
             {primaryTabs.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = item.id === 'home' ? (activeTab === 'home' || activeTab === 'ai') : activeTab === item.id;
               return (
                 <button
                   key={item.id}
@@ -278,7 +278,7 @@ export function TopNav({
                   .filter((item) => item.id !== 'settings')
                   .map((item) => {
                     const Icon = item.icon;
-                    const isActive = activeTab === item.id;
+                    const isActive = item.id === 'home' ? (activeTab === 'home' || activeTab === 'ai') : activeTab === item.id;
                     return (
                       <button
                         key={item.id}
@@ -311,7 +311,7 @@ export function TopNav({
                 <button
                   type="button"
                   data-testid="drawer-ai-btn"
-                  onClick={() => handleDrawerNav('ai')}
+                  onClick={() => handleDrawerNav('home')}
                   className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-xl px-1.5 py-1.5 text-left text-sm transition-colors ${
                     activeTab === 'ai'
                       ? 'bg-[#13D9F2]/16 font-semibold text-white'
@@ -532,7 +532,7 @@ export function TopNav({
         <div className="mx-auto flex h-[62px] max-w-lg items-center rounded-[22px] border border-[#C6E4F5] bg-white/95 px-1.5 shadow-[0_-4px_20px_rgba(14,82,135,0.08)] backdrop-blur-md dark:border-[#1E3B63] dark:bg-[#0C1E3C]/95">
           {primaryTabs.map((item, idx) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const isActive = item.id === 'home' ? (activeTab === 'home' || activeTab === 'ai') : activeTab === item.id;
             const showDivider = idx < primaryTabs.length - 1;
             return (
               <div key={item.id} className="flex h-full min-w-0 flex-1 items-center">

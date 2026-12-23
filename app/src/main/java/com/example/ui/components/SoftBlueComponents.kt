@@ -124,6 +124,10 @@ object SoftBlueTokens {
     val DarkNoteBorder = Color(0xFF244D7A)
     val DarkMutedInk = Color(0xFFA9C6E4)
     val DarkAccentLight = Color(0xFF55BEFF)
+    val AssistantBubbleBg = Color(0xFFCBE6FB)
+    val DarkAssistantBubbleBg = Color(0xFF14355E)
+    val UserPillStart = Color(0xFF0074E0)
+    val UserPillEnd = Color(0xFF0064D0)
 }
 
 fun isNamasteGreeting(text: String): Boolean {
@@ -662,37 +666,37 @@ fun SoftBlueBackgroundCurve(
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val startY = (h - 210.dp.toPx()).coerceAtLeast(h * 0.45f)
-        val endY = (h - 90.dp.toPx()).coerceAtLeast(startY + 60.dp.toPx())
+        val rightY = h * 0.34f
+        val leftY = h * 0.62f
 
-        val fillPath = Path().apply {
-            moveTo(-10f, startY)
-            cubicTo(w * 0.16f, startY + 75.dp.toPx(), w * 0.45f, endY, w + 10f, endY + 4.dp.toPx())
-            lineTo(w + 10f, h + 10f)
-            lineTo(-10f, h + 10f)
+        val upperSwoop = Path().apply {
+            moveTo(0f, leftY)
+            cubicTo(w * 0.28f, h * 0.56f, w * 0.64f, h * 0.42f, w, rightY)
+            lineTo(w, h)
+            lineTo(0f, h)
             close()
         }
         drawPath(
-            path = fillPath,
+            path = upperSwoop,
             brush = Brush.verticalGradient(
                 colors = if (isDark) {
-                    listOf(Color(0xFF1A4B7C).copy(alpha = 0.16f), Color.Transparent)
+                    listOf(Color(0xFF12365E).copy(alpha = 0.28f), Color.Transparent)
                 } else {
-                    listOf(Color(0xFFCBEBFB).copy(alpha = 0.40f), Color(0xFFE1F4FE).copy(alpha = 0.08f))
+                    listOf(Color.White.copy(alpha = 0.44f), Color(0xFFD5EEFD).copy(alpha = 0.14f))
                 },
-                startY = startY,
+                startY = rightY,
                 endY = h
             )
         )
 
-        val linePath = Path().apply {
-            moveTo(-10f, startY)
-            cubicTo(w * 0.16f, startY + 75.dp.toPx(), w * 0.45f, endY, w + 10f, endY + 4.dp.toPx())
+        val arcRibbon = Path().apply {
+            moveTo(-12f, h * 0.65f)
+            cubicTo(w * 0.32f, h * 0.72f, w * 0.70f, h * 0.78f, w + 12f, h * 0.85f)
         }
         drawPath(
-            path = linePath,
-            color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
-            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+            path = arcRibbon,
+            color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.68f),
+            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
         )
     }
 }
@@ -807,31 +811,24 @@ fun TypingDotsBubble(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        AiRobotAvatar(modifier = Modifier.size(34.dp))
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 8.dp,
-                topEnd = 18.dp,
-                bottomEnd = 18.dp,
-                bottomStart = 18.dp
-            ),
-            color = if (isDark) SoftBlueTokens.DarkCardBg else SoftBlueTokens.CardBg,
-            border = BorderStroke(
-                1.dp,
-                if (isDark) SoftBlueTokens.DarkCardBorder else SoftBlueTokens.CardBorder
-            ),
-            shadowElevation = if (isDark) 0.dp else 3.dp
+        AiRobotAvatar(modifier = Modifier.size(38.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    if (isDark) SoftBlueTokens.DarkAssistantBubbleBg else SoftBlueTokens.AssistantBubbleBg
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 repeat(3) { idx ->
                     val local = ((phase - idx * 0.16f) + 1f) % 1f
                     val wave = sin(local * PI).toFloat().coerceAtLeast(0f)
-                    val offsetY = (-5f * wave).dp
-                    val dotAlpha = 0.45f + 0.55f * wave
+                    val offsetY = (-4.5f * wave).dp
+                    val dotAlpha = 0.50f + 0.50f * wave
                     Box(
                         modifier = Modifier
                             .offset(y = offsetY)
@@ -839,12 +836,68 @@ fun TypingDotsBubble(
                             .alpha(dotAlpha)
                             .clip(CircleShape)
                             .background(
-                                if (isDark) SoftBlueTokens.DarkAccentLight else SoftBlueTokens.Accent
+                                if (isDark) SoftBlueTokens.DarkAccentLight else SoftBlueTokens.UserPillStart
                             )
                     )
                 }
             }
         }
+    }
+}
+
+/**
+ * Compact 4-color Google "G" mark rendered natively with Compose Canvas for the model pill.
+ */
+@Composable
+fun GoogleGMark(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = size.minDimension * 0.21f
+        val inset = stroke / 2f
+        val arcTopLeft = Offset(inset, inset)
+        val arcSize = Size(size.width - stroke, size.height - stroke)
+
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -38f,
+            sweepAngle = 84f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 44f,
+            sweepAngle = 92f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 135f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = 224f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        val barTop = size.height / 2f - stroke / 2f
+        drawRect(
+            color = Color(0xFF4285F4),
+            topLeft = Offset(size.width / 2f, barTop),
+            size = Size(size.width / 2f - inset * 0.15f, stroke)
+        )
     }
 }
 
@@ -887,7 +940,7 @@ fun NamasteShimmerSweep(
 }
 
 /**
- * Floating pill toast used for Easter eggs ("Namaste!", "v2.1.1").
+ * Floating pill toast used for Easter eggs ("Namaste!", "v2.1.2").
  */
 @Composable
 fun FloatingPillToast(
