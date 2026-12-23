@@ -24,6 +24,7 @@ import {
   JAMABANDI_TOOL_REGISTRY,
   validateToolArguments,
 } from './aiTools.ts';
+import { getAiQuotaConfigFromEnv, resolveAiAccessMode } from './aiQuota.ts';
 
 export const AI_MODEL_ID = 'gemini-helium';
 export const AI_MAX_TOOL_CALLS_PER_TURN = 6;
@@ -118,7 +119,7 @@ export function isAiKeyConfigured(): boolean {
 }
 
 export function isAiAuthRequired(): boolean {
-  return process.env.AI_REQUIRE_AUTH?.trim().toLowerCase() === 'true';
+  return resolveAiAccessMode() === 'bearer_protected';
 }
 
 export function verifyAiAuthHeader(authHeader: string | undefined): boolean {
@@ -136,18 +137,29 @@ export function verifyAiAuthHeader(authHeader: string | undefined): boolean {
 
 export function getAiStatus(): AiStatusResponse {
   const keyConfigured = isAiKeyConfigured();
-  const authRequired = isAiAuthRequired();
+  const accessMode = resolveAiAccessMode();
+  const authRequired = accessMode === 'bearer_protected';
+  const cfg = getAiQuotaConfigFromEnv();
   return {
     available: keyConfigured,
     keyConfigured,
     authRequired,
+    accessMode,
     model: AI_MODEL_ID,
     toolCount: JAMABANDI_TOOL_REGISTRY.length,
     maxAttachments: AI_MAX_ATTACHMENTS,
     maxAttachmentBytes: AI_MAX_ATTACHMENT_BYTES,
     maxToolCallsPerTurn: AI_MAX_TOOL_CALLS_PER_TURN,
+    limits: {
+      perMinutePerIp: cfg.perMinutePerIp,
+      perDayPerIp: cfg.perDayPerIp,
+      globalDaily: cfg.globalDaily,
+      maxConcurrent: cfg.maxConcurrent,
+    },
     note: keyConfigured
-      ? 'AI Assistant is configured on the server. All official land records remain sourced from jamabandi.nic.in and user-entered CAPTCHA is required for live portal searches.'
+      ? authRequired
+        ? 'AI Assistant is protected by server bearer token authentication. All official land records remain sourced from jamabandi.nic.in with manual CAPTCHA entry.'
+        : `Public anonymous AI access is enabled with abuse protection (${cfg.perMinutePerIp}/min, ${cfg.perDayPerIp}/day per connection, ${cfg.globalDaily}/day global cap). Official land records still require jamabandi.nic.in and manual CAPTCHA entry.`
       : 'Server GEMINI_API_KEY is not configured yet. Deterministic calculators, glossary lookup, and manual Jamabandi workflows remain fully usable offline.',
   };
 }

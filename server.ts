@@ -47,12 +47,14 @@ import {
   runAiDraft,
   verifyAiAuthHeader,
 } from './src/server/aiAgent.ts';
+import { AiQuotaGuard } from './src/server/aiQuota.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(securityHeadersMiddleware);
 app.use('/api/ai', express.json({ limit: '24mb' }));
 const defaultJsonParser = express.json({ limit: '1mb' });
@@ -110,7 +112,8 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 
 const portalRateLimiter = createRateLimiter(60, 60_000);
 const diagnosticsRateLimiter = createRateLimiter(12, 60_000);
-const aiRateLimiter = createRateLimiter(20, 60_000);
+const aiStatusRateLimiter = createRateLimiter(60, 60_000);
+const aiQuotaGuard = new AiQuotaGuard();
 
 function readCookieValue(req: express.Request, name: string): string | undefined {
   const header = req.header('cookie');
@@ -872,7 +875,8 @@ app.get('/api/portal/asset', async (req, res) => {
 });
 
 // ---- Server-side Gemini AI Assistant & Nakal Intelligence endpoints ----
-app.use('/api/ai', aiRateLimiter);
+// Public anonymous access is enabled by default (AI_REQUIRE_AUTH != 'true') with
+// per-IP minute/daily quotas, a global daily budget cap, and concurrency limits.
 app.use('/api/ai', (req, res, next) => {
   const isStateChanging =
     req.method === 'POST' ||
@@ -905,8 +909,33 @@ app.use('/api/ai', (req, res, next) => {
   next();
 });
 
-app.get('/api/ai/status', (_req, res) => {
+app.get('/api/ai/status', aiStatusRateLimiter, (_req, res) => {
   res.json(getAiStatus());
+});
+
+// Abuse-protection quota gate for all state-changing AI model endpoints
+app.use('/api/ai', (req, res, next) => {
+  if (req.method !== 'POST') {
+    next();
+    return;
+  }
+  const clientKey = req.ip || req.socket.remoteAddress || 'unknown';
+  const cost = req.path === '/extract-nakal' ? 2 : 1;
+  const reservation = aiQuotaGuard.acquire(clientKey, cost);
+  if (!reservation.allowed) {
+    if (reservation.retryAfterSeconds) {
+      res.set('Retry-After', String(reservation.retryAfterSeconds));
+    }
+    res.status(429).json({
+      ok: false,
+      errorCode: 'AI_RATE_LIMITED',
+      errorMessage: reservation.message || 'AI request limit reached. Please retry shortly.',
+    });
+    return;
+  }
+  res.once('finish', reservation.release);
+  res.once('close', reservation.release);
+  next();
 });
 
 app.post('/api/ai/test', async (_req, res) => {

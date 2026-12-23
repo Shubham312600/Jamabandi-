@@ -170,11 +170,18 @@ export interface AiStatusResponse {
   available: boolean;
   keyConfigured: boolean;
   authRequired: boolean;
+  accessMode?: 'public_anonymous' | 'bearer_protected';
   model: string;
   toolCount: number;
   maxAttachments: number;
   maxAttachmentBytes: number;
   maxToolCallsPerTurn: number;
+  limits?: {
+    perMinutePerIp: number;
+    perDayPerIp: number;
+    globalDaily: number;
+    maxConcurrent: number;
+  };
   note: string;
 }
 

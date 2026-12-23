@@ -761,6 +761,14 @@ export function AiAssistantScreen({
                   ? `Server AI Ready (${status.model})`
                   : 'Server AI Key Not Set'}
             </span>
+            {status?.accessMode === 'public_anonymous' && (
+              <span
+                data-testid="ai-access-badge"
+                className="inline-flex items-center rounded-full border border-[#20C7C2]/35 bg-[#20C7C2]/10 px-2.5 py-1 text-[11px] font-medium text-[#BFF8F5]"
+              >
+                {language === 'hi' ? 'सार्वजनिक एक्सेस' : 'Public Access'}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => void fetchStatus()}
@@ -779,6 +787,11 @@ export function AiAssistantScreen({
         )}
         {!status?.available && !statusError && status && (
           <div className="mt-3 rounded-lg border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+            {status.note}
+          </div>
+        )}
+        {status?.available && !statusError && status.limits && (
+          <div className="mt-3 rounded-lg border border-[#20C7C2]/25 bg-[#20C7C2]/10 px-3 py-2 text-[11px] text-[#D7FBF9]">
             {status.note}
           </div>
         )}
