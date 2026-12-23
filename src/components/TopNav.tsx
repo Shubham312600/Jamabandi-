@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Calculator,
@@ -13,6 +13,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { HaryanaBlueEmblem } from './JamabandiHomeArtwork.tsx';
 import type { AppStrings } from '../i18n/strings.ts';
 
 export type WebTab = 'home' | 'portal' | 'lookup' | 'ai' | 'tools' | 'settings';
@@ -56,6 +57,45 @@ export function TopNav({
   const [emblemFailed, setEmblemFailed] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [emblemCelebrate, setEmblemCelebrate] = useState(false);
+  const [easterToast, setEasterToast] = useState<string | null>(null);
+  const emblemTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const easterTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (easterTimerRef.current !== null) {
+        window.clearTimeout(easterTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleEmblemBrandClick = () => {
+    const now = Date.now();
+    if (now - emblemTapsRef.current.lastAt > 1800) {
+      emblemTapsRef.current = { count: 1, lastAt: now };
+    } else {
+      emblemTapsRef.current = { count: emblemTapsRef.current.count + 1, lastAt: now };
+    }
+
+    if (emblemTapsRef.current.count >= 5) {
+      emblemTapsRef.current = { count: 0, lastAt: 0 };
+      setEmblemCelebrate(false);
+      window.setTimeout(() => setEmblemCelebrate(true), 10);
+      setEasterToast(
+        strings.navHomeTab === 'होम'
+          ? 'जमाबंदी v2.1.0 • हरियाणा भूमि रिकॉर्ड सहायक'
+          : 'Jamabandi v2.1.0 • Independent Land Record Companion',
+      );
+      if (easterTimerRef.current !== null) window.clearTimeout(easterTimerRef.current);
+      easterTimerRef.current = window.setTimeout(() => {
+        setEasterToast(null);
+        setEmblemCelebrate(false);
+      }, 2800);
+    }
+    onSelectTab('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const badgeText = formatBadgeCount(unreadCount);
@@ -80,52 +120,55 @@ export function TopNav({
 
   return (
     <>
-      <header className="no-print sticky top-0 z-30 bg-gradient-to-r from-[#041C47] via-[#062E70] to-[#073E8F] text-white shadow-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center gap-1 px-1.5 sm:gap-2 sm:px-4">
+      <header className="no-print sticky top-0 z-30 overflow-hidden border-b border-[#C6E4F5]/75 bg-gradient-to-r from-[#D5F0FD] via-[#DDF3FF] to-[#CBEBFB] text-[#003C71] shadow-[0_2px_10px_rgba(14,82,135,0.06)] dark:border-[#1E3B63] dark:from-[#061830] dark:via-[#082242] dark:to-[#0A2C52] dark:text-white">
+        {/* Scenic green agricultural field backdrop integrated seamlessly on the right side */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-[52%] max-w-[300px] overflow-hidden [mask-image:linear-gradient(to_right,transparent_0%,rgba(0,0,0,0.45)_38%,black_78%)] [-webkit-mask-image:linear-gradient(to_right,transparent_0%,rgba(0,0,0,0.45)_38%,black_78%)] lg:w-[260px]"
+        >
+          <img
+            src="/assets/images/img_hero_land_records.jpg"
+            alt=""
+            className="h-full w-full scale-125 object-cover object-[76%_54%] saturate-[1.3] brightness-[1.03] dark:opacity-30"
+          />
+          <div className="animate-farmland-shimmer pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#D5F0FD]/35 via-transparent to-[#4B9F3B]/15 dark:from-[#061830]/55 dark:to-transparent" />
+        </div>
+
+        <div className="relative z-10 mx-auto flex h-16 max-w-7xl items-center gap-1.5 px-2.5 sm:gap-2.5 sm:px-4">
           {/* 1. Hamburger menu button (opens left drawer without reloading portal iframe) */}
           <button
             type="button"
             data-testid="header-menu-btn"
             aria-label={strings.openMenuDesc}
             onClick={() => setIsDrawerOpen(true)}
-            className="flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 active:bg-white/20 sm:h-11 sm:w-11"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#003C71] transition-colors hover:bg-[#007CE0]/10 active:bg-[#007CE0]/20 dark:text-white dark:hover:bg-white/10"
           >
-            <Menu className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
+            <Menu className="h-[23px] w-[23px] stroke-[2.3]" aria-hidden="true" />
           </button>
 
-          {/* 2. Emblem / App mark + 3. Thin vertical divider + 4. Two-line title */}
+          {/* 2. Blue civic emblem + 3. Thin vertical blue divider + 4. Two-line title */}
           <button
             type="button"
-            onClick={() => onSelectTab('home')}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-1 text-left transition-opacity hover:opacity-95 sm:gap-2.5"
+            data-testid="header-brand-btn"
+            onClick={handleEmblemBrandClick}
+            className="btn-press flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1 text-left transition-opacity hover:opacity-90 sm:gap-2.5"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#13D9F2]/55 bg-white/95 sm:h-9 sm:w-9">
-              {emblemFailed ? (
-                <Landmark className="h-4 w-4 text-[#062E70] sm:h-5 sm:w-5" aria-hidden="true" />
-              ) : (
-                <img
-                  src="/assets/images/ic_jamabandi_emblem.jpg"
-                  alt="Jamabandi"
-                  referrerPolicy="no-referrer"
-                  onError={() => setEmblemFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              )}
-            </span>
+            <HaryanaBlueEmblem className="h-10 w-10 shrink-0 sm:h-11 sm:w-11" celebrate={emblemCelebrate} />
 
-            <span aria-hidden="true" className="h-7 w-px shrink-0 bg-white/50 sm:h-8" />
+            <span aria-hidden="true" className="h-8 w-[1.5px] shrink-0 rounded-full bg-[#1C92EA]/80 dark:bg-[#55BEFF]/60" />
 
             <span className="min-w-0 flex-1">
-              <span className="font-display block truncate text-[16px] font-bold leading-tight text-white sm:text-lg">
+              <span className="font-display block truncate text-[18px] font-bold leading-[1.1] tracking-[-0.01em] text-[#003C71] dark:text-white sm:text-[19px]">
                 {strings.appTitle}
               </span>
-              <span className="block truncate text-[10px] leading-tight text-[#D5E6FF] sm:text-[11px]">
+              <span className="block truncate text-[10.5px] font-medium leading-tight text-[#0A3E6C] dark:text-[#C8E4FF] sm:text-[11px]">
                 {strings.headerSubtitle}
               </span>
             </span>
           </button>
 
-          {/* Desktop Primary Navigation (4 tabs matching reference, Tools accessible via drawer or compact action) */}
+          {/* Desktop Primary Navigation (exact 4 tabs) */}
           <nav aria-label="Primary" className="hidden h-full items-center gap-1 lg:flex">
             {primaryTabs.map((item) => {
               const Icon = item.icon;
@@ -139,8 +182,8 @@ export function TopNav({
                   onClick={() => onSelectTab(item.id)}
                   className={`flex h-10 items-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-sm font-semibold transition-all ${
                     isActive
-                      ? 'border border-white/40 bg-gradient-to-b from-[#13D9F2] via-[#0D9CE0] to-[#0A62C4] text-white shadow-[0_0_16px_rgba(19,217,242,0.38)]'
-                      : 'text-[#C2D6F0] hover:bg-white/10 hover:text-white'
+                      ? 'border border-[#B3DDF7] bg-white/95 text-[#007CE0] shadow-sm dark:border-[#2B6BA8] dark:bg-[#0E315C] dark:text-[#66C4FF]'
+                      : 'text-[#0A3E6C] hover:bg-white/60 dark:text-[#C2D6F0] dark:hover:bg-white/10'
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -150,16 +193,19 @@ export function TopNav({
             })}
           </nav>
 
-          {/* 5. Circular Home icon button + 6. Circular Notification Bell (real unread count only; hidden at 0) */}
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {/* 5. Circular white Home icon button + 6. Circular white Notification Bell */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               data-testid="header-home-btn"
               aria-label={strings.navHomeTab}
-              onClick={() => onSelectTab('home')}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#13D9F2]/55 bg-gradient-to-b from-[#1466C4] to-[#0B4899] text-white transition-transform hover:brightness-110 active:scale-95 sm:h-10 sm:w-10"
+              onClick={() => {
+                onSelectTab('home');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white bg-white/95 text-[#007CE0] shadow-[0_3px_12px_rgba(0,60,113,0.18)] transition-transform hover:brightness-105 active:scale-95 dark:border-[#2D5584] dark:bg-[#0F2747]/95 dark:text-[#55BEFF]"
             >
-              <Home className="h-[18px] w-[18px] sm:h-5 sm:w-5" aria-hidden="true" />
+              <Home className="h-[21px] w-[21px] fill-[#007CE0] dark:fill-[#55BEFF]" aria-hidden="true" />
             </button>
 
             <button
@@ -171,13 +217,13 @@ export function TopNav({
                   : strings.headerNotificationsDesc
               }
               onClick={handleOpenNotifications}
-              className="relative flex h-9 w-9 items-center justify-center rounded-full border border-[#13D9F2]/55 bg-gradient-to-b from-[#1466C4] to-[#0B4899] text-white transition-transform hover:brightness-110 active:scale-95 sm:h-10 sm:w-10"
+              className="relative flex h-10 w-10 items-center justify-center rounded-full border border-white bg-white/95 text-[#007CE0] shadow-[0_3px_12px_rgba(0,60,113,0.18)] transition-transform hover:brightness-105 active:scale-95 dark:border-[#2D5584] dark:bg-[#0F2747]/95 dark:text-[#55BEFF]"
             >
-              <Bell className="h-[18px] w-[18px] sm:h-5 sm:w-5" aria-hidden="true" />
+              <Bell className="h-[21px] w-[21px] fill-[#007CE0] dark:fill-[#55BEFF]" aria-hidden="true" />
               {badgeText && (
                 <span
                   data-testid="header-notifications-badge"
-                  className="absolute -right-0.5 -top-0.5 flex min-w-[18px] items-center justify-center rounded-full border border-[#041C47] bg-[#E53935] px-1 text-[10px] font-bold leading-[16px] text-white"
+                  className="absolute -right-0.5 -top-0.5 flex min-w-[18px] items-center justify-center rounded-full border border-white bg-[#E53935] px-1 text-[10px] font-bold leading-[16px] text-white shadow-sm"
                 >
                   {badgeText}
                 </span>
@@ -185,21 +231,16 @@ export function TopNav({
             </button>
           </div>
         </div>
-        {/* Thin bright cyan bottom divider */}
-        <div
-          aria-hidden="true"
-          className="h-[2px] w-full bg-gradient-to-r from-[#0A66C2] via-[#13D9F2] to-[#0A66C2]"
-        />
       </header>
 
       {/* Slide-out Navy Navigation Drawer (matches Android JamabandiSwipeDrawerOverlay) */}
       {isDrawerOpen && (
         <div className="no-print fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label={strings.appTitle}>
           <div
-            className="fixed inset-0 bg-[#030E21]/60 backdrop-blur-[1px]"
+            className="animate-backdrop-in fixed inset-0 bg-[#030E21]/60 backdrop-blur-[1px]"
             onClick={() => setIsDrawerOpen(false)}
           />
-          <aside className="relative z-10 flex h-full w-80 max-w-[84vw] flex-col border-r border-[#13D9F2]/40 bg-gradient-to-b from-[#041C47] via-[#062E70] to-[#073B82] text-white shadow-2xl">
+          <aside className="animate-drawer-in relative z-10 flex h-full w-80 max-w-[84vw] flex-col border-r border-[#13D9F2]/40 bg-gradient-to-b from-[#041C47] via-[#062E70] to-[#073B82] text-white shadow-2xl">
             <div className="flex items-center gap-3 border-b border-[#13D9F2]/35 px-4 py-3.5">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#13D9F2]/70 bg-white/95">
                 {emblemFailed ? (
@@ -409,10 +450,10 @@ export function TopNav({
           aria-label={strings.notificationsTitle}
         >
           <div
-            className="fixed inset-0 bg-[#030E21]/55 backdrop-blur-[1px]"
+            className="animate-backdrop-in fixed inset-0 bg-[#030E21]/55 backdrop-blur-[1px]"
             onClick={() => setIsNotificationsOpen(false)}
           />
-          <div className="relative z-10 w-full max-w-sm overflow-hidden rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] shadow-2xl">
+          <div className="animate-modal-in relative z-10 w-full max-w-sm overflow-hidden rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] shadow-2xl">
             <div className="flex items-center justify-between border-b border-[var(--color-outline)] px-4 py-3">
               <h2 className="font-display text-base font-bold">{strings.notificationsTitle}</h2>
               <button
@@ -483,41 +524,56 @@ export function TopNav({
         </div>
       )}
 
-      {/* Slim Bottom Navigation Bar — Exact 4 equal-width tabs: Home | Smart Fetch | Web Portal | Settings */}
+      {/* Crisp White Rounded Bottom Navigation Bar — Exact 4 equal-width tabs: Home | Smart Fetch | Web Portal | Settings */}
       <nav
         aria-label="Mobile Primary"
-        className="no-print fixed inset-x-0 bottom-0 z-30 bg-gradient-to-b from-[#073E8F] via-[#062E70] to-[#041C47] lg:hidden"
+        className="no-print fixed inset-x-0 bottom-0 z-30 px-2.5 pb-1.5 lg:hidden"
       >
-        <div
-          aria-hidden="true"
-          className="h-[1.5px] w-full bg-gradient-to-r from-[#0A66C2]/65 via-[#13D9F2] to-[#0A66C2]/65"
-        />
-        <div className="mx-auto flex h-[62px] max-w-lg items-center px-2 py-1.5">
+        <div className="mx-auto flex h-[62px] max-w-lg items-center rounded-[22px] border border-[#C6E4F5] bg-white/95 px-1.5 shadow-[0_-4px_20px_rgba(14,82,135,0.08)] backdrop-blur-md dark:border-[#1E3B63] dark:bg-[#0C1E3C]/95">
           {primaryTabs.map((item, idx) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
-            const nextIsActive = idx < primaryTabs.length - 1 && activeTab === primaryTabs[idx + 1].id;
-            const showDivider = idx < primaryTabs.length - 1 && !isActive && !nextIsActive;
+            const showDivider = idx < primaryTabs.length - 1;
             return (
               <div key={item.id} className="flex h-full min-w-0 flex-1 items-center">
                 <button
                   type="button"
                   data-testid={`mobile-nav-${item.id}`}
                   aria-current={isActive ? 'page' : undefined}
-                  onClick={() => onSelectTab(item.id)}
-                  className={`flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[11px] transition-all ${
+                  onClick={() => {
+                    onSelectTab(item.id);
+                    if (item.id === 'home') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }}
+                  className={`relative flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[11px] transition-colors ${
                     isActive
-                      ? 'border border-white/55 bg-gradient-to-b from-[#13D9F2] via-[#0D9CE0] to-[#0A62C4] font-bold text-white shadow-[0_0_16px_rgba(19,217,242,0.45)]'
-                      : 'font-medium text-[#C2D6F0] hover:bg-white/5 hover:text-white'
+                      ? 'font-bold text-[#007CE0] dark:text-[#55BEFF]'
+                      : 'font-semibold text-[#0A3D6E] hover:bg-[#F2FAFF] dark:text-[#A9C6E4] dark:hover:bg-white/5'
                   }`}
                 >
-                  <Icon className="h-[20px] w-[20px] shrink-0" aria-hidden="true" />
+                  <Icon
+                    className={`h-[21px] w-[21px] shrink-0 ${
+                      isActive && item.id === 'home'
+                        ? 'fill-[#007CE0] dark:fill-[#55BEFF]'
+                        : isActive && item.id === 'lookup'
+                          ? 'fill-[#007CE0] dark:fill-[#55BEFF]'
+                          : ''
+                    }`}
+                    aria-hidden="true"
+                  />
                   <span className="truncate">{item.label}</span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-1 h-[3px] w-12 rounded-full bg-[#007CE0] dark:bg-[#55BEFF]"
+                    />
+                  )}
                 </button>
                 {showDivider && (
                   <span
                     aria-hidden="true"
-                    className="mx-0.5 h-7 w-px shrink-0 bg-white/15"
+                    className="h-7 w-px shrink-0 bg-[#CFE4F2] dark:bg-[#234368]"
                   />
                 )}
               </div>
@@ -525,6 +581,17 @@ export function TopNav({
           })}
         </div>
       </nav>
+
+      {easterToast && (
+        <div
+          role="status"
+          data-testid="emblem-easter-toast"
+          className="no-print animate-toast-in fixed left-1/2 top-[72px] z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full border border-[#8AD1F6] bg-white/95 px-4 py-1.5 text-xs font-bold text-[#003C71] shadow-[0_8px_24px_rgba(14,82,135,0.18)] backdrop-blur-md dark:border-[#2B5889] dark:bg-[#0D2140]/95 dark:text-white"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#007CE0]" aria-hidden="true" />
+          <span className="truncate">{easterToast}</span>
+        </div>
+      )}
     </>
   );
 }

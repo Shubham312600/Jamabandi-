@@ -1,29 +1,43 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Bot,
+  Building2,
   Calculator,
+  Calendar,
+  Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Download,
   FileSearch,
   FileText,
   GitCompare,
   History,
+  Home,
+  Info,
+  MapPin,
   Mic,
   MicOff,
   Paperclip,
+  PieChart,
   Plus,
   RefreshCw,
-  Send,
+  Ruler,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  User,
+  Users,
   Wrench,
   X,
   XCircle,
 } from 'lucide-react';
+import { AiRobotAvatar, SoftBlueBackgroundCurve } from '../components/JamabandiHomeArtwork.tsx';
+import { downloadDataUrlAsPdf, generatePdfDataUrlFromTables } from '../utils/storage.ts';
 import type {
   AiAppContextSnapshot,
   AiAttachment,
@@ -177,6 +191,88 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatChatTimestamp(millis: number): string {
+  try {
+    return new Date(millis).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function isNamasteGreeting(text: string): boolean {
+  return /\b(namaste|namaskar)\b|नमस्ते|नमस्कार/i.test(text);
+}
+
+interface StructuredRowItem {
+  label: string;
+  value: string;
+}
+
+function pickFieldIcon(label: string) {
+  const lower = label.toLowerCase();
+  if (lower.includes('khewat') || lower.includes('खेवट')) return FileText;
+  if (lower.includes('khatauni') || lower.includes('खतौनी') || lower.includes('owner') || lower.includes('buyer') || lower.includes('category')) return Users;
+  if (lower.includes('village') || lower.includes('गांव') || lower.includes('locality')) return Home;
+  if (lower.includes('tehsil') || lower.includes('तहसील')) return MapPin;
+  if (lower.includes('district') || lower.includes('जिला')) return Building2;
+  if (lower.includes('area') || lower.includes('kanal') || lower.includes('marla') || lower.includes('sq') || lower.includes('acre')) return Ruler;
+  if (lower.includes('share') || lower.includes('हिस्सा') || lower.includes('rate') || lower.includes('%')) return PieChart;
+  if (lower.includes('year') || lower.includes('date') || lower.includes('साल')) return Calendar;
+  if (lower.includes('duty') || lower.includes('stamp') || lower.includes('fee') || lower.includes('total') || lower.includes('value') || lower.includes('₹')) return Calculator;
+  return CheckCircle2;
+}
+
+function extractStructuredRows(msg: AiChatMessage): StructuredRowItem[] {
+  const rows: StructuredRowItem[] = [];
+  if (!msg.toolResults || msg.toolResults.length === 0) return rows;
+
+  for (const res of msg.toolResults) {
+    const data = res.data as
+      | {
+          kind?: string;
+          rows?: Array<{ label: string; value: string }>;
+          comparison?: NakalComparisonResult;
+        }
+      | undefined;
+
+    if (data?.kind === 'calculation_card' && Array.isArray(data.rows)) {
+      for (const r of data.rows) {
+        if (r?.label && r?.value) {
+          rows.push({ label: r.label, value: r.value });
+        }
+      }
+    } else if (data?.comparison && Array.isArray(data.comparison.diffs)) {
+      for (const d of data.comparison.diffs.slice(0, 8)) {
+        rows.push({
+          label: d.key,
+          value: `${d.beforeText || '—'} → ${d.afterText || '—'}`,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+function getCardNoteText(msg: AiChatMessage, isHindi: boolean): string {
+  if (msg.error) {
+    return isHindi
+      ? 'यह उत्तर पूरा नहीं हो सका। आप नीचे AI टूल्स या ऑफ़लाइन कैलकुलेटर भी उपयोग कर सकते हैं।'
+      : 'This reply could not be completed. You can retry or use AI Tools and offline calculators.';
+  }
+  if (msg.provenanceNote) return msg.provenanceNote;
+  const cardWithNote = msg.toolResults?.find(
+    (tr) => typeof (tr.data as { note?: string } | undefined)?.note === 'string',
+  );
+  const toolNote = (cardWithNote?.data as { note?: string } | undefined)?.note;
+  if (toolNote) return toolNote;
+  return isHindi
+    ? 'सूचनात्मक AI सारांश — कृपया किसी भी कानूनी उपयोग से पहले आधिकारिक जमाबंदी नकल से सत्यापित करें।'
+    : 'Informational AI summary — always verify against the official Jamabandi Nakal before legal use.';
+}
+
 async function parseJsonSafe<T>(res: Response): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   const raw = await res.text();
   if (!raw) {
@@ -319,6 +415,15 @@ export function AiAssistantScreen({
   const [deniedIds, setDeniedIds] = useState<Set<string>>(new Set());
   const [isListening, setIsListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [detailModalMsg, setDetailModalMsg] = useState<AiChatMessage | null>(null);
+  const [robotCelebrate, setRobotCelebrate] = useState(false);
+  const [sonarBurstId, setSonarBurstId] = useState(0);
+  const [sendLaunchId, setSendLaunchId] = useState(0);
+  const [namasteGlowId, setNamasteGlowId] = useState(0);
+  const robotTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const celebrateTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   // Tools filter
   const [toolFilter, setToolFilter] = useState<'all' | AiToolCategory>('all');
@@ -390,8 +495,19 @@ export function AiAssistantScreen({
         // ignore stop errors on unmount
       }
       recognitionRef.current = null;
+      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!detailModalMsg) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDetailModalMsg(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailModalMsg]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
@@ -654,6 +770,10 @@ export function AiAssistantScreen({
       },
     );
     const sendingAttachments = [...attachments];
+    setSendLaunchId((id) => id + 1);
+    if (isNamasteGreeting(text)) {
+      setNamasteGlowId((id) => id + 1);
+    }
     appendMessage(userMsg);
     setDraftInput('');
     setAttachments([]);
@@ -980,72 +1100,230 @@ export function AiAssistantScreen({
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
-  return (
-    <div className="mx-auto max-w-6xl px-3 pb-24 pt-4 sm:px-6 md:pb-10">
-      {/* Header Banner */}
-      <div className="mb-3 overflow-hidden rounded-2xl border border-[#20C7C2]/25 bg-gradient-to-br from-[#071426] via-[#0B2344] to-[#0E3B63] px-4 py-3.5 text-white shadow-md sm:px-5 sm:py-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#20C7C2]/40 bg-[#20C7C2]/15 text-[#20C7C2]">
-              <Sparkles className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="truncate text-base font-bold tracking-tight sm:text-lg">
-                {language === 'hi' ? 'AI सहायक और नकल इंटेलिजेंस' : 'AI Assistant & Nakal Intelligence'}
-              </h1>
-              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-300">
-                <span
-                  data-testid="ai-status-badge"
-                  className={status?.available ? 'font-medium text-[#7AF0EB]' : 'font-medium text-amber-200'}
-                >
-                  {isCheckingStatus
-                    ? 'Checking AI status...'
-                    : status?.available
-                      ? `Ready · ${selectedModel}`
-                      : 'AI Key Not Set'}
-                </span>
-                {status?.accessMode === 'public_anonymous' && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-400">·</span>
-                    <span data-testid="ai-access-badge" className="text-[#BFF8F5]">
-                      {language === 'hi' ? 'सार्वजनिक एक्सेस' : 'Public Access'}
-                    </span>
-                  </>
-                )}
-              </p>
-            </div>
-          </div>
+  const isHindi = language === 'hi';
 
+  const handleRobotTap = () => {
+    const now = Date.now();
+    if (now - robotTapsRef.current.lastAt > 1400) {
+      robotTapsRef.current = { count: 1, lastAt: now };
+    } else {
+      robotTapsRef.current = { count: robotTapsRef.current.count + 1, lastAt: now };
+    }
+    if (robotTapsRef.current.count >= 3) {
+      robotTapsRef.current = { count: 0, lastAt: 0 };
+      setRobotCelebrate(false);
+      window.setTimeout(() => setRobotCelebrate(true), 10);
+      onNotify(
+        isHindi ? 'नमस्ते! आज क्या भूमि रिकॉर्ड देखें?' : 'Namaste! Ready to explore your land records.',
+      );
+      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
+      celebrateTimerRef.current = window.setTimeout(() => setRobotCelebrate(false), 1800);
+    }
+  };
+
+  const handleCopyMessage = async (msg: AiChatMessage) => {
+    const structured = extractStructuredRows(msg);
+    const parts = [msg.text];
+    if (structured.length > 0) {
+      parts.push('', ...structured.map((r) => `${r.label}: ${r.value}`));
+    }
+    const note = getCardNoteText(msg, isHindi);
+    if (note) parts.push('', `Note: ${note}`);
+    const payload = parts.join('\n').trim();
+    try {
+      await navigator.clipboard.writeText(payload);
+      setCopiedMsgId(msg.id);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedMsgId(null), 1800);
+    } catch {
+      onNotify(isHindi ? 'कॉपी करने में असमर्थ।' : 'Unable to copy to clipboard.');
+    }
+  };
+
+  const handleDownloadMessagePdf = (msg: AiChatMessage) => {
+    const structured = extractStructuredRows(msg);
+    const note = getCardNoteText(msg, isHindi);
+    const tables =
+      structured.length > 0
+        ? [
+            {
+              title: 'Structured Summary',
+              headers: ['Field', 'Value'],
+              rows: structured.map((r) => [r.label, r.value]),
+            },
+          ]
+        : [
+            {
+              title: 'AI Response Summary',
+              headers: ['Detail'],
+              rows: msg.text
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .slice(0, 60)
+                .map((line) => [line]),
+            },
+          ];
+
+    const { dataUrl, hasDevanagariWarning } = generatePdfDataUrlFromTables({
+      title: 'Jamabandi AI Summary (Informational Only - Not Valid for Legal Use)',
+      sourceUrl: 'https://jamabandi.nic.in/',
+      tables,
+      serverNotice: note,
+      metadataLine: `Generated: ${new Date(msg.createdAtMillis).toLocaleString('en-IN')}  |  Model: ${msg.modelUsed || selectedModel}  |  Not an official certified copy`,
+    });
+    const ok = downloadDataUrlAsPdf(dataUrl, `jamabandi_ai_${msg.id}`);
+    if (!ok) {
+      onNotify(isHindi ? 'इस ब्राउज़र में PDF डाउनलोड विफल रहा।' : 'Unable to download PDF in this browser.');
+      return;
+    }
+    onNotify(
+      hasDevanagariWarning
+        ? isHindi
+          ? 'PDF डाउनलोड हुई (पूर्ण हिंदी स्क्रिप्ट के लिए Print-to-PDF उपयोग करें)।'
+          : 'PDF downloaded (use Print-to-PDF for full Devanagari script).'
+        : isHindi
+          ? 'सूचनात्मक PDF डाउनलोड हो गई।'
+          : 'Informational PDF downloaded.',
+    );
+  };
+
+  const aiStatusState: 'checking' | 'online' | 'offline' = isCheckingStatus
+    ? 'checking'
+    : status?.available
+      ? 'online'
+      : 'offline';
+  const aiStatusLabel = isCheckingStatus
+    ? isHindi
+      ? 'जांच...'
+      : 'Checking'
+    : status?.available
+      ? isHindi
+        ? 'ऑनलाइन'
+        : 'Online'
+      : isHindi
+        ? 'अनुपलब्ध'
+        : 'Offline';
+
+  return (
+    <div className="relative min-h-[calc(100dvh-64px)] overflow-x-clip bg-gradient-to-b from-[#D7F0FD] via-[#E5F6FE] to-[#DCF2FD] pb-[154px] dark:from-[#06152B] dark:via-[#081D3A] dark:to-[#071831] lg:pb-[98px]">
+      <SoftBlueBackgroundCurve />
+
+      <div
+        className={`relative z-10 mx-auto w-full px-3 pt-3 sm:px-4 ${
+          subTab === 'chat' ? 'max-w-xl' : 'max-w-5xl'
+        }`}
+      >
+      {/* Top Soft Blue AI Identity Card (matches Home reference) */}
+      <div className="animate-card-enter relative mb-2.5 overflow-hidden rounded-[24px] border border-[#C6E4F5] bg-white/95 px-3 py-2.5 shadow-[0_6px_22px_rgba(14,82,135,0.08)] backdrop-blur-sm dark:border-[#1E3B63] dark:bg-[#0D2140]/95 sm:px-3.5 sm:py-3">
+        {namasteGlowId > 0 && (
+          <div
+            key={namasteGlowId}
+            aria-hidden="true"
+            className="animate-namaste-glow pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-transparent via-[#52EEFF]/35 to-transparent"
+          />
+        )}
+        <div className="relative z-10 flex items-center gap-2.5 sm:gap-3.5">
           <button
             type="button"
-            onClick={() => void fetchStatus()}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/20"
+            data-testid="ai-robot-avatar-btn"
+            aria-label={isHindi ? 'जमाबंदी AI रोबोट' : 'Jamabandi AI Robot'}
+            onClick={handleRobotTap}
+            className="btn-press shrink-0 rounded-full focus:outline-none"
           >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Refresh
+            <AiRobotAvatar
+              className="h-[66px] w-[66px] sm:h-[78px] sm:w-[78px]"
+              celebrate={robotCelebrate}
+            />
           </button>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <h1 className="font-display whitespace-nowrap text-[14.5px] font-bold leading-tight tracking-[-0.02em] text-[#003C71] dark:text-white sm:text-[18px] sm:tracking-[-0.01em]">
+                {isHindi ? 'जमाबंदी AI सहायक' : 'Jamabandi AI Assistant'}
+              </h1>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="ai-status-badge"
+                  onClick={() => setSonarBurstId((id) => id + 1)}
+                  className={`relative inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold sm:gap-1.5 sm:px-2.5 sm:text-[11px] ${
+                    aiStatusState === 'online'
+                      ? 'border-[#BCEBD0] bg-[#D9F8E5] text-[#0E8F47]'
+                      : aiStatusState === 'checking'
+                        ? 'border-[#CFE4F6] bg-[#E8F5FE] text-[#1A5888] dark:border-[#2C4E78] dark:bg-[#173359] dark:text-[#CBE6FF]'
+                        : 'border-[#F2C7CB] bg-[#FDEEEF] text-[#B8323E] dark:border-[#5D2930] dark:bg-[#3B181E] dark:text-[#F9B7BE]'
+                  }`}
+                >
+                  <span className="relative flex h-2 w-2 items-center justify-center sm:h-2.5 sm:w-2.5">
+                    {sonarBurstId > 0 && (
+                      <span
+                        key={sonarBurstId}
+                        aria-hidden="true"
+                        className={`animate-sonar-ring pointer-events-none absolute inset-0 rounded-full ${
+                          aiStatusState === 'online'
+                            ? 'bg-[#12B75A]'
+                            : aiStatusState === 'checking'
+                              ? 'bg-[#2C8CE0]'
+                              : 'bg-[#D9535D]'
+                        }`}
+                      />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 rounded-full sm:h-2.5 sm:w-2.5 ${
+                        aiStatusState === 'online'
+                          ? 'bg-[#12B75A]'
+                          : aiStatusState === 'checking'
+                            ? 'bg-[#2C8CE0]'
+                            : 'bg-[#D9535D]'
+                      }`}
+                    />
+                  </span>
+                  {aiStatusLabel}
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Refresh AI status"
+                  title="Refresh AI status"
+                  onClick={() => void fetchStatus()}
+                  className="btn-press flex h-6 w-6 items-center justify-center rounded-full border border-[#D4EAFB] bg-[#F2FAFF] text-[#007CE0] hover:bg-[#E1F3FE] dark:border-[#244670] dark:bg-[#102747] dark:text-[#55BEFF]"
+                >
+                  <RefreshCw className={`h-3 w-3 ${isCheckingStatus ? 'animate-spin' : ''}`} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <p className="mt-0.5 text-[12px] font-medium leading-[1.32] text-[#0A4675] dark:text-[#BDD7F2] sm:text-[13px]">
+              {isHindi
+                ? 'हिंदी, अंग्रेज़ी या हिंग्लिश में अपने भूमि रिकॉर्ड के बारे में पूछें'
+                : 'Ask anything about your land records in Hindi, English or Hinglish'}
+            </p>
+          </div>
         </div>
 
         {statusError && (
-          <p className="mt-2.5 text-xs text-red-200">
+          <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
             Unable to reach `/api/ai/status`: {statusError}
           </p>
         )}
         {!status?.available && !statusError && status?.note && (
-          <p className="mt-2 text-xs text-amber-100/90">
+          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
             {status.note}
           </p>
         )}
       </div>
 
-      {/* Sub-navigation */}
-      <div className="mb-4 flex flex-wrap gap-2">
+      {/* Compact Soft Blue Sub-Navigation Pills */}
+      <div className="no-scrollbar mb-2.5 flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
         {(
           [
-            { id: 'chat', label: language === 'hi' ? 'चैट' : 'Chat', icon: Bot },
-            { id: 'nakal', label: language === 'hi' ? 'नकल इंटेलिजेंस' : 'Nakal Intelligence', icon: FileSearch },
-            { id: 'tools', label: `${language === 'hi' ? 'AI टूल्स' : 'AI Tools'} (${JAMABANDI_TOOL_REGISTRY.length})`, icon: Wrench },
-            { id: 'memory', label: language === 'hi' ? 'मेमोरी' : 'Memory', icon: ShieldCheck },
+            { id: 'chat', label: isHindi ? 'चैट' : 'Chat', icon: Bot },
+            { id: 'nakal', label: isHindi ? 'नकल इंटेलिजेंस' : 'Nakal Intelligence', icon: FileSearch },
+            { id: 'tools', label: `${isHindi ? 'AI टूल्स' : 'AI Tools'} (${JAMABANDI_TOOL_REGISTRY.length})`, icon: Wrench },
+            { id: 'memory', label: isHindi ? 'मेमोरी' : 'Memory', icon: ShieldCheck },
           ] as Array<{ id: AiSubTab; label: string; icon: typeof Bot }>
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1056,27 +1334,27 @@ export function AiAssistantScreen({
               type="button"
               data-testid={`ai-subtab-${tab.id}`}
               onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`btn-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11.5px] font-semibold shadow-sm ${
                 active
-                  ? 'border-[#20C7C2] bg-[#0B2344] text-[#20C7C2] shadow-sm'
-                  : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
+                  ? 'border-[#007CE0] bg-gradient-to-r from-[#0B6CD4] to-[#007CE0] text-white'
+                  : 'border-[#C6E4F5] bg-white/90 text-[#0A4675] hover:border-[#8AD1F6] hover:bg-white dark:border-[#1E3B63] dark:bg-[#0D2140]/90 dark:text-[#CBE6FF]'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {tab.label}
             </button>
           );
         })}
       </div>
 
-      {/* -------------------- CHAT TAB -------------------- */}
+      {/* -------------------- CHAT TAB (Exact Soft Blue Reference UI) -------------------- */}
       {subTab === 'chat' && (
         <div className="space-y-3">
-          {/* Compact Single-Row Control Bar (Model, Persona, Sessions) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2">
+          {/* Compact Soft Blue Model / Persona / Sessions Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-[#C6E4F5] bg-white/85 px-2.5 py-2 shadow-[0_3px_12px_rgba(14,82,135,0.05)] backdrop-blur-sm dark:border-[#1E3B63] dark:bg-[#0D2140]/85">
+            <div className="flex flex-wrap items-center gap-1.5">
               <div
-                className="inline-flex rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] p-0.5"
+                className="inline-flex rounded-full border border-[#CBE6F7] bg-[#EFF8FE] p-0.5 dark:border-[#244670] dark:bg-[#0A1D38]"
                 role="radiogroup"
                 aria-label="Gemini model"
               >
@@ -1089,24 +1367,24 @@ export function AiAssistantScreen({
                     data-testid={`ai-model-${m.id}`}
                     title={m.description}
                     onClick={() => setSelectedModel(m.id)}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    className={`btn-press whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-semibold ${
                       selectedModel === m.id
-                        ? 'bg-[#0B2344] text-white shadow-sm'
-                        : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
+                        ? 'bg-[#007CE0] text-white shadow-sm'
+                        : 'text-[#316083] hover:text-[#003C71] dark:text-[#A9C6E4] dark:hover:text-white'
                     }`}
                   >
-                    {m.label}
+                    {m.id === 'gemini-3.5-flash-lite' ? 'Flash Lite' : 'Helium'}
                   </button>
                 ))}
               </div>
 
-              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+              <label className="inline-flex items-center">
                 <span className="sr-only">Assistant persona</span>
                 <select
                   aria-label="Assistant persona"
                   value={persona}
                   onChange={(e) => setPersona(e.target.value as typeof persona)}
-                  className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-on-surface)] focus:border-[#20C7C2] focus:outline-none"
+                  className="rounded-full border border-[#CBE6F7] bg-[#EFF8FE] px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] focus:border-[#007CE0] focus:outline-none dark:border-[#244670] dark:bg-[#0A1D38] dark:text-white"
                 >
                   {PERSONAS.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -1117,54 +1395,56 @@ export function AiAssistantScreen({
               </label>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 aria-expanded={showSessions}
                 onClick={() => setShowSessions((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                className={`btn-press inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold ${
                   showSessions
-                    ? 'border-[#20C7C2] bg-[#0B2344] text-[#20C7C2]'
-                    : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:border-[var(--color-primary)]'
+                    ? 'border-[#007CE0] bg-[#007CE0] text-white'
+                    : 'border-[#CBE6F7] bg-[#EFF8FE] text-[#003C71] hover:border-[#8AD1F6] dark:border-[#244670] dark:bg-[#0A1D38] dark:text-[#CBE6FF]'
                 }`}
               >
-                <History className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Chats ({sessions.length})</span>
+                <History className="h-3 w-3" aria-hidden="true" />
+                <span>{sessions.length}</span>
               </button>
               <button
                 type="button"
                 title="New conversation"
+                aria-label="New conversation"
                 onClick={() => {
                   const next = createEmptySession(persona);
                   setSessions((prev) => [next, ...prev]);
                   setActiveSessionId(next.id);
                 }}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#20C7C2]/50 bg-[#0B2344] text-[#20C7C2] hover:opacity-90"
+                className="btn-press inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#8AD1F6] bg-[#D9F1FE] text-[#007CE0] hover:bg-[#C6E9FD] dark:border-[#2B5889] dark:bg-[#17355B] dark:text-[#55BEFF]"
               >
-                <Plus className="h-4 w-4" aria-hidden="true" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 title="Export current chat"
+                aria-label="Export current chat"
                 onClick={exportSessionJson}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface-variant)] hover:text-[var(--color-primary)]"
+                className="btn-press inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#CBE6F7] bg-[#EFF8FE] text-[#316083] hover:text-[#007CE0] dark:border-[#244670] dark:bg-[#0A1D38] dark:text-[#A9C6E4]"
               >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <Download className="h-3 w-3" aria-hidden="true" />
               </button>
             </div>
           </div>
 
           {/* Collapsible Sessions Drawer */}
           {showSessions && (
-            <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-3">
-              <div className="grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+            <div className="animate-card-enter rounded-[20px] border border-[#C6E4F5] bg-white/95 p-3 shadow-[0_6px_20px_rgba(14,82,135,0.08)] dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
+              <div className="grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2">
                 {sessions.map((s) => (
                   <div
                     key={s.id}
-                    className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs ${
+                    className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-xs ${
                       s.id === activeSession?.id
-                        ? 'border-[#20C7C2] bg-[#20C7C2]/10 font-semibold text-[var(--color-on-surface)]'
-                        : 'border-[var(--color-outline-variant)] hover:bg-[var(--color-background)]'
+                        ? 'border-[#8AD1F6] bg-[#E3F3FD] font-semibold text-[#003C71] dark:border-[#2B5889] dark:bg-[#17355B] dark:text-white'
+                        : 'border-[#DCEEF9] bg-[#F6FBFF] text-[#316083] hover:bg-[#EAF6FE] dark:border-[#1E3B63] dark:bg-[#102747] dark:text-[#A9C6E4]'
                     }`}
                   >
                     <button
@@ -1188,7 +1468,7 @@ export function AiAssistantScreen({
                             if (fallback) setActiveSessionId(fallback.id);
                           }
                         }}
-                        className="ml-1.5 text-[var(--color-on-surface-variant)] hover:text-red-500"
+                        className="ml-1.5 text-[#54758A] hover:text-red-500"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
                       </button>
@@ -1199,209 +1479,314 @@ export function AiAssistantScreen({
             </div>
           )}
 
-          {/* Main Chat Column */}
-          <section className="flex min-h-[420px] flex-col rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] sm:min-h-[500px]">
-            {/* Message Stream */}
-            <div className="flex-1 space-y-3 overflow-y-auto p-4">
-              {(!activeSession || activeSession.messages.length === 0) && (
-                <div className="py-6 text-center">
-                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0B2344] text-[#20C7C2]">
-                    <Bot className="h-6 w-6" />
-                  </div>
-                  <h3 className="text-sm font-bold text-[var(--color-on-surface)]">
-                    Ask Jamabandi AI or run a safe tool
-                  </h3>
-                  <p className="mx-auto mt-1 max-w-md text-xs text-[var(--color-on-surface-variant)]">
-                    Official land records always come from jamabandi.nic.in with manual CAPTCHA entry. Deterministic calculators never guess.
-                  </p>
-                  <div className="mt-4 flex flex-wrap justify-center gap-2">
-                    {QUICK_PROMPTS.map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() => void handleSendMessage(prompt)}
-                        className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-surface)] transition-colors hover:border-[#20C7C2] hover:text-[var(--color-primary)]"
-                      >
-                        {prompt}
-                      </button>
-                    ))}
-                  </div>
+          {/* Airy Soft Blue Conversation Stream (directly on ice-blue canvas like reference) */}
+          <section className="space-y-3.5 py-1">
+            {(!activeSession || activeSession.messages.length === 0) && (
+              <div className="animate-card-enter rounded-[24px] border border-[#C6E4F5] bg-white/95 p-5 text-center shadow-[0_6px_22px_rgba(14,82,135,0.08)] dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
+                <div className="mx-auto mb-2.5 flex justify-center">
+                  <AiRobotAvatar className="h-14 w-14" />
                 </div>
-              )}
+                <h2 className="font-display text-[15.5px] font-bold text-[#003C71] dark:text-white">
+                  {isHindi ? 'जमाबंदी AI से कुछ भी पूछें' : 'Ask Jamabandi AI or run a safe tool'}
+                </h2>
+                <p className="mx-auto mt-1 max-w-md text-[12px] text-[#316083] dark:text-[#A9C6E4]">
+                  {isHindi
+                    ? 'आधिकारिक भूमि रिकॉर्ड हमेशा jamabandi.nic.in से मैनुअल CAPTCHA के साथ आते हैं।'
+                    : 'Official land records always come from jamabandi.nic.in with manual CAPTCHA entry. Deterministic calculators never guess.'}
+                </p>
+                <div className="mt-3.5 flex flex-wrap justify-center gap-1.5">
+                  {QUICK_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => void handleSendMessage(prompt)}
+                      className="btn-press rounded-full border border-[#BFE2F6] bg-[#EFF8FE] px-3 py-1.5 text-[11.5px] font-medium text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#DFF1FD] dark:border-[#244670] dark:bg-[#112A4A] dark:text-[#DCEEFF]"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
-              {activeSession?.messages.map((msg) => (
+            {activeSession?.messages.map((msg) => {
+              if (msg.role === 'user') {
+                return (
+                  <div
+                    key={msg.id}
+                    data-testid="chat-user-bubble"
+                    className="animate-msg-user flex justify-end"
+                  >
+                    <div className="relative max-w-[84%] rounded-[20px] rounded-tr-[6px] border border-[#9ED5F6] bg-[#D9F1FE] px-3.5 py-2.5 text-[#003C71] shadow-[0_3px_12px_rgba(14,82,135,0.06)] dark:border-[#2D679D] dark:bg-[#143B68] dark:text-white">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <p className="whitespace-pre-wrap text-[13.5px] font-semibold leading-snug">
+                          {msg.text}
+                        </p>
+                        <span
+                          aria-hidden="true"
+                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#007CE0]/12 text-[#007CE0] dark:bg-[#55BEFF]/20 dark:text-[#55BEFF]"
+                        >
+                          <User className="h-4 w-4 fill-current" />
+                        </span>
+                      </div>
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {msg.attachments.map((att) => (
+                            <span
+                              key={att.id}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#9ED5F6] bg-white/75 px-2 py-0.5 text-[10px] font-medium text-[#003C71] dark:border-[#3972A8] dark:bg-[#0C2647] dark:text-[#DCEEFF]"
+                            >
+                              <Paperclip className="h-3 w-3" aria-hidden="true" />
+                              {att.name} ({formatBytes(att.sizeBytes)})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-1.5 flex items-center justify-end gap-1 text-[10.5px] font-medium text-[#476F8B] dark:text-[#A9C9E8]">
+                        <span>{formatChatTimestamp(msg.createdAtMillis)}</span>
+                        <Check className="h-3.5 w-3.5 text-[#007CE0] dark:text-[#55BEFF]" aria-label="Sent" />
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
+              const structuredRows = extractStructuredRows(msg);
+              const noteText = getCardNoteText(msg, isHindi);
+              const isCopied = copiedMsgId === msg.id;
+
+              return (
                 <div
                   key={msg.id}
-                  className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                  data-testid="chat-assistant-card"
+                  className="animate-msg-ai flex items-start gap-2"
                 >
-                  <div
-                    className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed sm:max-w-[82%] ${
-                      msg.role === 'user'
-                        ? 'bg-[#0B4A9E] text-white'
-                        : msg.error
-                          ? 'border border-red-400/40 bg-red-500/10 text-[var(--color-on-surface)]'
-                          : 'border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)]'
-                    }`}
+                  <button
+                    type="button"
+                    aria-label="Jamabandi AI Avatar"
+                    onClick={handleRobotTap}
+                    className="btn-press mt-0.5 shrink-0 rounded-full focus:outline-none"
                   >
-                    {msg.role === 'assistant' ? (
-                      renderFormattedMessage(msg.text)
-                    ) : (
-                      <p className="whitespace-pre-wrap">{msg.text}</p>
-                    )}
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {msg.attachments.map((att) => (
+                    <AiRobotAvatar className="h-9 w-9 sm:h-10 sm:w-10" />
+                  </button>
+
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div
+                      className={`rounded-[22px] border p-3.5 shadow-[0_6px_22px_rgba(14,82,135,0.08)] backdrop-blur-sm sm:p-4 ${
+                        msg.error
+                          ? 'border-red-300/80 bg-[#FFF5F5] text-[#4A1C1C] dark:border-red-700/50 dark:bg-[#2B1519] dark:text-red-100'
+                          : 'border-[#C8E5F4] bg-white/95 text-[#245778] dark:border-[#1E3B63] dark:bg-[#0D2140]/95 dark:text-[#DCEEFF]'
+                      }`}
+                    >
+                      {/* Main reply prose */}
+                      <div className="text-[13px] font-medium leading-relaxed text-[#003C71] dark:text-white">
+                        {renderFormattedMessage(msg.text)}
+                      </div>
+
+                      {/* Real structured key-value rows (from toolResults — never fabricated) */}
+                      {structuredRows.length > 0 && (
+                        <div className="mt-3 border-t border-[#DCEEF9] pt-2.5 dark:border-[#1E3B63]">
+                          <dl className="space-y-2">
+                            {structuredRows.map((row, idx) => {
+                              const RowIcon = pickFieldIcon(row.label);
+                              return (
+                                <div
+                                  key={`${msg.id}_row_${idx}`}
+                                  style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}
+                                  className="animate-row-enter flex items-baseline gap-2.5 text-[12.5px]"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#E6F4FE] text-[#007CE0] dark:bg-[#17355B] dark:text-[#55BEFF]"
+                                  >
+                                    <RowIcon className="h-3.5 w-3.5" />
+                                  </span>
+                                  <dt className="w-[42%] max-w-[140px] shrink-0 font-semibold text-[#245778] dark:text-[#A9C6E4]">
+                                    {row.label}
+                                  </dt>
+                                  <span aria-hidden="true" className="text-[#54758A]">:</span>
+                                  <dd className="min-w-0 flex-1 break-words font-bold text-[#003C71] dark:text-white">
+                                    {row.value}
+                                  </dd>
+                                </div>
+                              );
+                            })}
+                          </dl>
+                        </div>
+                      )}
+
+                      {/* Soft Blue Note Info Panel */}
+                      <div className="mt-3 flex items-start gap-2 rounded-[14px] border border-[#C8E5F4] bg-[#E3F3FD] px-3 py-2 text-[11.5px] leading-snug text-[#245778] dark:border-[#244D7A] dark:bg-[#122D4E] dark:text-[#CBE6FF]">
+                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                        <div>
+                          <span className="font-bold text-[#003C71] dark:text-white">
+                            {isHindi ? 'नोट:' : 'Note:'}
+                          </span>{' '}
+                          <span>{noteText}</span>
+                        </div>
+                      </div>
+
+                      {/* Timestamp */}
+                      <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px] font-medium text-[#54758A] dark:text-[#8FB0CE]">
+                        {msg.modelUsed && (
+                          <span className="opacity-80">{msg.modelUsed === 'gemini-3.5-flash-lite' ? 'Flash Lite' : 'Helium'}</span>
+                        )}
+                        <span>{formatChatTimestamp(msg.createdAtMillis)}</span>
+                      </div>
+
+                      {/* Compact Outlined Pill Action Buttons (Copy | Download PDF | View Details) */}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-[#E6F2FA] pt-2.5 dark:border-[#1E3B63] sm:gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="ai-action-copy"
+                          onClick={() => void handleCopyMessage(msg)}
+                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white dark:hover:bg-[#16345B] sm:px-2.5 sm:text-[11px]"
+                        >
+                          {isCopied ? (
+                            <Check className="animate-pop-check h-3 w-3 text-[#0EB05B] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Copy className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                          )}
+                          <span>{isCopied ? (isHindi ? 'कॉपी हुआ' : 'Copied') : (isHindi ? 'कॉपी' : 'Copy')}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="ai-action-pdf"
+                          onClick={() => handleDownloadMessagePdf(msg)}
+                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white dark:hover:bg-[#16345B] sm:px-2.5 sm:text-[11px]"
+                        >
+                          <Download className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                          <span>{isHindi ? 'PDF डाउनलोड' : 'Download PDF'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="ai-action-details"
+                          onClick={() => setDetailModalMsg(msg)}
+                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#003C71] hover:border-[#6CC4F2] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white dark:hover:bg-[#16345B] sm:px-2.5 sm:text-[11px]"
+                        >
+                          <Search className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF] sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                          <span>{isHindi ? 'विवरण देखें' : 'View Details'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Tool status badge summary when toolResults present */}
+                    {msg.toolResults && msg.toolResults.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pl-1">
+                        {msg.toolResults.map((res, idx) => (
                           <span
-                            key={att.id}
-                            className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-0.5 text-[10px]"
+                            key={`${msg.id}_tb_${idx}`}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                              res.ok
+                                ? 'border-[#BCEBD0] bg-[#D9F8E5] text-[#0E8F47]'
+                                : 'border-[#F2C7CB] bg-[#FDEEEF] text-[#B8323E]'
+                            }`}
                           >
-                            <Paperclip className="h-3 w-3" />
-                            {att.name} ({formatBytes(att.sizeBytes)})
+                            {res.ok ? (
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <XCircle className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            <span>{res.tool}</span>
                           </span>
                         ))}
                       </div>
                     )}
-                    {msg.provenanceNote && (
-                      <p className="mt-1.5 text-[10px] opacity-70">{msg.provenanceNote}</p>
+
+                    {/* Pending Approval Cards (Tier 2-3) */}
+                    {msg.pendingToolCalls && msg.pendingToolCalls.length > 0 && (
+                      <div className="space-y-2">
+                        {msg.pendingToolCalls.map((call) => {
+                          const executed = executedIds[call.callId];
+                          const denied = deniedIds.has(call.callId);
+                          return (
+                            <div
+                              key={call.callId}
+                              className="animate-card-enter rounded-[18px] border border-amber-300 bg-[#FFF9EB] p-3 text-xs text-[#4B3200] shadow-sm dark:border-amber-600/50 dark:bg-[#2F2410] dark:text-amber-100"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 font-bold">
+                                  <ShieldAlert className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                                  {call.title}
+                                </span>
+                                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold">
+                                  Tier {call.riskTier} • {describeToolRiskTier(call.riskTier)}
+                                </span>
+                              </div>
+                              <pre className="mt-1.5 overflow-x-auto rounded-lg bg-black/5 p-2 text-[10px] dark:bg-black/25">
+                                {JSON.stringify(call.arguments, null, 2)}
+                              </pre>
+                              {executed ? (
+                                <p className="mt-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                  {executed.ok ? 'Executed:' : 'Failed:'} {executed.summary}
+                                </p>
+                              ) : denied ? (
+                                <p className="mt-2 text-[11px] font-semibold opacity-75">
+                                  Denied by user.
+                                </p>
+                              ) : (
+                                <div className="mt-2 flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isSending}
+                                    onClick={() => void handleApproveCall(call)}
+                                    className="btn-press rounded-full bg-[#007CE0] px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"
+                                  >
+                                    Approve & Run
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isSending}
+                                    onClick={() => handleDenyCall(call)}
+                                    className="btn-press rounded-full border border-[#BFE2F6] bg-white px-3.5 py-1.5 text-[11px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] disabled:opacity-50"
+                                  >
+                                    Deny
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
-
-                  {/* Tool execution cards */}
-                  {msg.toolResults && msg.toolResults.length > 0 && (
-                    <div className="mt-2 w-full max-w-[90%] space-y-2 sm:max-w-[82%]">
-                      {msg.toolResults.map((res, idx) => {
-                        const cardData = res.data as
-                          | {
-                              kind?: string;
-                              title?: string;
-                              rows?: Array<{ label: string; value: string }>;
-                              note?: string;
-                              comparison?: NakalComparisonResult;
-                            }
-                          | undefined;
-                        return (
-                          <div
-                            key={`${msg.id}_tr_${idx}`}
-                            className="rounded-xl border border-[#20C7C2]/30 bg-[#071426] p-3 text-xs text-slate-100"
-                          >
-                            <div className="mb-1 flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-[#20C7C2]">
-                                {res.ok ? (
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                                ) : (
-                                  <XCircle className="h-3.5 w-3.5 text-red-400" />
-                                )}
-                                {res.tool}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {res.ok ? 'Verified ok:true' : res.errorCode || 'Failed'}
-                              </span>
-                            </div>
-                            <p className="text-slate-200">{res.summary}</p>
-                            {cardData?.kind === 'calculation_card' && cardData.rows && (
-                              <div className="mt-2 rounded-lg border border-white/10 bg-white/5 p-2.5">
-                                <div className="mb-1.5 flex items-center gap-1 text-[11px] font-bold text-[#7AF0EB]">
-                                  <Calculator className="h-3.5 w-3.5" />
-                                  {cardData.title}
-                                </div>
-                                <dl className="space-y-1 text-[11px]">
-                                  {cardData.rows.map((r) => (
-                                    <div key={r.label} className="flex justify-between gap-3">
-                                      <dt className="text-slate-400">{r.label}</dt>
-                                      <dd className="font-semibold text-white">{r.value}</dd>
-                                    </div>
-                                  ))}
-                                </dl>
-                                {cardData.note && (
-                                  <p className="mt-2 text-[10px] text-amber-200">{cardData.note}</p>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Pending Approval Cards (Tier 2-3) */}
-                  {msg.pendingToolCalls && msg.pendingToolCalls.length > 0 && (
-                    <div className="mt-2 w-full max-w-[90%] space-y-2 sm:max-w-[82%]">
-                      {msg.pendingToolCalls.map((call) => {
-                        const executed = executedIds[call.callId];
-                        const denied = deniedIds.has(call.callId);
-                        return (
-                          <div
-                            key={call.callId}
-                            className="rounded-xl border border-amber-400/50 bg-amber-500/10 p-3 text-xs text-[var(--color-on-surface)]"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 font-bold">
-                                <ShieldAlert className="h-4 w-4 text-amber-500" />
-                                {call.title}
-                              </span>
-                              <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold">
-                                Tier {call.riskTier} • {describeToolRiskTier(call.riskTier)}
-                              </span>
-                            </div>
-                            <pre className="mt-1.5 overflow-x-auto rounded-lg bg-black/10 p-2 text-[10px]">
-                              {JSON.stringify(call.arguments, null, 2)}
-                            </pre>
-                            {executed ? (
-                              <p className="mt-2 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                                {executed.ok ? 'Executed:' : 'Failed:'} {executed.summary}
-                              </p>
-                            ) : denied ? (
-                              <p className="mt-2 text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
-                                Denied by user.
-                              </p>
-                            ) : (
-                              <div className="mt-2 flex gap-2">
-                                <button
-                                  type="button"
-                                  disabled={isSending}
-                                  onClick={() => void handleApproveCall(call)}
-                                  className="rounded-lg bg-[#0B2344] px-3 py-1.5 text-[11px] font-semibold text-[#20C7C2] hover:bg-[#12345e]"
-                                >
-                                  Approve & Run
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isSending}
-                                  onClick={() => handleDenyCall(call)}
-                                  className="rounded-lg border border-[var(--color-outline)] px-3 py-1.5 text-[11px] font-semibold text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface)]"
-                                >
-                                  Deny
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
-              ))}
+              );
+            })}
 
-              {isSending && (
-                <div className="inline-flex items-center gap-2 rounded-xl border border-[#20C7C2]/30 bg-[#0B2344] px-3 py-2 text-xs text-[#20C7C2]">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  Thinking with Gemini ({selectedModel})...
+            {/* Sequential 3-Dot Typing Indicator */}
+            {isSending && (
+              <div
+                role="status"
+                aria-label="Jamabandi AI is preparing a response"
+                data-testid="ai-typing-indicator"
+                className="animate-msg-ai flex items-center gap-2"
+              >
+                <AiRobotAvatar className="h-9 w-9 sm:h-10 sm:w-10" />
+                <div className="inline-flex items-center gap-1.5 rounded-[18px] border border-[#C8E5F4] bg-white/95 px-4 py-3 shadow-[0_4px_16px_rgba(14,82,135,0.08)] dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
+                  <span className="typing-dot h-2 w-2 rounded-full bg-[#007CE0]" style={{ animationDelay: '0ms' }} />
+                  <span className="typing-dot h-2 w-2 rounded-full bg-[#18B8F2]" style={{ animationDelay: '160ms' }} />
+                  <span className="typing-dot h-2 w-2 rounded-full bg-[#52D1FF]" style={{ animationDelay: '320ms' }} />
                 </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </section>
 
-            {/* Composer */}
-            <div className="border-t border-[var(--color-outline)] p-3">
+          {/* Soft Blue Fixed Bottom Composer (matches Home reference) */}
+          <div className="fixed inset-x-0 bottom-[74px] z-20 px-3 pb-1.5 pt-1 lg:bottom-4">
+            <div className="mx-auto max-w-xl space-y-1.5">
               {attachments.length > 0 && (
-                <div className="mb-2 space-y-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] p-2.5">
+                <div className="animate-card-enter space-y-1.5 rounded-2xl border border-[#C6E4F5] bg-white/95 p-2.5 shadow-md dark:border-[#1E3B63] dark:bg-[#0D2140]/95">
                   <div className="flex flex-wrap gap-1.5">
                     {attachments.map((att) => (
                       <span
                         key={att.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-2 py-1 text-[11px]"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#BFE2F6] bg-[#EFF8FE] px-2.5 py-0.5 text-[11px] font-medium text-[#003C71] dark:border-[#244670] dark:bg-[#102747] dark:text-[#DCEEFF]"
                       >
-                        <FileText className="h-3.5 w-3.5 text-[#20C7C2]" />
+                        <FileText className="h-3 w-3 text-[#007CE0]" aria-hidden="true" />
                         {att.name} ({formatBytes(att.sizeBytes)})
                         <button
                           type="button"
@@ -1415,7 +1800,7 @@ export function AiAssistantScreen({
                       </span>
                     ))}
                   </div>
-                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--color-on-surface-variant)]">
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#316083] dark:text-[#A9C6E4]">
                     <input
                       type="checkbox"
                       checked={uploadConsent}
@@ -1425,10 +1810,14 @@ export function AiAssistantScreen({
                   </label>
                 </div>
               )}
+
               {voiceNote && (
-                <p className="mb-2 text-[11px] text-amber-600 dark:text-amber-300">{voiceNote}</p>
+                <p className="rounded-xl border border-amber-200 bg-amber-50/95 px-3 py-1 text-[11px] text-amber-800 shadow-sm dark:border-amber-800/50 dark:bg-amber-950/80 dark:text-amber-200">
+                  {voiceNote}
+                </p>
               )}
-              <div className="flex items-end gap-2">
+
+              <div className="flex items-center gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1440,55 +1829,66 @@ export function AiAssistantScreen({
                 <button
                   type="button"
                   title="Attach PDF or image (max 4, 5 MB each)"
+                  aria-label={isHindi ? 'फ़ाइल संलग्न करें' : 'Attach document'}
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface-variant)] hover:text-[#20C7C2]"
+                  className="btn-press flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full border border-[#C6E4F5] bg-white/95 text-[#007CE0] shadow-[0_4px_16px_rgba(14,82,135,0.1)] hover:bg-[#F2FAFF] dark:border-[#244670] dark:bg-[#102747] dark:text-[#55BEFF]"
                 >
-                  <Paperclip className="h-4 w-4" />
+                  <Paperclip className="h-[21px] w-[21px] -rotate-12" aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  title="Voice dictation"
-                  onClick={handleVoiceToggle}
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
-                    isListening
-                      ? 'border-red-400 bg-red-500/15 text-red-500'
-                      : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface-variant)] hover:text-[#20C7C2]'
-                  }`}
-                >
-                  {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                </button>
-                <textarea
-                  ref={chatInputRef}
-                  rows={1}
-                  data-testid="ai-chat-input"
-                  value={draftInput}
-                  onChange={(e) => setDraftInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSendMessage();
+
+                <div className="flex h-[52px] min-w-0 flex-1 items-center rounded-full border border-[#BEE0F4] bg-white/95 pl-4 pr-1.5 shadow-[0_4px_18px_rgba(14,82,135,0.1)] focus-within:border-[#3AA4ED] dark:border-[#244670] dark:bg-[#102747]">
+                  <textarea
+                    ref={chatInputRef}
+                    rows={1}
+                    data-testid="ai-chat-input"
+                    value={draftInput}
+                    onChange={(e) => setDraftInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSendMessage();
+                      }
+                    }}
+                    placeholder={
+                      isHindi
+                        ? 'खेवट, नकल, ज़मीन के बारे में पूछें...'
+                        : 'Ask about Khewat, Nakal, Land...'
                     }
-                  }}
-                  placeholder={
-                    language === 'hi'
-                      ? 'कुछ भी पूछें या कैलकुलेशन/नकल काम बताएं...'
-                      : 'Ask about Nakal, Stamp Duty, Khewat/Khasra, or land math...'
-                  }
-                  className="max-h-28 min-h-10 flex-1 resize-y rounded-xl border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-xs text-[var(--color-on-surface)] focus:border-[#20C7C2] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  data-testid="ai-send-btn"
-                  disabled={isSending}
-                  onClick={() => void handleSendMessage()}
-                  className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0B4A9E] to-[#1397B8] px-4 text-xs font-bold text-white shadow hover:opacity-95 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Send</span>
-                </button>
+                    className="h-9 min-w-0 flex-1 resize-none overflow-hidden whitespace-nowrap bg-transparent py-0 text-[12.5px] font-medium leading-[36px] text-[#003C71] placeholder-[#6B8AA3] focus:outline-none dark:text-white dark:placeholder-[#89A8C7] sm:text-[14px]"
+                  />
+
+                  <button
+                    type="button"
+                    title="Voice dictation"
+                    aria-label={isListening ? 'Stop voice dictation' : 'Voice dictation'}
+                    onClick={handleVoiceToggle}
+                    className={`btn-press mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                      isListening
+                        ? 'bg-red-500/15 text-red-500'
+                        : 'text-[#54758A] hover:bg-[#EFF8FE] hover:text-[#007CE0] dark:text-[#A9C6E4]'
+                    }`}
+                  >
+                    {isListening ? <MicOff className="h-4 w-4" aria-hidden="true" /> : <Mic className="h-4 w-4" aria-hidden="true" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="ai-send-btn"
+                    aria-label={isHindi ? 'AI को भेजें' : 'Send to AI'}
+                    disabled={isSending || (!draftInput.trim() && attachments.length === 0)}
+                    onClick={() => void handleSendMessage()}
+                    className="btn-press flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1B9BF7] to-[#0069D9] text-white shadow-[0_4px_12px_rgba(0,105,217,0.34)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    <ArrowRight
+                      key={sendLaunchId}
+                      className={`h-5 w-5 stroke-[2.6] ${sendLaunchId > 0 ? 'animate-send-launch' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
               </div>
             </div>
-          </section>
+          </div>
         </div>
       )}
 
@@ -1966,22 +2366,126 @@ export function AiAssistantScreen({
 
       {/* Selected record footer indicator for Nakal grounding */}
       {selectedRecordId && (
-        <div className="mt-4 flex items-center justify-between rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-[11px] text-[var(--color-on-surface-variant)]">
+        <div className="mt-4 flex items-center justify-between rounded-[18px] border border-[#C6E4F5] bg-white/95 px-3.5 py-2 text-[11px] text-[#316083] shadow-sm dark:border-[#1E3B63] dark:bg-[#0D2140] dark:text-[#A9C6E4]">
           <span>
             Grounded Record:{' '}
-            <strong className="text-[var(--color-on-surface)]">
+            <strong className="text-[#003C71] dark:text-white">
               {vaultRecords.find((r) => r.id === selectedRecordId)?.title ?? selectedRecordId}
             </strong>
           </span>
           <button
             type="button"
             onClick={() => onSelectVaultRecord('')}
-            className="font-semibold text-[var(--color-primary)] hover:underline"
+            className="font-semibold text-[#007CE0] hover:underline dark:text-[#55BEFF]"
           >
             Clear
           </button>
         </div>
       )}
+      </div>
+
+      {/* Animated View Details Modal for AI Response Card */}
+      {detailModalMsg && (() => {
+        const rows = extractStructuredRows(detailModalMsg);
+        const noteText = getCardNoteText(detailModalMsg, isHindi);
+        const isCopied = copiedMsgId === detailModalMsg.id;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isHindi ? 'उत्तर विवरण' : 'Response Details'}
+          >
+            <div
+              className="animate-backdrop-in fixed inset-0 bg-[#051B36]/45 backdrop-blur-[1px]"
+              onClick={() => setDetailModalMsg(null)}
+            />
+            <div
+              data-testid="ai-details-modal"
+              className="animate-modal-in relative z-10 flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden rounded-[24px] border border-[#C6E4F5] bg-white shadow-2xl dark:border-[#1E3B63] dark:bg-[#0D2140]"
+            >
+              <div className="flex items-center justify-between border-b border-[#DCEEF9] bg-gradient-to-r from-[#EFF8FE] to-white px-4 py-3.5 dark:border-[#1E3B63] dark:from-[#122D4E] dark:to-[#0D2140]">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4.5 w-4.5 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                  <h2 className="font-display text-base font-bold text-[#003C71] dark:text-white">
+                    {isHindi ? 'AI उत्तर विवरण' : 'Response Details'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  aria-label={isHindi ? 'बंद करें' : 'Close'}
+                  onClick={() => setDetailModalMsg(null)}
+                  className="btn-press flex h-8 w-8 items-center justify-center rounded-full text-[#376385] hover:bg-[#E3F3FD] dark:text-[#A9C6E4] dark:hover:bg-white/10"
+                >
+                  <X className="h-4.5 w-4.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-3 overflow-y-auto p-4 text-[13px] text-[#245778] dark:text-[#DCEEFF]">
+                <div className="rounded-[16px] border border-[#DCEEF9] bg-[#F7FCFF] p-3 text-[#003C71] dark:border-[#1E3B63] dark:bg-[#102747] dark:text-white">
+                  {renderFormattedMessage(detailModalMsg.text)}
+                </div>
+
+                {rows.length > 0 && (
+                  <div className="rounded-[16px] border border-[#C8E5F4] bg-white p-3 dark:border-[#1E3B63] dark:bg-[#0B1E38]">
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#007CE0] dark:text-[#55BEFF]">
+                      {isHindi ? 'संरचित फ़ील्ड' : 'Structured Fields'}
+                    </p>
+                    <dl className="space-y-1.5">
+                      {rows.map((r, i) => (
+                        <div key={i} className="flex justify-between gap-3 border-b border-[#EEF6FC] pb-1 text-[12px] last:border-b-0 last:pb-0 dark:border-[#1E3B63]/60">
+                          <dt className="font-semibold text-[#316083] dark:text-[#A9C6E4]">{r.label}</dt>
+                          <dd className="text-right font-bold text-[#003C71] dark:text-white">{r.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2 rounded-[14px] border border-[#C8E5F4] bg-[#E3F3FD] px-3 py-2 text-[11.5px] dark:border-[#244D7A] dark:bg-[#122D4E]">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                  <div>
+                    <span className="font-bold text-[#003C71] dark:text-white">
+                      {isHindi ? 'स्रोत और नोट:' : 'Source & Note:'}
+                    </span>{' '}
+                    <span>{noteText}</span>
+                    <p className="mt-1 text-[10.5px] text-[#54758A] dark:text-[#8FB0CE]">
+                      {new Date(detailModalMsg.createdAtMillis).toLocaleString('en-IN')}
+                      {detailModalMsg.modelUsed ? ` • Model: ${detailModalMsg.modelUsed}` : ''}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#DCEEF9] bg-[#F7FCFF] px-4 py-2.5 dark:border-[#1E3B63] dark:bg-[#0B1E38]">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMessage(detailModalMsg)}
+                  className="btn-press inline-flex items-center gap-1 rounded-full border border-[#BFE2F6] bg-white px-3 py-1.5 text-xs font-semibold text-[#003C71] hover:bg-[#EFF8FE] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                >
+                  {isCopied ? <Check className="h-3.5 w-3.5 text-[#0EB05B]" /> : <Copy className="h-3.5 w-3.5 text-[#007CE0]" />}
+                  <span>{isCopied ? (isHindi ? 'कॉपी हुआ' : 'Copied') : (isHindi ? 'कॉपी' : 'Copy')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadMessagePdf(detailModalMsg)}
+                  className="btn-press inline-flex items-center gap-1 rounded-full border border-[#BFE2F6] bg-white px-3 py-1.5 text-xs font-semibold text-[#003C71] hover:bg-[#EFF8FE] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#007CE0]" />
+                  <span>{isHindi ? 'PDF डाउनलोड' : 'Download PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailModalMsg(null)}
+                  className="btn-press rounded-full bg-[#007CE0] px-4 py-1.5 text-xs font-semibold text-white hover:brightness-105"
+                >
+                  {isHindi ? 'बंद करें' : 'Close'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

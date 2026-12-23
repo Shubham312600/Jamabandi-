@@ -1620,7 +1620,7 @@ export function App() {
         }
       />
 
-      <main>
+      <main key={activeTab} className="animate-page-enter">
         {activeTab === 'home' && (
           <AiHomeScreen
             language={prefs.language}
@@ -1883,10 +1883,11 @@ export function App() {
 
       {toast && (
         <div
+          key={toast.id}
           role="status"
           aria-live="polite"
           data-testid="app-toast"
-          className="no-print fixed bottom-18 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-on-background)] px-4 py-2.5 text-xs font-semibold text-[var(--color-background)] shadow-lg md:bottom-6"
+          className="no-print animate-toast-in fixed bottom-18 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--color-outline)] bg-[var(--color-on-background)] px-4 py-2.5 text-xs font-semibold text-[var(--color-background)] shadow-lg md:bottom-6"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0 text-[#7CD69D]" aria-hidden="true" />
           <span className="truncate">{toast.text}</span>

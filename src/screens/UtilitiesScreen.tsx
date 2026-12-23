@@ -93,6 +93,7 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
   const [history, setHistory] = useState<UtilityHistoryEntry[]>(() => loadCalculationHistory());
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [historyPulse, setHistoryPulse] = useState(0);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -205,6 +206,7 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
     const next: UtilityHistoryEntry[] = [createHistoryEntry(entry), ...history].slice(0, 50);
     setHistory(next);
     saveCalculationHistory(next);
+    setHistoryPulse((p) => p + 1);
     showNotice(isHi ? 'इतिहास में सहेजा गया।' : 'Saved to calculation history.');
   };
 
@@ -266,7 +268,7 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
           const active = subTab === item.id;
           return (
             <button
-              key={item.id}
+              key={`${item.id}-${item.id === 'history' ? historyPulse : 0}`}
               type="button"
               role="tab"
               aria-selected={active}
@@ -275,11 +277,11 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
                 setConfirmClearAll(false);
                 setSubTab(item.id);
               }}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
                 active
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                   : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface)] hover:border-[var(--color-primary)]'
-              }`}
+              } ${item.id === 'history' && historyPulse > 0 ? 'animate-badge-bounce' : ''}`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{item.label}</span>
@@ -289,7 +291,7 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
       </div>
 
       {subTab === 'stamp' && (
-        <div className="space-y-4">
+        <div className="animate-card-enter space-y-4">
           <div
             role="note"
             className="flex items-start gap-2.5 rounded-xl border border-[var(--color-secondary)]/35 bg-[var(--color-secondary-container)]/55 p-3.5 text-xs text-[var(--color-on-secondary-container)]"
