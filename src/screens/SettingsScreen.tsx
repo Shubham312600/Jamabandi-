@@ -447,12 +447,17 @@ export function SettingsScreen({
                   {` · CAPTCHA: ${(() => {
                     const st = tokenState.captchaState ?? 'not_requested';
                     const isHi = language === 'hi';
-                    if (st === 'available') return isHi ? 'उपलब्ध' : 'Available';
-                    if (st === 'not_required') return isHi ? 'आवश्यक नहीं' : 'Not required';
-                    if (st === 'missing') return isHi ? 'अनुपलब्ध' : 'Missing';
-                    if (st === 'unavailable') return isHi ? 'उपलब्ध नहीं' : 'Unavailable';
-                    if (st === 'not_requested') return isHi ? 'अनुरोध नहीं' : 'Not requested';
-                    return st.replace(/_/g, ' ');
+                    const labels: Record<typeof st, string> = {
+                      not_requested: isHi ? 'अनुरोध नहीं' : 'Not requested',
+                      challenge_available: isHi ? 'चुनौती उपलब्ध' : 'Challenge available',
+                      user_input_required: isHi ? 'इनपुट आवश्यक' : 'Input required',
+                      submitted: isHi ? 'जमा किया गया' : 'Submitted',
+                      accepted: isHi ? 'स्वीकृत' : 'Accepted',
+                      rejected: isHi ? 'अस्वीकृत' : 'Rejected',
+                      expired: isHi ? 'समाप्त' : 'Expired',
+                      unknown: isHi ? 'अज्ञात' : 'Unknown',
+                    };
+                    return labels[st];
                   })()}`}
                 </p>
               </div>
