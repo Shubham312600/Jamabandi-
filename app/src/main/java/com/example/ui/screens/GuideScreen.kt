@@ -3,10 +3,12 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -40,8 +44,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,10 +57,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.ai.AiConnectionMode
@@ -94,17 +105,82 @@ fun GuideScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isHindi = language == AppLanguage.HINDI
     var geminiKeyDraft by remember { mutableStateOf("") }
     var hasGeminiKey by remember { mutableStateOf(geminiKeyStore.hasKey()) }
     var maskedGeminiKey by remember { mutableStateOf(geminiKeyStore.maskedPreview().orEmpty()) }
     var aiUrlDraft by remember(aiBackendUrl) { mutableStateOf(aiBackendUrl) }
     var aiTestBusy by remember { mutableStateOf(false) }
     var aiStatusNote by remember { mutableStateOf<String?>(null) }
+    var showResetSessionConfirm by remember { mutableStateOf(false) }
+    var showResetDefaultsConfirm by remember { mutableStateOf(false) }
     var customTimerText by remember(syncTokenRefreshSeconds) {
         mutableStateOf(if (syncTokenRefreshSeconds > 0) syncTokenRefreshSeconds.toString() else "")
     }
     LaunchedEffect(syncTokenRefreshSeconds) {
         customTimerText = if (syncTokenRefreshSeconds > 0) syncTokenRefreshSeconds.toString() else ""
+    }
+
+    if (showResetSessionConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetSessionConfirm = false },
+            title = { Text(strings.resetSessionTokenAction) },
+            text = {
+                Text(
+                    if (isHindi) {
+                        "सक्रिय पोर्टल सत्र कुकी और CAPTCHA स्थिति रीसेट होगी। अगली खोज के लिए आपको पोर्टल पर पुनः सत्यापन करना पड़ सकता है।"
+                    } else {
+                        "This clears the active portal session cookie and CAPTCHA state. You may need to complete verification again on your next search."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetSessionConfirm = false
+                        onResetSessionToken()
+                    }
+                ) {
+                    Text(strings.resetSessionTokenAction)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetSessionConfirm = false }) {
+                    Text(strings.cancelLabel)
+                }
+            }
+        )
+    }
+
+    if (showResetDefaultsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetDefaultsConfirm = false },
+            title = { Text(strings.settingsResetDefaults) },
+            text = {
+                Text(
+                    if (isHindi) {
+                        "भाषा (English), थीम (System), डेस्कटॉप फ़िट और टोकन रिफ़्रेश टाइमर डिफ़ॉल्ट पर लौटेंगे। आपके सहेजे गए PDF दस्तावेज़ सुरक्षित रहेंगे।"
+                    } else {
+                        "Language (English), Theme (System), Desktop Fit, and Token Refresh Timer will return to defaults. Your saved PDF documents will not be deleted."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetDefaultsConfirm = false
+                        onResetDefaults()
+                    }
+                ) {
+                    Text(strings.settingsResetDefaults)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDefaultsConfirm = false }) {
+                    Text(strings.cancelLabel)
+                }
+            }
+        )
     }
 
     Box(
@@ -116,13 +192,15 @@ fun GuideScreen(
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Compact Page Header
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = strings.settingsTitle,
                         style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
@@ -133,487 +211,424 @@ fun GuideScreen(
                 }
             }
 
-            // Single-Elevation Settings Card
+            // 1. Appearance (Language & Theme)
             item {
-                OutlinedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    colors = CardDefaults.outlinedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
+                SettingsGroupCard(
+                    icon = Icons.Filled.Language,
+                    title = if (isHindi) "प्रदर्शन और भाषा" else "Appearance",
+                    subtitle = if (isHindi) {
+                        "ऐप की भाषा और रंग थीम चुनें।"
+                    } else {
+                        "Choose app language and color theme."
+                    }
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Language Setting
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Language,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.languageSettingTitle,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = strings.languageSettingSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AppLanguage.entries.forEach { lang ->
-                                    FilterChip(
-                                        selected = language == lang,
-                                        onClick = { onSelectLanguage(lang) },
-                                        label = { Text(lang.displayLabel) },
-                                        modifier = Modifier.testTag("guide_lang_${lang.code}")
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Theme Mode Setting
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DarkMode,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.themeSettingTitle,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = strings.themeSettingSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val options = listOf(
-                                    AppThemeMode.SYSTEM to strings.themeSystemLabel,
-                                    AppThemeMode.LIGHT to strings.themeLightLabel,
-                                    AppThemeMode.DARK to strings.themeDarkLabel
-                                )
-                                options.forEach { (mode, label) ->
-                                    FilterChip(
-                                        selected = themeMode == mode,
-                                        onClick = { onSelectThemeMode(mode) },
-                                        label = { Text(label) },
-                                        modifier = Modifier.testTag("guide_theme_${mode.code}")
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Portal Layout Width
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.languageSettingTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AppLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = language == lang,
+                                    onClick = { onSelectLanguage(lang) },
+                                    label = { Text(lang.displayLabel) },
+                                    modifier = Modifier.testTag("guide_lang_${lang.code}")
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.DesktopWindows,
+                                imageVector = Icons.Filled.DarkMode,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.desktopSettingTitle,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = strings.desktopSettingSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = desktopViewport,
-                                onCheckedChange = onToggleDesktopViewport,
-                                modifier = Modifier.testTag("guide_desktop_switch")
+                            Text(
+                                text = strings.themeSettingTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // PDF Save Folder (/storage/emulated/0/Jamabandi via SAF on Android 11+)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FolderOpen,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.saveFolderSettingTitle,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = saveFolderPath ?: strings.saveFolderFallbackSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = onChooseSaveFolder,
-                                    modifier = Modifier.testTag("guide_choose_save_folder_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.FolderOpen,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text(strings.saveFolderChooseAction)
-                                }
-                                if (!saveFolderPath.isNullOrBlank()) {
-                                    OutlinedButton(
-                                        onClick = onResetSaveFolder,
-                                        modifier = Modifier.testTag("guide_reset_save_folder_button")
-                                    ) {
-                                        Text(strings.saveFolderResetAction)
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Session Token
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                            val options = listOf(
+                                AppThemeMode.SYSTEM to strings.themeSystemLabel,
+                                AppThemeMode.LIGHT to strings.themeLightLabel,
+                                AppThemeMode.DARK to strings.themeDarkLabel
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.captchaTokenLabel,
-                                    style = MaterialTheme.typography.titleSmall
+                            options.forEach { (mode, label) ->
+                                FilterChip(
+                                    selected = themeMode == mode,
+                                    onClick = { onSelectThemeMode(mode) },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("guide_theme_${mode.code}")
                                 )
-                                Text(
-                                    text = (if (captchaTokenState.hasActiveSessionCookie) strings.sessionCookieActiveLabel else strings.sessionCookieNoneLabel) +
-                                        " · CAPTCHA: ${captchaTokenState.captchaState.name}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onResetSessionToken,
-                                modifier = Modifier.testTag("guide_reset_token_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.size(6.dp))
-                                Text(strings.resetSessionTokenAction)
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Custom Sync Token Refresh Timer
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Timer,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.syncTokenTimerTitle,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = strings.syncTokenTimerSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            val timerPresets = listOf(
-                                0 to strings.syncTokenTimerOff,
-                                30 to "30s",
-                                60 to "1m",
-                                120 to "2m",
-                                300 to "5m"
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                timerPresets.forEach { (secs, label) ->
-                                    FilterChip(
-                                        selected = syncTokenRefreshSeconds == secs,
-                                        onClick = { onUpdateSyncTokenTimer(secs) },
-                                        label = { Text(label) },
-                                        modifier = Modifier.testTag("guide_timer_preset_$secs")
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val parsed = customTimerText.trim().toIntOrNull()
-                                OutlinedTextField(
-                                    value = customTimerText,
-                                    onValueChange = { raw ->
-                                        customTimerText = raw.filter { it.isDigit() }.take(4)
-                                    },
-                                    label = { Text(strings.syncTokenTimerCustomHint) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("guide_timer_custom_input")
-                                )
-                                Button(
-                                    enabled = parsed != null,
-                                    onClick = {
-                                        if (parsed != null) {
-                                            onUpdateSyncTokenTimer(parsed)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("guide_timer_apply_button")
-                                ) {
-                                    Text(strings.syncTokenTimerApply)
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // AI Connection (Direct Gemini API Key or Custom Server URL)
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "AI Connection (Gemini API)",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = if (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI) {
-                                            if (hasGeminiKey) "Direct Gemini connected ($maskedGeminiKey)" else "Paste your Gemini API key from Google AI Studio"
-                                        } else {
-                                            aiBackendUrl.ifBlank { "Custom HTTPS companion backend URL" }
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AiConnectionMode.values().forEach { mode ->
-                                    FilterChip(
-                                        selected = aiConnectionMode == mode,
-                                        onClick = {
-                                            onSelectAiConnectionMode(mode)
-                                            aiStatusNote = null
-                                        },
-                                        label = { Text(mode.label) }
-                                    )
-                                }
-                            }
-                            if (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI) {
-                                OutlinedTextField(
-                                    value = geminiKeyDraft,
-                                    onValueChange = { geminiKeyDraft = it },
-                                    label = { Text("Gemini API Key") },
-                                    placeholder = { Text(if (hasGeminiKey) "Saved: $maskedGeminiKey" else "AIza...") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        enabled = !aiTestBusy && (geminiKeyDraft.isNotBlank() || hasGeminiKey),
-                                        onClick = {
-                                            if (geminiKeyDraft.isNotBlank()) {
-                                                geminiKeyStore.saveKey(geminiKeyDraft)
-                                                hasGeminiKey = geminiKeyStore.hasKey()
-                                                maskedGeminiKey = geminiKeyStore.maskedPreview().orEmpty()
-                                                geminiKeyDraft = ""
-                                            }
-                                            aiTestBusy = true
-                                            aiStatusNote = "Testing Gemini key..."
-                                            scope.launch {
-                                                val res = aiRepository.fetchStatus()
-                                                aiTestBusy = false
-                                                aiStatusNote = res.fold(
-                                                    onSuccess = { it.note.ifBlank { "Gemini connected." } },
-                                                    onFailure = { it.message ?: "Key check failed." }
-                                                )
-                                            }
-                                        }
-                                    ) {
-                                        Text(if (aiTestBusy) "Testing..." else "Save & Test")
-                                    }
-                                    if (hasGeminiKey) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                geminiKeyStore.clearKey()
-                                                hasGeminiKey = false
-                                                maskedGeminiKey = ""
-                                                geminiKeyDraft = ""
-                                                aiStatusNote = "Gemini API key cleared."
-                                            }
-                                        ) {
-                                            Text("Clear")
-                                        }
-                                    }
-                                }
-                            } else {
-                                OutlinedTextField(
-                                    value = aiUrlDraft,
-                                    onValueChange = { aiUrlDraft = it },
-                                    label = { Text("Custom HTTPS Server URL") },
-                                    placeholder = { Text("https://your-server.example.com") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    enabled = !aiTestBusy,
-                                    onClick = {
-                                        val cleaned = aiUrlDraft.trim().trimEnd('/')
-                                        if (cleaned.isNotEmpty() && !cleaned.startsWith("https://")) {
-                                            aiStatusNote = "URL must start with https://"
-                                            return@Button
-                                        }
-                                        onSaveAiBackendUrl(cleaned)
-                                        aiTestBusy = true
-                                        aiStatusNote = "Checking server..."
-                                        scope.launch {
-                                            val res = aiRepository.fetchStatus()
-                                            aiTestBusy = false
-                                            aiStatusNote = res.fold(
-                                                onSuccess = { it.note.ifBlank { "Server connected." } },
-                                                onFailure = { it.message ?: "Server unreachable." }
-                                            )
-                                        }
-                                    }
-                                ) {
-                                    Text(if (aiTestBusy) "Checking..." else "Save & Test")
-                                }
-                            }
-                            aiStatusNote?.let { note ->
-                                Text(
-                                    text = note,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Reset to Defaults
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.RestartAlt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.settingsResetDefaults,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = strings.settingsResetDefaultsSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onResetDefaults,
-                                modifier = Modifier.testTag("guide_reset_defaults_button")
-                            ) {
-                                Text(strings.settingsResetDefaults)
                             }
                         }
                     }
                 }
             }
 
-            // Official Portal Source Card
+            // 2. Portal Display (Desktop Fit)
+            item {
+                SettingsGroupCard(
+                    icon = Icons.Filled.DesktopWindows,
+                    title = if (isHindi) "पोर्टल डिस्प्ले" else "Portal Display",
+                    subtitle = if (isHindi) {
+                        "यह केवल आधिकारिक पोर्टल व्यूपोर्ट को प्रभावित करता है।"
+                    } else {
+                        "Applies to the official jamabandi.nic.in portal viewport only."
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.desktopSettingTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = strings.desktopSettingSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = desktopViewport,
+                            onCheckedChange = onToggleDesktopViewport,
+                            modifier = Modifier.testTag("guide_desktop_switch")
+                        )
+                    }
+                }
+            }
+
+            // 3. Documents (PDF Save Folder)
+            item {
+                SettingsGroupCard(
+                    icon = Icons.Filled.FolderOpen,
+                    title = if (isHindi) "दस्तावेज़" else "Documents",
+                    subtitle = strings.saveFolderSettingTitle
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = saveFolderPath ?: strings.saveFolderFallbackSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onChooseSaveFolder,
+                            modifier = Modifier.testTag("guide_choose_save_folder_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(strings.saveFolderChooseAction)
+                        }
+                        if (!saveFolderPath.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = onResetSaveFolder,
+                                modifier = Modifier.testTag("guide_reset_save_folder_button")
+                            ) {
+                                Text(strings.saveFolderResetAction)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. AI Connection (Direct Gemini API Key or Custom HTTPS Backend)
+            item {
+                SettingsGroupCard(
+                    icon = Icons.Filled.AutoAwesome,
+                    title = "AI Connection (Gemini API)",
+                    subtitle = if (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI) {
+                        if (hasGeminiKey) "Direct Gemini key saved ($maskedGeminiKey)" else "Paste your Gemini API key from Google AI Studio"
+                    } else {
+                        aiBackendUrl.ifBlank { "Custom HTTPS companion backend URL" }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AiConnectionMode.values().forEach { mode ->
+                            FilterChip(
+                                selected = aiConnectionMode == mode,
+                                onClick = {
+                                    onSelectAiConnectionMode(mode)
+                                    aiStatusNote = null
+                                },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                    if (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI) {
+                        OutlinedTextField(
+                            value = geminiKeyDraft,
+                            onValueChange = { geminiKeyDraft = it },
+                            label = { Text("Gemini API Key") },
+                            placeholder = { Text(if (hasGeminiKey) "Saved: $maskedGeminiKey" else "AIza...") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !aiTestBusy && (geminiKeyDraft.isNotBlank() || hasGeminiKey),
+                                onClick = {
+                                    if (geminiKeyDraft.isNotBlank()) {
+                                        geminiKeyStore.saveKey(geminiKeyDraft)
+                                        hasGeminiKey = geminiKeyStore.hasKey()
+                                        maskedGeminiKey = geminiKeyStore.maskedPreview().orEmpty()
+                                        geminiKeyDraft = ""
+                                    }
+                                    aiTestBusy = true
+                                    aiStatusNote = "Testing Gemini key..."
+                                    scope.launch {
+                                        val res = aiRepository.fetchStatus()
+                                        aiTestBusy = false
+                                        aiStatusNote = res.fold(
+                                            onSuccess = { it.note.ifBlank { "Gemini connected." } },
+                                            onFailure = { it.message ?: "Key check failed." }
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text(if (aiTestBusy) "Testing..." else "Save & Test")
+                            }
+                            if (hasGeminiKey) {
+                                OutlinedButton(
+                                    onClick = {
+                                        geminiKeyStore.clearKey()
+                                        hasGeminiKey = false
+                                        maskedGeminiKey = ""
+                                        geminiKeyDraft = ""
+                                        aiStatusNote = "Gemini API key cleared."
+                                    }
+                                ) {
+                                    Text("Clear")
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = aiUrlDraft,
+                            onValueChange = { aiUrlDraft = it },
+                            label = { Text("Custom HTTPS Server URL") },
+                            placeholder = { Text("https://your-server.example.com") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            enabled = !aiTestBusy,
+                            onClick = {
+                                val cleaned = aiUrlDraft.trim().trimEnd('/')
+                                if (cleaned.isNotEmpty() && !cleaned.startsWith("https://")) {
+                                    aiStatusNote = "URL must start with https://"
+                                    return@Button
+                                }
+                                onSaveAiBackendUrl(cleaned)
+                                aiTestBusy = true
+                                aiStatusNote = "Checking server..."
+                                scope.launch {
+                                    val res = aiRepository.fetchStatus()
+                                    aiTestBusy = false
+                                    aiStatusNote = res.fold(
+                                        onSuccess = { it.note.ifBlank { "Server connected." } },
+                                        onFailure = { it.message ?: "Server unreachable." }
+                                    )
+                                }
+                            }
+                        ) {
+                            Text(if (aiTestBusy) "Checking..." else "Save & Test")
+                        }
+                    }
+                    aiStatusNote?.let { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            // 5. Portal Session (neutral state only; never reveals raw cookies or tokens)
+            item {
+                val statusText = (if (captchaTokenState.hasActiveSessionCookie) {
+                    strings.sessionCookieActiveLabel
+                } else {
+                    strings.sessionCookieNoneLabel
+                }) + " · CAPTCHA: ${captchaTokenState.captchaState.name}"
+
+                SettingsGroupCard(
+                    icon = Icons.Filled.VerifiedUser,
+                    title = strings.captchaTokenLabel,
+                    subtitle = statusText
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isHindi) {
+                                "सत्र कुकी मान और टोकन गोपनीय रहते हैं।"
+                            } else {
+                                "Session cookies and token values are never displayed."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
+                        OutlinedButton(
+                            onClick = { showResetSessionConfirm = true },
+                            modifier = Modifier.testTag("guide_reset_token_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(strings.resetSessionTokenAction)
+                        }
+                    }
+                }
+            }
+
+            // 6. Token Refresh Timer
+            item {
+                SettingsGroupCard(
+                    icon = Icons.Filled.Timer,
+                    title = strings.syncTokenTimerTitle,
+                    subtitle = strings.syncTokenTimerSubtitle
+                ) {
+                    val timerPresets = listOf(
+                        0 to strings.syncTokenTimerOff,
+                        30 to "30s",
+                        60 to "1m",
+                        120 to "2m",
+                        300 to "5m"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        timerPresets.forEach { (secs, label) ->
+                            FilterChip(
+                                selected = syncTokenRefreshSeconds == secs,
+                                onClick = { onUpdateSyncTokenTimer(secs) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("guide_timer_preset_$secs")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val parsed = customTimerText.trim().toIntOrNull()
+                        OutlinedTextField(
+                            value = customTimerText,
+                            onValueChange = { raw ->
+                                customTimerText = raw.filter { it.isDigit() }.take(4)
+                            },
+                            label = { Text(strings.syncTokenTimerCustomHint) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("guide_timer_custom_input")
+                        )
+                        Button(
+                            enabled = parsed != null,
+                            onClick = {
+                                if (parsed != null) {
+                                    onUpdateSyncTokenTimer(parsed)
+                                }
+                            },
+                            modifier = Modifier.testTag("guide_timer_apply_button")
+                        ) {
+                            Text(strings.syncTokenTimerApply)
+                        }
+                    }
+                }
+            }
+
+            // 7. Reset Settings (separated destructive/reset card)
+            item {
+                SettingsGroupCard(
+                    icon = Icons.Filled.RestartAlt,
+                    title = strings.settingsResetDefaults,
+                    subtitle = strings.settingsResetDefaultsSubtitle,
+                    iconTint = MaterialTheme.colorScheme.error,
+                    iconBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                ) {
+                    OutlinedButton(
+                        onClick = { showResetDefaultsConfirm = true },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("guide_reset_defaults_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RestartAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = strings.settingsResetDefaults,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
+            // 8. Official Portal Source / About Card
             item {
                 OutlinedCard(
                     onClick = {
@@ -623,6 +638,7 @@ fun GuideScreen(
                             )
                         }
                     },
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("official_portal_external_link"),
@@ -634,19 +650,32 @@ fun GuideScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = strings.officialSourceLabel,
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
@@ -657,6 +686,7 @@ fun GuideScreen(
                             Text(
                                 text = "${strings.aboutVersionPrefix}: ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                 style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -668,8 +698,68 @@ fun GuideScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    iconBg: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    OutlinedCard(
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(iconBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            content()
         }
     }
 }

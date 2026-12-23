@@ -94,6 +94,7 @@ export function sanitizeAppContextForAi(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const ctx = raw as Partial<AiAppContextSnapshot>;
   const safeScreen =
+    ctx.currentScreen === 'home' ||
     ctx.currentScreen === 'portal' ||
     ctx.currentScreen === 'lookup' ||
     ctx.currentScreen === 'ai' ||

@@ -112,7 +112,11 @@ fun AiAssistantScreen(
     onOpenSmartFetchNakal: () -> Unit,
     onOpenWebPortal: () -> Unit,
     onShowMessage: (String) -> Unit,
-    onExecuteLocalTool: (toolName: String, args: JSONObject, callId: String) -> ToolExecutionResult
+    onExecuteLocalTool: (toolName: String, args: JSONObject, callId: String) -> ToolExecutionResult,
+    initialSubTabKey: String = "chat",
+    initialDraft: String = "",
+    initialPersona: AiPersona? = null,
+    launchNonce: Long = 0L
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -120,6 +124,22 @@ fun AiAssistantScreen(
     var selectedPersona by remember { mutableStateOf(AiPersona.LAND_GUIDE) }
     val selectedModel = remember(selectedModelId) { AiModelOption.fromId(selectedModelId) }
     var draft by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(launchNonce) {
+        if (launchNonce > 0L) {
+            subTab = when (initialSubTabKey) {
+                "nakal" -> AiSubTab.NAKAL
+                "tools" -> AiSubTab.TOOLS
+                "memory" -> AiSubTab.MEMORY
+                else -> AiSubTab.CHAT
+            }
+            if (initialPersona != null) {
+                selectedPersona = initialPersona
+            }
+            if (initialDraft.isNotBlank()) {
+                draft = initialDraft
+            }
+        }
+    }
     var isSending by remember { mutableStateOf(false) }
     var uploadConsent by remember { mutableStateOf(false) }
     var memoryEnabled by remember { mutableStateOf(false) }

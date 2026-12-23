@@ -446,6 +446,7 @@ export async function executeJamabandiTool(
       case 'explain_current_screen': {
         const screen = runtime.appContext.currentScreen;
         const descriptions: Record<string, string> = {
+          home: 'AI-first Homepage with hero banner, AI Assistant quick actions (Fetch, Read, Compare, Ask), Quick Access shortcuts, official source trust badge, real recent saved records, and quick-question composer.',
           portal: 'Web Portal embeds official jamabandi.nic.in services directly with desktop viewport and CAPTCHA guidance.',
           lookup: 'Smart Fetch loads ASP.NET forms with cascading dropdowns, manual CAPTCHA Paste button, live results table, and PDF export.',
           ai: 'AI Assistant provides grounded Q&A, Nakal Intelligence (Fetch, Read, Compare, Ask), allowlisted tools, and approval cards.',

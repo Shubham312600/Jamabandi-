@@ -1560,8 +1560,13 @@ object AspNetPortalClient {
                 var finalUrl = initialFinalUrl
                 var doc = Jsoup.parse(html, finalUrl)
 
-                // Follow client-side JS/meta redirect when returned HTML has no table yet (e.g. Nakal popup/report handoff)
-                if (doc.select("table").isEmpty()) {
+                // Follow client-side JS/meta redirect when returned HTML has no wide data table yet
+                // (e.g. Nakal popup/report handoff after clicking row link from a compact Khewat/Khatoni summary table)
+                val initialHasWideDataTable = doc.select("table").any { tbl ->
+                    val rows = tbl.select("tr")
+                    rows.size >= 2 && (rows.firstOrNull()?.select("th, td")?.size ?: 0) >= 5
+                }
+                if (!initialHasWideDataTable) {
                     val redirectUrl = extractJsRedirectUrl(html, finalUrl)
                     if (redirectUrl != null) {
                         val redirectRes = runCatching {
@@ -1581,11 +1586,11 @@ object AspNetPortalClient {
 
                 // Exempt valid printable Nakal report HTML that omits <form> / __VIEWSTATE
                 val parsedReport = NakalReportParser.parseHtml(html, finalUrl)
-                val looksLikePrintableNakal = (parsedReport != null && parsedReport.hasDetails) ||
-                    doc.select("table").any { tbl ->
-                        val rows = tbl.select("tr")
-                        rows.size >= 2 && (rows.firstOrNull()?.select("th, td")?.size ?: 0) >= 5
-                    }
+                val hasWideDataTable = doc.select("table").any { tbl ->
+                    val rows = tbl.select("tr")
+                    rows.size >= 2 && (rows.firstOrNull()?.select("th, td")?.size ?: 0) >= 5
+                }
+                val looksLikePrintableNakal = (parsedReport != null && parsedReport.hasDetails) || hasWideDataTable
 
                 val droppedForm = !looksLikePrintableNakal && (
                     doc.select("form").isEmpty() ||

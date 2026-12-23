@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { TopNav, type WebTab } from './components/TopNav.tsx';
+import { TopNav, type WebNotificationItem, type WebTab } from './components/TopNav.tsx';
 import { TokenRefreshDialog } from './components/TokenRefreshDialog.tsx';
 import { PortalScreen } from './screens/PortalScreen.tsx';
 import { LiveLookupScreen } from './screens/LiveLookupScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { UtilitiesScreen } from './screens/UtilitiesScreen.tsx';
 import { AiAssistantScreen } from './screens/AiAssistantScreen.tsx';
+import { AiHomeScreen } from './screens/AiHomeScreen.tsx';
 import {
   deleteJamabandiDriveFile,
   DRIVE_FOLDER_NAME,
@@ -79,7 +80,15 @@ interface ToastMessage {
 
 export function App() {
   const [prefs, setPrefs] = useState<AppPreferences>(() => loadPreferences());
-  const [activeTab, setActiveTab] = useState<WebTab>('portal');
+  const [activeTab, setActiveTab] = useState<WebTab>('home');
+  const [aiLaunchIntent, setAiLaunchIntent] = useState<{
+    id: number;
+    subTab?: 'chat' | 'nakal' | 'tools' | 'memory';
+    draft?: string;
+    persona?: 'land_guide' | 'simple_citizen';
+    autoFocus?: boolean;
+    openAttachmentPicker?: boolean;
+  } | null>(null);
   const [sessionId] = useState<string>(() => loadOrCreateSessionId());
   const [presets] = useState(() => loadPlotPresets());
   const [vaultRecords, setVaultRecords] = useState<SavedRecord[]>(() => loadVaultRecords());
@@ -137,6 +146,7 @@ export function App() {
   const [isSavingToDrive, setIsSavingToDrive] = useState(false);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [notifications, setNotifications] = useState<WebNotificationItem[]>([]);
   const sessionTokenRef = useRef<string | null>(null);
   const timerAnchorRef = useRef<number>(0);
   const requestSeqRef = useRef(0);
@@ -169,6 +179,19 @@ export function App() {
 
   const showToast = useCallback((text: string) => {
     setToast({ id: Date.now(), text });
+    const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setNotifications((prev) =>
+      [
+        {
+          id: `${Date.now()}-${prev.length}`,
+          title: 'Jamabandi',
+          message: text,
+          timeLabel: nowLabel,
+          isRead: false,
+        },
+        ...prev,
+      ].slice(0, 20),
+    );
   }, []);
 
   useEffect(() => {
@@ -1412,14 +1435,56 @@ export function App() {
         activeTab={activeTab}
         strings={strings}
         userEmail={authUser?.email ?? null}
+        notifications={notifications}
         onOpenAccount={() => handleSelectTab('settings')}
         onSelectTab={handleSelectTab}
+        onMarkNotificationsRead={() =>
+          setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })))
+        }
+        onClearNotifications={() => setNotifications([])}
         onToggleLanguage={() =>
           setPrefs((p) => ({ ...p, language: p.language === 'en' ? 'hi' : 'en' }))
         }
       />
 
       <main>
+        {activeTab === 'home' && (
+          <AiHomeScreen
+            language={prefs.language}
+            vaultRecords={vaultRecords}
+            onOpenAiChat={(opts) => {
+              setAiLaunchIntent({
+                id: Date.now(),
+                subTab: 'chat',
+                draft: opts?.draft,
+                persona: opts?.persona,
+                autoFocus: opts?.autoFocus,
+                openAttachmentPicker: opts?.openAttachmentPicker,
+              });
+              setActiveTab('ai');
+            }}
+            onOpenAiNakal={() => {
+              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal' });
+              setActiveTab('ai');
+            }}
+            onOpenAiTools={() => {
+              setAiLaunchIntent({ id: Date.now(), subTab: 'tools' });
+              setActiveTab('ai');
+            }}
+            onOpenSmartFetch={(section) => {
+              setActiveTab('lookup');
+              void loadLookupModule(section);
+            }}
+            onOpenWebPortal={() => setActiveTab('portal')}
+            onOpenLandGuide={() => setActiveTab('tools')}
+            onOpenVaultRecord={(recordId) => {
+              setSelectedVaultRecordId(recordId);
+              setAiLaunchIntent({ id: Date.now(), subTab: 'nakal' });
+              setActiveTab('ai');
+            }}
+          />
+        )}
+
         {activeTab === 'portal' && (
           <PortalScreen
             strings={strings}
@@ -1527,6 +1592,7 @@ export function App() {
             onSelectVaultRecord={(id) => setSelectedVaultRecordId(id || null)}
             onSaveExtractedRecord={handleSaveExtractedRecord}
             onNotify={showToast}
+            launchIntent={aiLaunchIntent}
             executorRuntimeBase={{
               appContext: aiAppContext,
               lookupPage,

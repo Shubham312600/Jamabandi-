@@ -15,6 +15,7 @@ export interface AppStrings {
   appTitle: string;
   appSubtitle: string;
   navHome: string;
+  navHomeTab: string;
   navLookup: string;
   navPortal: string;
   navTools: string;
@@ -22,6 +23,15 @@ export interface AppStrings {
   navGuide: string;
   navSettings: string;
   navAi: string;
+  headerSubtitle: string;
+  openMenuDesc: string;
+  closeMenuDesc: string;
+  headerNotificationsDesc: string;
+  notificationsTitle: string;
+  notificationsEmptyTitle: string;
+  notificationsEmptyBody: string;
+  notificationsClearAll: string;
+  notificationsClose: string;
   languageToggleLabel: string;
   heroBadge: string;
   heroTitle: string;
@@ -293,9 +303,10 @@ export interface AppStrings {
 }
 
 const ENGLISH_STRINGS: AppStrings = {
-  appTitle: 'Jamabandi Haryana',
-  appSubtitle: 'Official Haryana Land Records Web Portal',
+  appTitle: 'Jamabandi',
+  appSubtitle: 'Haryana Land Record Documents',
   navHome: 'Services',
+  navHomeTab: 'Home',
   navLookup: 'Smart Fetch',
   navPortal: 'Web Portal',
   navTools: 'Tools',
@@ -303,6 +314,16 @@ const ENGLISH_STRINGS: AppStrings = {
   navGuide: 'Guide',
   navSettings: 'Settings',
   navAi: 'AI',
+  headerSubtitle: 'Haryana Land Record Documents',
+  openMenuDesc: 'Open navigation drawer',
+  closeMenuDesc: 'Close navigation drawer',
+  headerNotificationsDesc: 'Notifications',
+  notificationsTitle: 'Notifications',
+  notificationsEmptyTitle: 'No notifications yet',
+  notificationsEmptyBody:
+    'Session updates, saved PDF confirmations, and portal alerts will appear here.',
+  notificationsClearAll: 'Clear all',
+  notificationsClose: 'Close',
   languageToggleLabel: 'हिन्दी',
   heroBadge: 'LIVE HARYANA BACKEND',
   heroTitle: 'Every Jamabandi Service in One Place',
@@ -380,9 +401,8 @@ const ENGLISH_STRINGS: AppStrings = {
   transparencyTitle: 'Independent Civic Utility',
   transparencyBody:
     'Connects directly to the official Haryana Revenue Department portal (jamabandi.nic.in). Not an official government app.',
-  lookupTitle: 'Smart Resilient Fetch',
-  lookupSubtitle:
-    'Automatic mirror failover, saved snapshots, and background retry when jamabandi.nic.in is busy',
+  lookupTitle: 'Live Backend Fetcher',
+  lookupSubtitle: 'Fetch real-time data from jamabandi.nic.in',
   lookupLiveBadge: 'ASP.NET WebForms Session',
   lookupLoadingPage: 'Priority connecting to jamabandi.nic.in...',
   lookupPostBackProgress: 'Syncing cascading options & server response...',
@@ -405,7 +425,7 @@ const ENGLISH_STRINGS: AppStrings = {
   resyncApiAction: 'Resync API',
   resyncApiSuccessToast: 'Reconnected & resynced with jamabandi.nic.in',
   priorityFastestBadge: 'Priority • Fastest',
-  lookupResultsTitle: 'Portal Response Results',
+  lookupResultsTitle: 'Live Results',
   lookupExportPdfCta: 'Save Result PDF',
   lookupOpenWebViewCta: 'Open in Web Portal',
   lookupActionLinksTitle: 'Portal Document Links',
@@ -691,9 +711,10 @@ const ENGLISH_STRINGS: AppStrings = {
 };
 
 const HINDI_STRINGS: AppStrings = {
-  appTitle: 'जमाबंदी हरियाणा',
-  appSubtitle: 'आधिकारिक हरियाणा भूमि अभिलेख वेब पोर्टल',
+  appTitle: 'जमाबंदी',
+  appSubtitle: 'हरियाणा भूमि अभिलेख दस्तावेज़',
   navHome: 'सेवाएं',
+  navHomeTab: 'होम',
   navLookup: 'स्मार्ट फ़ेच',
   navPortal: 'वेब पोर्टल',
   navTools: 'उपकरण',
@@ -701,6 +722,16 @@ const HINDI_STRINGS: AppStrings = {
   navGuide: 'गाइड',
   navSettings: 'सेटिंग्स',
   navAi: 'AI',
+  headerSubtitle: 'हरियाणा भूमि अभिलेख दस्तावेज़',
+  openMenuDesc: 'नेविगेशन मेनू खोलें',
+  closeMenuDesc: 'नेविगेशन मेनू बंद करें',
+  headerNotificationsDesc: 'सूचनाएं',
+  notificationsTitle: 'सूचनाएं',
+  notificationsEmptyTitle: 'अभी कोई सूचना नहीं है',
+  notificationsEmptyBody:
+    'सत्र अपडेट, सेव की गई PDF की पुष्टि और पोर्टल सूचनाएं यहाँ दिखाई देंगी।',
+  notificationsClearAll: 'सभी साफ़ करें',
+  notificationsClose: 'बंद करें',
   languageToggleLabel: 'English',
   heroBadge: 'लाइव हरियाणा बैकएंड',
   heroTitle: 'जमाबंदी की हर सेवा अब एक स्थान पर',

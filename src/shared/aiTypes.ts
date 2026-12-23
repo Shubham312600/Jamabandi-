@@ -111,7 +111,7 @@ export interface AiSanitizedFormField {
 }
 
 export interface AiAppContextSnapshot {
-  currentScreen: 'portal' | 'lookup' | 'ai' | 'tools' | 'settings';
+  currentScreen: 'home' | 'portal' | 'lookup' | 'ai' | 'tools' | 'settings';
   language: AppLanguage;
   theme: 'light' | 'dark';
   activeModuleId: PortalSectionId;

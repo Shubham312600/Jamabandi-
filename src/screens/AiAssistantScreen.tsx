@@ -86,6 +86,14 @@ interface AiAssistantScreenProps {
   onSelectVaultRecord: (recordId: string) => void;
   onSaveExtractedRecord: (record: SavedRecord) => void;
   onNotify: (message: string) => void;
+  launchIntent?: {
+    id: number;
+    subTab?: AiSubTab;
+    draft?: string;
+    persona?: AiPersonaId;
+    autoFocus?: boolean;
+    openAttachmentPicker?: boolean;
+  } | null;
 }
 
 const AI_SESSIONS_KEY = 'jamabandi_ai_sessions_v1';
@@ -177,6 +185,7 @@ export function AiAssistantScreen({
   onSelectVaultRecord,
   onSaveExtractedRecord,
   onNotify,
+  launchIntent,
 }: AiAssistantScreenProps) {
   const [subTab, setSubTab] = useState<AiSubTab>('chat');
   const [status, setStatus] = useState<AiStatusResponse | null>(null);
@@ -236,6 +245,26 @@ export function AiAssistantScreen({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const extractFileInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const [lastLaunchIntentId, setLastLaunchIntentId] = useState<number | null>(null);
+  if (launchIntent && launchIntent.id !== lastLaunchIntentId) {
+    setLastLaunchIntentId(launchIntent.id);
+    if (launchIntent.subTab) {
+      setSubTab(launchIntent.subTab);
+    }
+    if (launchIntent.persona) {
+      setPersona(launchIntent.persona);
+    }
+    if (launchIntent.draft !== undefined) {
+      setDraftInput(launchIntent.draft);
+    }
+  }
+
+  useEffect(() => {
+    if (!launchIntent?.openAttachmentPicker) return;
+    const timer = window.setTimeout(() => fileInputRef.current?.click(), 120);
+    return () => window.clearTimeout(timer);
+  }, [launchIntent]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],

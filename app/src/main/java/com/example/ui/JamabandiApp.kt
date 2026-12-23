@@ -28,12 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -70,19 +70,23 @@ import com.example.data.portal.PortalUrlPolicy
 import com.example.i18n.stringsFor
 import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AppBottomDestination
+import com.example.ui.components.AppNotificationItem
 import com.example.ui.components.DrawerAction
 import com.example.ui.components.JamabandiAppHeader
 import com.example.ui.components.JamabandiBottomNav
 import com.example.ui.components.JamabandiNavRail
 import com.example.ui.components.JamabandiSwipeDrawerOverlay
+import com.example.ui.components.NotificationsDialog
 import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.RateAppUnavailableDialog
 import com.example.ui.components.drawerActionToPortalSection
 import com.example.ai.AiConnectionMode
+import com.example.ai.AiPersona
 import com.example.ai.AiRepository
 import com.example.ai.GeminiKeyStore
 import com.example.ai.ToolExecutionResult
 import com.example.ui.screens.AiAssistantScreen
+import com.example.ui.screens.AiFirstHomeScreen
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.NativeLookupScreen
 import com.example.ui.screens.PdfReaderScreen
@@ -92,6 +96,7 @@ import com.example.ui.screens.SavePortalPdfDialog
 import com.example.ui.screens.refreshWebViewCaptcha
 import kotlinx.coroutines.launch
 
+const val ROUTE_HOME = "home"
 const val ROUTE_PORTAL = "portal"
 const val ROUTE_LOOKUP = "lookup"
 const val ROUTE_AI = "ai"
@@ -123,6 +128,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val showTokenRefreshPrompt by viewModel.showTokenRefreshPrompt.collectAsStateWithLifecycle()
     val nativeLookupState by viewModel.nativeLookupState.collectAsStateWithLifecycle()
     val plotPresets by viewModel.plotPresets.collectAsStateWithLifecycle()
+    val allRecords by viewModel.allRecords.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
     val geminiKeyStore = remember { GeminiKeyStore(context) }
@@ -135,17 +141,37 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             apiKeyProvider = { geminiKeyStore.getKey() }
         )
     }
-    var currentRoute by rememberSaveable { mutableStateOf(ROUTE_PORTAL) }
+    var currentRoute by rememberSaveable { mutableStateOf(ROUTE_HOME) }
+    var aiLaunchSubTab by remember { mutableStateOf("chat") }
+    var aiLaunchDraft by remember { mutableStateOf("") }
+    var aiLaunchPersona by remember { mutableStateOf<AiPersona?>(null) }
+    var aiLaunchNonce by remember { mutableLongStateOf(0L) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var showSavePdfDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showRateUnavailableDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
+    var appNotifications by remember { mutableStateOf<List<AppNotificationItem>>(emptyList()) }
     var activePdfRecord by remember { mutableStateOf<SavedRecordEntity?>(null) }
     var lastLoadedRequestId by remember { mutableLongStateOf(0L) }
     var reloadNonce by remember { mutableLongStateOf(0L) }
     var popupCloseNonce by remember { mutableLongStateOf(0L) }
     var browserState by remember { mutableStateOf(PortalBrowserSnapshot()) }
+
+    val recordAppNotification: (String, String) -> Unit = { title, message ->
+        val timeLabel = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        appNotifications = (listOf(
+            AppNotificationItem(
+                id = "${System.currentTimeMillis()}-${appNotifications.size}",
+                title = title,
+                message = message,
+                timeLabel = timeLabel,
+                isRead = showNotificationsDialog
+            )
+        ) + appNotifications).take(20)
+    }
 
     val portalWebView = remember {
         WebView(context).apply {
@@ -238,6 +264,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is UiEvent.ShowMessage -> {
+                    if (event.openVaultAction) {
+                        recordAppNotification(strings.headerTitle, event.message)
+                    }
                     val action = when {
                         event.chooseFolderAction -> strings.saveFolderChooseAction
                         event.openVaultAction -> "Open"
@@ -259,6 +288,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     }
                 }
                 is UiEvent.OpenSavedRecord -> {
+                    recordAppNotification(strings.headerTitle, event.record.title)
                     activePdfRecord = event.record
                 }
             }
@@ -366,11 +396,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val destinations = remember(strings) {
         listOf(
             AppBottomDestination(
-                route = ROUTE_PORTAL,
-                label = strings.navPortal,
-                selectedIcon = Icons.Filled.Public,
-                unselectedIcon = Icons.Outlined.Public,
-                tag = "nav_portal"
+                route = ROUTE_HOME,
+                label = strings.navHomeTab,
+                selectedIcon = Icons.Filled.Home,
+                unselectedIcon = Icons.Outlined.Home,
+                tag = "nav_home"
             ),
             AppBottomDestination(
                 route = ROUTE_LOOKUP,
@@ -380,11 +410,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 tag = "nav_lookup"
             ),
             AppBottomDestination(
-                route = ROUTE_AI,
-                label = strings.navAi,
-                selectedIcon = Icons.Filled.AutoAwesome,
-                unselectedIcon = Icons.Outlined.AutoAwesome,
-                tag = "nav_ai"
+                route = ROUTE_PORTAL,
+                label = strings.navPortal,
+                selectedIcon = Icons.Filled.Public,
+                unselectedIcon = Icons.Outlined.Public,
+                tag = "nav_portal"
             ),
             AppBottomDestination(
                 route = ROUTE_GUIDE,
@@ -397,26 +427,27 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     }
 
     // Back button priority (drawer BackHandler inside JamabandiSwipeDrawerOverlay runs first):
-    // Smart Fetch / Settings -> return to Web Portal; Web Portal with history -> portalWebView.goBack()
+    // Portal with history -> portalWebView.goBack(); secondary screens -> return to AI-first Home
     BackHandler(
         enabled = !isDrawerOpen &&
             !showSavePdfDialog &&
             !showAboutDialog &&
             !showRateUnavailableDialog &&
             !showPrivacyDialog &&
+            !showNotificationsDialog &&
             activePdfRecord == null &&
-            (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI || browserState.canGoBack)
+            currentRoute != ROUTE_HOME
     ) {
-        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI) {
-            navigateToRoute(ROUTE_PORTAL)
-        } else if (browserState.hasPopupOpen) {
+        if (currentRoute == ROUTE_PORTAL && browserState.hasPopupOpen) {
             popupCloseNonce = System.currentTimeMillis()
-        } else if (portalWebView.canGoBack()) {
+        } else if (currentRoute == ROUTE_PORTAL && portalWebView.canGoBack()) {
             portalWebView.goBack()
+        } else {
+            navigateToRoute(ROUTE_HOME)
         }
     }
 
-    val canHeaderNavigateBack = currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI || browserState.canGoBack || browserState.hasPopupOpen
+    val canHeaderNavigateBack = currentRoute != ROUTE_HOME || browserState.canGoBack || browserState.hasPopupOpen
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -433,6 +464,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 )
             },
             topBar = {
+                val unreadNotificationsCount = appNotifications.count { !it.isRead }
                 JamabandiAppHeader(
                     title = strings.headerTitle,
                     subtitle = strings.headerSubtitle,
@@ -440,17 +472,23 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     backContentDescription = strings.headerBackDesc,
                     homeContentDescription = strings.headerHomeDesc,
                     menuContentDescription = strings.headerMenuDesc,
+                    notificationsContentDescription = strings.headerNotificationsDesc,
+                    unreadNotificationsCount = unreadNotificationsCount,
                     onBackClick = {
-                        if (currentRoute == ROUTE_GUIDE || currentRoute == ROUTE_LOOKUP || currentRoute == ROUTE_AI) {
-                            navigateToRoute(ROUTE_PORTAL)
-                        } else if (browserState.hasPopupOpen) {
+                        if (currentRoute == ROUTE_PORTAL && browserState.hasPopupOpen) {
                             popupCloseNonce = System.currentTimeMillis()
-                        } else if (portalWebView.canGoBack()) {
+                        } else if (currentRoute == ROUTE_PORTAL && portalWebView.canGoBack()) {
                             portalWebView.goBack()
+                        } else {
+                            navigateToRoute(ROUTE_HOME)
                         }
                     },
-                    onHomeClick = { handleDrawerAction(DrawerAction.PORTAL_HOME) },
-                    onMenuClick = { isDrawerOpen = true }
+                    onHomeClick = { navigateToRoute(ROUTE_HOME) },
+                    onMenuClick = { isDrawerOpen = true },
+                    onNotificationsClick = {
+                        appNotifications = appNotifications.map { it.copy(isRead = true) }
+                        showNotificationsDialog = true
+                    }
                 )
             },
             bottomBar = {
@@ -553,6 +591,43 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                             )
                         }
                     )
+
+                    if (currentRoute == ROUTE_HOME) {
+                        val isHindi = language.code == "hi"
+                        val aiKeyConfigured = geminiKeyStore.hasKey()
+                        val aiStatusLabel = when {
+                            aiConnectionMode == AiConnectionMode.DIRECT_GEMINI && aiKeyConfigured ->
+                                if (isHindi) "तैयार" else "Ready"
+                            aiConnectionMode == AiConnectionMode.COMPANION_SERVER && aiBackendUrl.isNotBlank() ->
+                                if (isHindi) "सर्वर मोड" else "Server Mode"
+                            else -> if (isHindi) "AI सेटअप" else "Setup AI"
+                        }
+                        val launchAi: (String, String, AiPersona?) -> Unit = { tab, prompt, persona ->
+                            aiLaunchSubTab = tab
+                            aiLaunchDraft = prompt
+                            aiLaunchPersona = persona
+                            aiLaunchNonce = System.currentTimeMillis()
+                            navigateToRoute(ROUTE_AI)
+                        }
+                        AiFirstHomeScreen(
+                            isHindi = isHindi,
+                            aiStatusLabel = aiStatusLabel,
+                            aiStatusReady = (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI && aiKeyConfigured) ||
+                                (aiConnectionMode == AiConnectionMode.COMPANION_SERVER && aiBackendUrl.isNotBlank()),
+                            recentRecords = allRecords,
+                            onOpenAiChat = { prefill -> launchAi("chat", prefill.orEmpty(), null) },
+                            onOpenAiNakal = { launchAi("nakal", "", null) },
+                            onOpenAiTools = { launchAi("tools", "", null) },
+                            onOpenAiSimpleCitizen = { launchAi("chat", "", AiPersona.SIMPLE_CITIZEN) },
+                            onOpenSmartFetch = { section ->
+                                navigateToRoute(ROUTE_LOOKUP)
+                                viewModel.openNativeLookup(section)
+                            },
+                            onOpenWebPortal = { navigateToRoute(ROUTE_PORTAL) },
+                            onOpenRecord = { rec -> activePdfRecord = rec },
+                            onOpenAttachmentInAi = { launchAi("chat", "", null) }
+                        )
+                    }
 
                     if (currentRoute == ROUTE_LOOKUP) {
                         Box(
@@ -694,7 +769,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                         }
                                         else -> ToolExecutionResult(callId, false, toolName, "This tool requires running inside the companion web app or approved local bridge.", errorCode = "UNSUPPORTED_LOCAL")
                                     }
-                                }
+                                },
+                                initialSubTabKey = aiLaunchSubTab,
+                                initialDraft = aiLaunchDraft,
+                                initialPersona = aiLaunchPersona,
+                                launchNonce = aiLaunchNonce
                             )
                         }
                     }
@@ -802,6 +881,15 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
             PrivacyPolicyDialog(
                 strings = strings,
                 onDismiss = { showPrivacyDialog = false }
+            )
+        }
+
+        if (showNotificationsDialog) {
+            NotificationsDialog(
+                strings = strings,
+                notifications = appNotifications,
+                onClearAll = { appNotifications = emptyList() },
+                onDismiss = { showNotificationsDialog = false }
             )
         }
 

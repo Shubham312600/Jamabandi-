@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -73,8 +73,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -87,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.R
 import com.example.data.portal.PortalSection
 import com.example.i18n.AppStrings
 import com.example.ui.ROUTE_GUIDE
@@ -184,15 +187,14 @@ private fun drawerActionIcon(action: DrawerAction): ImageVector = when (action) 
     DrawerAction.SETTINGS -> Icons.Filled.Settings
 }
 
-private val DrawerBgTop = Color(0xFF061D45)
-private val DrawerBgMid = Color(0xFF062C68)
-private val DrawerBgBottom = Color(0xFF063B83)
-private val DrawerActiveStart = Color(0xFF12D8E8)
-private val DrawerActiveEnd = Color(0xFF4BE8F5)
-private val DrawerActiveInk = Color(0xFF051C3D)
-private val DrawerRowSurface = Color(0xFF0B3F8A)
-private val DrawerRowBorder = Color(0xFF1B57A8)
-private val DrawerTurquoise = Color(0xFF12D8E8)
+private val DrawerBgTop = Color(0xFF041C47)
+private val DrawerBgMid = Color(0xFF062E70)
+private val DrawerBgBottom = Color(0xFF073B82)
+private val DrawerTurquoise = Color(0xFF13D9F2)
+private val DrawerActiveFill = Color(0xFF13D9F2).copy(alpha = 0.16f)
+private val DrawerSectionLabel = Color(0xFF8FB8E8)
+private val DrawerIconTileBg = Color(0xFFFFFFFF).copy(alpha = 0.08f)
+private val DrawerDividerColor = Color(0xFF1E5399)
 
 @Composable
 fun JamabandiSwipeDrawerOverlay(
@@ -315,31 +317,33 @@ fun JamabandiSwipeDrawerOverlay(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)
                         )
                 ) {
-                    // Compact Branded Drawer Header
+                    // Branded Drawer Header matching slim app header
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+                            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(Color(0xFF0877D1), DrawerTurquoise)
-                                    )
-                                )
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.96f))
+                                .border(
+                                    width = 1.5.dp,
+                                    color = DrawerTurquoise.copy(alpha = 0.7f),
+                                    shape = CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.AccountBalance,
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_jamabandi_emblem_1797514267008),
                                 contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
                             )
                         }
 
@@ -355,7 +359,7 @@ fun JamabandiSwipeDrawerOverlay(
                             Text(
                                 text = strings.headerSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFCDE2FF),
+                                color = Color(0xFFD5E6FF),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -377,36 +381,78 @@ fun JamabandiSwipeDrawerOverlay(
 
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 16.dp),
-                        color = Color(0xFF1F589E)
+                        color = DrawerTurquoise.copy(alpha = 0.4f)
                     )
 
-                    // Scrollable Menu Options + Footer
+                    // Grouped Scrollable Menu Sections: Portal | Actions | App
+                    val isHindi = strings.navHomeTab == "होम"
+                    val portalGroup = listOf(
+                        DrawerAction.PORTAL_HOME,
+                        DrawerAction.NAKAL,
+                        DrawerAction.INTKAL,
+                        DrawerAction.NAKSHA
+                    )
+                    val actionsGroup = listOf(
+                        DrawerAction.REFRESH_SESSION,
+                        DrawerAction.DESKTOP_FIT,
+                        DrawerAction.PRINT,
+                        DrawerAction.PDF
+                    )
+                    val appGroup = listOf(
+                        DrawerAction.SETTINGS,
+                        DrawerAction.ABOUT,
+                        DrawerAction.RATE,
+                        DrawerAction.SHARE,
+                        DrawerAction.PRIVACY
+                    )
+
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        drawerOrderedPrimaryActions().forEach { action ->
+                        DrawerSectionHeader(title = if (isHindi) "पोर्टल" else "Portal")
+                        portalGroup.forEach { action ->
                             val selected = isDrawerActionSelected(
                                 action = action,
                                 currentRoute = currentRoute,
                                 currentSection = currentSection,
                                 desktopViewport = desktopViewport
                             )
-                            val label = drawerActionLabel(action, strings)
-                            val badgeText = when (action) {
-                                DrawerAction.DESKTOP_FIT -> if (desktopViewport) {
-                                    strings.drawerDesktopFitOnState
-                                } else {
-                                    strings.drawerDesktopFitOffState
+                            DrawerMenuItemRow(
+                                label = drawerActionLabel(action, strings),
+                                icon = drawerActionIcon(action),
+                                selected = selected,
+                                badgeText = null,
+                                isBusy = false,
+                                testTag = "drawer_item_${action.id}",
+                                onClick = {
+                                    onOpenChange(false)
+                                    onAction(action)
                                 }
-                                else -> null
-                            }
+                            )
+                        }
 
-                            PrimaryDrawerCapsuleRow(
-                                label = label,
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                            color = DrawerDividerColor
+                        )
+
+                        DrawerSectionHeader(title = if (isHindi) "क्रियाएं" else "Actions")
+                        actionsGroup.forEach { action ->
+                            val selected = isDrawerActionSelected(
+                                action = action,
+                                currentRoute = currentRoute,
+                                currentSection = currentSection,
+                                desktopViewport = desktopViewport
+                            )
+                            val badgeText = if (action == DrawerAction.DESKTOP_FIT) {
+                                if (desktopViewport) strings.drawerDesktopFitOnState else strings.drawerDesktopFitOffState
+                            } else null
+                            DrawerMenuItemRow(
+                                label = drawerActionLabel(action, strings),
                                 icon = drawerActionIcon(action),
                                 selected = selected,
                                 badgeText = badgeText,
@@ -420,21 +466,24 @@ fun JamabandiSwipeDrawerOverlay(
                         }
 
                         HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 6.dp),
-                            color = Color(0xFF215CA6)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                            color = DrawerDividerColor
                         )
 
-                        drawerOrderedSecondaryActions().forEach { action ->
+                        DrawerSectionHeader(title = if (isHindi) "ऐप" else "App")
+                        appGroup.forEach { action ->
                             val selected = isDrawerActionSelected(
                                 action = action,
                                 currentRoute = currentRoute,
                                 currentSection = currentSection,
                                 desktopViewport = desktopViewport
                             )
-                            SecondaryDrawerRow(
+                            DrawerMenuItemRow(
                                 label = drawerActionLabel(action, strings),
                                 icon = drawerActionIcon(action),
                                 selected = selected,
+                                badgeText = null,
+                                isBusy = false,
                                 testTag = "drawer_item_${action.id}",
                                 onClick = {
                                     onOpenChange(false)
@@ -444,34 +493,25 @@ fun JamabandiSwipeDrawerOverlay(
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
-
-                        // Drawer Footer: strictly "Haryana Land Records"
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HorizontalDivider(
-                                modifier = Modifier.weight(1f),
-                                color = DrawerTurquoise.copy(alpha = 0.35f)
-                            )
-                            Text(
-                                text = strings.drawerFooterText,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFCCE3FF),
-                                letterSpacing = 0.4.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.weight(1f),
-                                color = DrawerTurquoise.copy(alpha = 0.35f)
-                            )
-                        }
                     }
+
+                    // Subtle fixed Drawer Footer separated by divider
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = DrawerDividerColor
+                    )
+                    Text(
+                        text = strings.drawerFooterText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFB6D2F2),
+                        letterSpacing = 0.4.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
                 }
             }
         }
@@ -535,7 +575,20 @@ fun JamabandiSwipeDrawerOverlay(
 }
 
 @Composable
-private fun PrimaryDrawerCapsuleRow(
+private fun DrawerSectionHeader(title: String) {
+    Text(
+        text = title.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = DrawerSectionLabel,
+        letterSpacing = 0.9.sp,
+        maxLines = 1,
+        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun DrawerMenuItemRow(
     label: String,
     icon: ImageVector,
     selected: Boolean,
@@ -544,58 +597,67 @@ private fun PrimaryDrawerCapsuleRow(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    val backgroundBrush = if (selected) {
-        Brush.horizontalGradient(listOf(DrawerActiveStart, DrawerActiveEnd))
-    } else {
-        Brush.horizontalGradient(
-            listOf(
-                DrawerRowSurface.copy(alpha = 0.85f),
-                DrawerRowSurface.copy(alpha = 0.65f)
-            )
-        )
-    }
-    val contentTint = if (selected) DrawerActiveInk else Color.White
-    val borderColor = if (selected) Color.White.copy(alpha = 0.65f) else DrawerRowBorder
+    val shape = RoundedCornerShape(12.dp)
+    val bgColor = if (selected) DrawerActiveFill else Color.Transparent
+    val iconTint = if (selected) DrawerTurquoise else Color(0xFFDCEBFF)
+    val textTint = if (selected) Color.White else Color(0xFFEAF2FF)
+    val iconBoxBg = if (selected) DrawerTurquoise.copy(alpha = 0.2f) else DrawerIconTileBg
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 52.dp)
             .clip(shape)
-            .background(brush = backgroundBrush, shape = shape)
-            .border(width = 1.dp, color = borderColor, shape = shape)
+            .background(bgColor, shape)
             .clickable(onClick = onClick)
             .semantics {
                 this.role = Role.Button
                 this.selected = selected
                 this.contentDescription = if (badgeText != null) "$label ($badgeText)" else label
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (isBusy) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = contentTint
-            )
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentTint,
-                modifier = Modifier.size(21.dp)
-            )
+        // Subtle leading cyan marker on selected row only
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(24.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (selected) DrawerTurquoise else Color.Transparent)
+        )
+
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconBoxBg),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isBusy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = iconTint
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         }
 
         Text(
             text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = contentTint,
+            style = MaterialTheme.typography.bodyLarge,
+            fontSize = 14.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textTint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -604,14 +666,14 @@ private fun PrimaryDrawerCapsuleRow(
         if (badgeText != null) {
             Surface(
                 shape = CircleShape,
-                color = if (selected) DrawerActiveInk.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.14f),
+                color = if (selected) DrawerTurquoise.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.1f),
                 border = BorderStroke(
                     1.dp,
-                    if (selected) DrawerActiveInk.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.25f)
+                    if (selected) DrawerTurquoise.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.22f)
                 )
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -619,65 +681,18 @@ private fun PrimaryDrawerCapsuleRow(
                         Icon(
                             imageVector = Icons.Filled.CheckCircle,
                             contentDescription = null,
-                            tint = contentTint,
-                            modifier = Modifier.size(13.dp)
+                            tint = DrawerTurquoise,
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = contentTint
+                        color = if (selected) DrawerTurquoise else Color(0xFFDCEBFF)
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SecondaryDrawerRow(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(12.dp)
-    val contentTint = if (selected) DrawerTurquoise else Color(0xFFF0F6FF)
-    val bgColor = if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(shape)
-            .background(bgColor, shape)
-            .clickable(onClick = onClick)
-            .semantics {
-                this.role = Role.Button
-                this.selected = selected
-                this.contentDescription = label
-            }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentTint,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = contentTint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
     }
 }

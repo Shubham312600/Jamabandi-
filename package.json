@@ -1,7 +1,7 @@
 {
   "name": "jamabandi-haryana",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.6",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

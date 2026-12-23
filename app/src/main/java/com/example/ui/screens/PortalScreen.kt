@@ -1147,27 +1147,16 @@ fun PortalScreen(
     }
 
     val showOfflineOrErrorOverlay = hasLoadError || (!isDeviceOnline && !hasSuccessfulLoad && !isLoading)
-    val cardShape = RoundedCornerShape(18.dp)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.White)
             .imePadding()
-            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            shape = cardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 2.dp
+        Column(
+            modifier = Modifier.fillMaxSize()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(cardShape)
-            ) {
                 if (isLoading && !showOfflineOrErrorOverlay && !showBrandedLoading) {
                     LinearProgressIndicator(
                         progress = { (loadProgress / 100f).coerceIn(0.06f, 1f) },
@@ -1525,7 +1514,6 @@ fun PortalScreen(
                     }
                 }
             }
-        }
 
         // Native Material dialogs for jamabandi.nic.in JS alerts/confirms/prompts (e.g. Invalid Captcha)
         activeJsDialog?.let { dlg ->

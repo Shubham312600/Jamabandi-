@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Grass
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
@@ -140,19 +141,19 @@ fun FetcherHeroBanner(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val bannerBrush = if (isDark) {
         Brush.horizontalGradient(
-            colors = listOf(Color(0xFF0E3462), Color(0xFF0D2849), Color(0xFF0B4457))
+            colors = listOf(Color(0xFF0B3060), Color(0xFF0B467D), Color(0xFF0A6E85))
         )
     } else {
         Brush.horizontalGradient(
-            colors = listOf(Color(0xFF08397A), Color(0xFF0B519A), Color(0xFF0D6E85))
+            colors = listOf(Color(0xFF063C82), Color(0xFF0B5AA8), Color(0xFF0E94A8))
         )
     }
-    val accent = if (isDark) DarkTurquoiseSecondary else Color(0xFF42E6E2)
+    val accent = if (isDark) DarkTurquoiseSecondary else Color(0xFF4BE8E4)
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
-        shadowElevation = if (isDark) 4.dp else 2.dp,
+        shadowElevation = if (isDark) 4.dp else 3.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Box(
@@ -205,22 +206,22 @@ fun FetcherHeroBanner(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     shape = CircleShape,
                     color = accent.copy(alpha = 0.18f),
                     border = BorderStroke(1.5.dp, accent.copy(alpha = 0.75f)),
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Bolt,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -231,7 +232,7 @@ fun FetcherHeroBanner(
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -240,7 +241,7 @@ fun FetcherHeroBanner(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD0E3F7),
+                        color = Color(0xFFD8EBFA),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -293,7 +294,11 @@ fun FetcherModeSegmentedBar(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
-    val activeAccent = if (isDark) DarkTurquoiseSecondary else Color(0xFF0E9FA5)
+    val activeBrush = if (isDark) {
+        Brush.horizontalGradient(colors = listOf(Color(0xFF0E6C8C), DarkTurquoiseSecondary))
+    } else {
+        Brush.horizontalGradient(colors = listOf(Color(0xFF064789), Color(0xFF0E9AB8)))
+    }
     val items = listOf(
         Triple(FetchMode.OFFICIAL_PORTAL, strings.lookupModeOfficial, Icons.Filled.Public to "fetch_mode_official"),
         Triple(FetchMode.BROWSER_ASSISTED, strings.lookupModeLocalImport, Icons.Filled.UploadFile to "fetch_mode_assisted"),
@@ -309,8 +314,8 @@ fun FetcherModeSegmentedBar(
             val active = selectedMode == mode
             Surface(
                 onClick = { onSelectMode(mode) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (active) activeAccent else MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(16.dp),
+                color = if (active) Color.Transparent else MaterialTheme.colorScheme.surface,
                 border = if (active) null else BorderStroke(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.outline
@@ -318,26 +323,28 @@ fun FetcherModeSegmentedBar(
                 shadowElevation = if (active) 3.dp else 0.dp,
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 54.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .then(if (active) Modifier.background(activeBrush) else Modifier)
                     .testTag(tag)
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (active) Color(0xFF042026) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
+                        tint = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) Color(0xFF042026) else MaterialTheme.colorScheme.onSurface,
+                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -379,9 +386,10 @@ fun FetcherConnectionCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        shadowElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("lookup_connection_status_card")
@@ -390,9 +398,9 @@ fun FetcherConnectionCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top Row: Shield + Title + Truthful Status Pill
+            // Row 1: Status Check/Icon + Title + Truthful Status Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -400,19 +408,19 @@ fun FetcherConnectionCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Shield,
+                        imageVector = statusIcon,
                         contentDescription = null,
                         tint = accent,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -420,12 +428,12 @@ fun FetcherConnectionCard(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(50),
                     color = badgeBg,
                     border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -438,7 +446,7 @@ fun FetcherConnectionCard(
                         Text(
                             text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = accent,
                             maxLines = 1
                         )
@@ -446,74 +454,62 @@ fun FetcherConnectionCard(
                 }
             }
 
-            // Headline + Explanation
+            // Row 2: Verified Shield + Portal Host
             Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = statusIcon,
+                    imageVector = Icons.Filled.Shield,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier
-                        .padding(top = 1.dp)
-                        .size(18.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = headline,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Row 3: Truthful Status Summary + Circular Expand Chevron
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { detailsExpanded = !detailsExpanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 5.dp, end = 5.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.7f))
                     )
                     Text(
                         text = explanation,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (tone == FetcherHealthTone.ERROR) 5 else 2,
+                        maxLines = if (tone == FetcherHealthTone.ERROR) 3 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-
-            errorActions?.invoke()
-
-            // Compact expandable safe Session Info Row (no raw cookies/tokens)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) { detailsExpanded = !detailsExpanded }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "${strings.lookupSessionDetailsTitle} · $sessionSummary",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (detailsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                             contentDescription = if (detailsExpanded) "Collapse" else "Expand",
@@ -521,15 +517,35 @@ fun FetcherConnectionCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
 
-                    AnimatedVisibility(visible = detailsExpanded) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            errorActions?.invoke()
+
+            AnimatedVisibility(visible = detailsExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${strings.lookupSessionDetailsTitle} · $sessionSummary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                             val metaParts = buildList {
                                 if (!priorityBadge.isNullOrBlank()) add(priorityBadge)
                                 if (!countdownLabel.isNullOrBlank()) add(countdownLabel)
@@ -583,8 +599,6 @@ fun FetcherConnectionCard(
                             }
                         }
                     }
-                }
-            }
         }
     }
 }
@@ -619,10 +633,10 @@ fun FetcherModuleTileStrip(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = Icons.Filled.LocationOn,
+                imageVector = Icons.Filled.GridView,
                 contentDescription = null,
                 tint = activeAccent,
                 modifier = Modifier.size(18.dp)
@@ -630,7 +644,7 @@ fun FetcherModuleTileStrip(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
             )
         }
@@ -645,20 +659,24 @@ fun FetcherModuleTileStrip(
                 val active = mod == selectedSection
                 Surface(
                     onClick = { onSelectModule(mod) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = if (active) {
-                        if (isDark) Color(0xFF14385A) else MaterialTheme.colorScheme.primaryContainer
+                        if (isDark) Color(0xFF14385A) else Color(0xFFEAF3FE)
                     } else {
                         MaterialTheme.colorScheme.surface
                     },
                     border = BorderStroke(
                         width = if (active) 1.5.dp else 1.dp,
-                        color = if (active) activeAccent else MaterialTheme.colorScheme.outline
+                        color = if (active) {
+                            if (isDark) activeAccent else Color(0xFF1683D8)
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        }
                     ),
-                    shadowElevation = if (active) 3.dp else 0.dp,
+                    shadowElevation = if (active) 2.dp else 0.dp,
                     modifier = Modifier
-                        .width(84.dp)
-                        .heightIn(min = 80.dp)
+                        .width(86.dp)
+                        .heightIn(min = 82.dp)
                         .testTag("lookup_chip_${mod.id}")
                 ) {
                     Column(
@@ -701,175 +719,63 @@ fun FetcherDropdownField(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
-    val fieldBg = if (isDark) Color(0xFF0D1F35) else MaterialTheme.colorScheme.background
-    val accent = if (isDark) DarkTurquoiseSecondary else MaterialTheme.colorScheme.primary
+    val fieldBg = if (isDark) Color(0xFF0D1F35) else Color(0xFFF3F7FC)
+    val iconColor = if (isDark) DarkTurquoiseSecondary else Color(0xFF063B83)
 
-    Column(
+    Row(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+        Icon(
+            imageVector = leadingIcon,
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.size(22.dp)
+        )
         Surface(
             onClick = onClick,
             enabled = enabled,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             color = fieldBg,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 50.dp)
+                .weight(1f)
+                .heightIn(min = 54.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = selectedLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDark) Color(0xFFC5D8EC) else Color(0xFF142B47),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = selectedLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Icon(
                     imageVector = Icons.Filled.KeyboardArrowDown,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
-            }
-        }
-    }
-}
-
-data class FetcherStepRowData(
-    val label: String,
-    val completed: Boolean,
-    val detail: String,
-    val badgeLabel: String
-)
-
-@Composable
-fun FetcherRequiredStepsCard(
-    title: String,
-    progressLine: String,
-    rows: List<FetcherStepRowData>,
-    modifier: Modifier = Modifier
-) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
-    val cardBg = if (isDark) Color(0xFF0E223A) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-    val accent = if (isDark) DarkTurquoiseSecondary else MaterialTheme.colorScheme.primary
-    val doneColor = toneAccent(FetcherHealthTone.CONNECTED)
-    val doneBg = toneContainer(FetcherHealthTone.CONNECTED)
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = cardBg,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("lookup_cascading_steps_hint")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Info,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Text(
-                text = progressLine,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (rows.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                rows.forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (row.completed) Icons.Filled.CheckCircle else Icons.Filled.Schedule,
-                                contentDescription = null,
-                                tint = if (row.completed) doneColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = row.label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = row.detail,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (row.completed) doneBg else MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = row.badgeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (row.completed) doneColor else accent,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -943,7 +849,7 @@ fun FetcherPrimaryActionButton(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val gradient = if (enabled) {
         Brush.horizontalGradient(
-            colors = if (isDark) listOf(DarkTurquoiseSecondary, DarkSkyPrimary) else listOf(Color(0xFF0E9FA5), Color(0xFF084FA6))
+            colors = if (isDark) listOf(DarkTurquoiseSecondary, DarkSkyPrimary) else listOf(Color(0xFF064789), Color(0xFF0EA3BA))
         )
     } else {
         Brush.horizontalGradient(
@@ -957,8 +863,7 @@ fun FetcherPrimaryActionButton(
         shape = RoundedCornerShape(14.dp),
         color = Color.Transparent,
         modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 50.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(gradient)
             .border(

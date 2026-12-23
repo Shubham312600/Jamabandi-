@@ -31,16 +31,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,7 +56,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -66,18 +68,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import com.example.BuildConfig
+import com.example.R
 import com.example.i18n.AppStrings
 
-private val HeaderStartNavy = Color(0xFF041738)
-private val HeaderMidNavy = Color(0xFF062B69)
-private val HeaderEndRoyal = Color(0xFF074294)
-private val HeaderButtonTop = Color(0xFF1490F0)
-private val HeaderButtonBottom = Color(0xFF064DA3)
-private val HeaderButtonBlue = Color(0xFF0877D1)
-private val TurquoiseAccent = Color(0xFF12D8E8)
-private val SubtitleIce = Color(0xFFCDE2FF)
-private val BottomInactiveIce = Color(0xFFB4CBE8)
+private val HeaderStartNavy = Color(0xFF041C47)
+private val HeaderMidNavy = Color(0xFF062E70)
+private val HeaderEndRoyal = Color(0xFF073E8F)
+private val HeaderCircleTop = Color(0xFF1466C4)
+private val HeaderCircleBottom = Color(0xFF0B4899)
+private val TurquoiseAccent = Color(0xFF13D9F2)
+private val SubtitleIce = Color(0xFFD5E6FF)
+private val BottomInactiveIce = Color(0xFFC2D6F0)
+private val BadgeRed = Color(0xFFE53935)
 
 data class AppBottomDestination(
     val route: String,
@@ -86,6 +92,20 @@ data class AppBottomDestination(
     val unselectedIcon: ImageVector,
     val tag: String
 )
+
+data class AppNotificationItem(
+    val id: String,
+    val title: String,
+    val message: String,
+    val timeLabel: String,
+    val isRead: Boolean = false
+)
+
+fun formatUnreadBadgeCount(unreadCount: Int): String? = when {
+    unreadCount <= 0 -> null
+    unreadCount > 99 -> "99+"
+    else -> unreadCount.toString()
+}
 
 @Composable
 fun JamabandiAppHeader(
@@ -98,8 +118,15 @@ fun JamabandiAppHeader(
     onBackClick: () -> Unit,
     onHomeClick: () -> Unit,
     onMenuClick: () -> Unit,
+    notificationsContentDescription: String = "Notifications",
+    unreadNotificationsCount: Int = 0,
+    onNotificationsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val badgeText = remember(unreadNotificationsCount) {
+        formatUnreadBadgeCount(unreadNotificationsCount)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -110,81 +137,75 @@ fun JamabandiAppHeader(
                     end = Offset(900f, 220f)
                 )
             )
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        TurquoiseAccent.copy(alpha = 0.09f),
-                        Color.Transparent,
-                        TurquoiseAccent.copy(alpha = 0.14f)
-                    )
-                )
-            )
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 58.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Circular gradient Back Button with cyan border & pressed animation
-            HeaderGlassIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = backContentDescription,
-                shape = CircleShape,
-                enabled = canNavigateBack,
-                testTag = "header_back_button",
-                onClick = onBackClick
-            )
+            // 1. Hamburger menu icon (opens existing left drawer without reloading WebView)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = menuContentDescription,
+                        onClick = onMenuClick
+                    )
+                    .semantics {
+                        this.contentDescription = menuContentDescription
+                    }
+                    .testTag("header_menu_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
 
-            // App Branding: Civic Emblem Seal + Divider + Jamabandi / Haryana Land Record Documents
+            // 2. App mark / emblem + 3. Thin vertical divider + 4. Two-line title
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 2.dp),
+                    .padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .shadow(elevation = 3.dp, shape = CircleShape)
                         .clip(CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFF0A4DA2), HeaderStartNavy)
-                            )
-                        )
+                        .background(Color.White.copy(alpha = 0.94f))
                         .border(
                             width = 1.dp,
-                            color = TurquoiseAccent.copy(alpha = 0.65f),
+                            color = TurquoiseAccent.copy(alpha = 0.55f),
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AccountBalance,
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_jamabandi_emblem_1797514267008),
                         contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
                     )
                 }
 
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(28.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    TurquoiseAccent.copy(alpha = 0.65f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
+                        .height(30.dp)
+                        .background(Color.White.copy(alpha = 0.55f))
                 )
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -192,6 +213,7 @@ fun JamabandiAppHeader(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontSize = 17.sp,
+                        lineHeight = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -200,7 +222,8 @@ fun JamabandiAppHeader(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
                         color = SubtitleIce,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -208,28 +231,40 @@ fun JamabandiAppHeader(
                 }
             }
 
-            // Rounded-square gradient Home Button with cyan border & pressed animation
-            HeaderGlassIconButton(
+            // 5. Circular Home icon button
+            HeaderCircleIconButton(
                 icon = Icons.Filled.Home,
                 contentDescription = homeContentDescription,
-                shape = RoundedCornerShape(12.dp),
-                enabled = true,
+                badgeText = null,
                 testTag = "header_home_button",
                 onClick = onHomeClick
             )
 
-            // Matching Rounded-square gradient Menu Button (same dimensions & styling as Home)
-            HeaderGlassIconButton(
-                icon = Icons.Filled.Menu,
-                contentDescription = menuContentDescription,
-                shape = RoundedCornerShape(12.dp),
-                enabled = true,
-                testTag = "header_menu_button",
-                onClick = onMenuClick
-            )
+            // 6. Circular Notification Bell icon button (real unread count only; hidden at 0)
+            if (onNotificationsClick != null) {
+                HeaderCircleIconButton(
+                    icon = Icons.Filled.Notifications,
+                    contentDescription = if (badgeText != null) {
+                        "$notificationsContentDescription ($badgeText)"
+                    } else {
+                        notificationsContentDescription
+                    },
+                    badgeText = badgeText,
+                    testTag = "header_notifications_button",
+                    onClick = onNotificationsClick
+                )
+            } else if (canNavigateBack) {
+                HeaderCircleIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = backContentDescription,
+                    badgeText = null,
+                    testTag = "header_back_button",
+                    onClick = onBackClick
+                )
+            }
         }
 
-        // Thin cyan bottom border
+        // Thin bright cyan bottom divider matching reference
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -237,9 +272,9 @@ fun JamabandiAppHeader(
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
-                            HeaderButtonBlue.copy(alpha = 0.75f),
+                            Color(0xFF0A66C2),
                             TurquoiseAccent,
-                            HeaderButtonBlue.copy(alpha = 0.75f)
+                            Color(0xFF0A66C2)
                         )
                     )
                 )
@@ -248,20 +283,19 @@ fun JamabandiAppHeader(
 }
 
 @Composable
-private fun HeaderGlassIconButton(
+private fun HeaderCircleIconButton(
     icon: ImageVector,
     contentDescription: String,
-    shape: Shape,
-    enabled: Boolean,
+    badgeText: String?,
     testTag: String,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.90f else 1f,
+        targetValue = if (isPressed) 0.90f else 1f,
         animationSpec = tween(durationMillis = 90),
-        label = "header_button_scale"
+        label = "header_circle_scale"
     )
 
     Box(
@@ -271,7 +305,6 @@ private fun HeaderGlassIconButton(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                enabled = enabled,
                 role = Role.Button,
                 onClickLabel = contentDescription,
                 onClick = onClick
@@ -283,50 +316,58 @@ private fun HeaderGlassIconButton(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            modifier = Modifier
-                .size(38.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .shadow(
-                    elevation = if (enabled) 4.dp else 0.dp,
-                    shape = shape,
-                    ambientColor = TurquoiseAccent.copy(alpha = 0.35f),
-                    spotColor = TurquoiseAccent.copy(alpha = 0.45f)
-                )
-                .clip(shape)
-                .background(
-                    brush = if (enabled) {
-                        Brush.verticalGradient(
-                            colors = listOf(HeaderButtonTop, HeaderButtonBottom)
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.10f),
-                                Color.White.copy(alpha = 0.05f)
-                            )
-                        )
-                    }
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (enabled) {
-                        TurquoiseAccent.copy(alpha = 0.65f)
-                    } else {
-                        Color.White.copy(alpha = 0.16f)
-                    },
-                    shape = shape
-                ),
+            modifier = Modifier.size(42.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = if (enabled) 1f else 0.40f),
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(HeaderCircleTop, HeaderCircleBottom)
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = TurquoiseAccent.copy(alpha = 0.55f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            if (badgeText != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .heightIn(min = 18.dp)
+                        .clip(CircleShape)
+                        .background(BadgeRed)
+                        .border(1.dp, HeaderStartNavy, CircleShape)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .testTag("header_notifications_badge"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -342,8 +383,8 @@ fun JamabandiBottomNav(
         modifier = modifier
             .fillMaxWidth()
             .background(
-                Brush.horizontalGradient(
-                    colors = listOf(HeaderStartNavy, HeaderEndRoyal)
+                Brush.verticalGradient(
+                    colors = listOf(HeaderEndRoyal, HeaderMidNavy, HeaderStartNavy)
                 )
             )
     ) {
@@ -354,9 +395,9 @@ fun JamabandiBottomNav(
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
-                            HeaderButtonBlue.copy(alpha = 0.6f),
-                            TurquoiseAccent.copy(alpha = 0.85f),
-                            HeaderButtonBlue.copy(alpha = 0.6f)
+                            Color(0xFF0A66C2).copy(alpha = 0.65f),
+                            TurquoiseAccent,
+                            Color(0xFF0A66C2).copy(alpha = 0.65f)
                         )
                     )
                 )
@@ -366,113 +407,90 @@ fun JamabandiBottomNav(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            destinations.forEach { dest ->
+            destinations.forEachIndexed { index, dest ->
                 val isSelected = currentRoute == dest.route
-                val itemShape = RoundedCornerShape(16.dp)
+                val nextIsSelected = index < destinations.lastIndex && currentRoute == destinations[index + 1].route
+                val showDivider = index < destinations.lastIndex && !isSelected && !nextIsSelected
+                val itemShape = RoundedCornerShape(18.dp)
                 val bgBrush = if (isSelected) {
-                    Brush.horizontalGradient(
-                        colors = listOf(TurquoiseAccent, HeaderButtonBlue)
+                    Brush.verticalGradient(
+                        colors = listOf(TurquoiseAccent, Color(0xFF0D9CE0), Color(0xFF0A62C4))
                     )
                 } else {
-                    Brush.horizontalGradient(
+                    Brush.verticalGradient(
                         colors = listOf(Color.Transparent, Color.Transparent)
                     )
                 }
 
-                if (destinations.size >= 3) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 54.dp)
-                            .clip(itemShape)
-                            .background(brush = bgBrush, shape = itemShape)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(
-                                        width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.35f),
-                                        shape = itemShape
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable { onSelectDestination(dest.route) }
-                            .semantics {
-                                this.role = Role.Tab
-                                this.selected = isSelected
-                                this.contentDescription = dest.label
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 54.dp)
+                        .then(
+                            if (isSelected) {
+                                Modifier.shadow(
+                                    elevation = 8.dp,
+                                    shape = itemShape,
+                                    ambientColor = TurquoiseAccent.copy(alpha = 0.45f),
+                                    spotColor = TurquoiseAccent.copy(alpha = 0.55f)
+                                )
+                            } else {
+                                Modifier
                             }
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
-                            .testTag(dest.tag),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
-                            contentDescription = null,
-                            tint = if (isSelected) Color.White else BottomInactiveIce,
-                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = dest.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else BottomInactiveIce,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
-                            .clip(itemShape)
-                            .background(brush = bgBrush, shape = itemShape)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(
-                                        width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.35f),
-                                        shape = itemShape
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable { onSelectDestination(dest.route) }
-                            .semantics {
-                                this.role = Role.Tab
-                                this.selected = isSelected
-                                this.contentDescription = dest.label
+                        .clip(itemShape)
+                        .background(brush = bgBrush, shape = itemShape)
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    shape = itemShape
+                                )
+                            } else {
+                                Modifier
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag(dest.tag),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
-                            contentDescription = null,
-                            tint = if (isSelected) Color.White else BottomInactiveIce,
-                            modifier = Modifier.size(21.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = dest.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else BottomInactiveIce,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        .clickable { onSelectDestination(dest.route) }
+                        .semantics {
+                            this.role = Role.Tab
+                            this.selected = isSelected
+                            this.contentDescription = dest.label
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .testTag(dest.tag),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) dest.selectedIcon else dest.unselectedIcon,
+                        contentDescription = null,
+                        tint = if (isSelected) Color.White else BottomInactiveIce,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = dest.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else BottomInactiveIce,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (showDivider) {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 2.dp)
+                            .width(1.dp)
+                            .height(28.dp)
+                            .background(Color.White.copy(alpha = 0.16f))
+                    )
                 }
             }
         }
@@ -612,6 +630,121 @@ fun PrivacyPolicyDialog(
         confirmButton = {
             Button(onClick = onDismiss) {
                 Text(strings.privacyPolicyClose)
+            }
+        }
+    )
+}
+
+@Composable
+fun NotificationsDialog(
+    strings: AppStrings,
+    notifications: List<AppNotificationItem>,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = strings.notificationsTitle,
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            if (notifications.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .testTag("notifications_empty_state"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsNone,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        text = strings.notificationsEmptyTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.notificationsEmptyBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    notifications.forEachIndexed { idx, item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = item.timeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = item.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (idx < notifications.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(strings.notificationsClose)
+            }
+        },
+        dismissButton = {
+            if (notifications.isNotEmpty()) {
+                TextButton(onClick = onClearAll) {
+                    Text(strings.notificationsClearAll)
+                }
             }
         }
     )
