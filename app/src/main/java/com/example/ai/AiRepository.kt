@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * HTTPS-only client calling the companion backend /api/ai/* endpoints.
+ * HTTPS-only client calling the companion backend AI API endpoints.
  * NEVER embeds GEMINI_API_KEY in the Android APK.
  */
 class AiRepository(
