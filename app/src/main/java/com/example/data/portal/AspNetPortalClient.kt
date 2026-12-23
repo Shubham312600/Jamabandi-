@@ -1580,8 +1580,8 @@ object AspNetPortalClient {
                 }
 
                 // Exempt valid printable Nakal report HTML that omits <form> / __VIEWSTATE
-                val parsedReport = runCatching { NakalReportParser.parse(doc, finalUrl) }.getOrNull()
-                val looksLikePrintableNakal = (parsedReport != null && (parsedReport.owners.isNotEmpty() || parsedReport.khasraEntries.isNotEmpty())) ||
+                val parsedReport = NakalReportParser.parseHtml(html, finalUrl)
+                val looksLikePrintableNakal = (parsedReport != null && parsedReport.hasDetails) ||
                     doc.select("table").any { tbl ->
                         val rows = tbl.select("tr")
                         rows.size >= 2 && (rows.firstOrNull()?.select("th, td")?.size ?: 0) >= 5
