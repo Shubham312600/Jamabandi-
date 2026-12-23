@@ -1,7 +1,9 @@
 package com.example.ui
 
 import android.content.Context
+import android.net.Uri
 import android.webkit.WebView
+import java.io.File
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -49,7 +51,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface UiEvent {
-    data class ShowMessage(val message: String, val openVaultAction: Boolean = false) : UiEvent
+    data class ShowMessage(
+        val message: String,
+        val openVaultAction: Boolean = false,
+        val chooseFolderAction: Boolean = false
+    ) : UiEvent
     data class OpenSavedRecord(val record: SavedRecordEntity) : UiEvent
 }
 
@@ -99,6 +105,14 @@ class JamabandiViewModel(
 
     val syncTokenRefreshSeconds: StateFlow<Int> = preferences.syncTokenRefreshSecondsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val saveFolderUri: StateFlow<String?> = preferences.saveFolderUriFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val saveFolderPath: StateFlow<String?> = preferences.saveFolderPathFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private var lastFallbackExport: Triple<File, String, String>? = null
 
     val allRecords: StateFlow<List<SavedRecordEntity>> = repository.allRecords
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -266,6 +280,51 @@ class JamabandiViewModel(
         _showTokenRefreshPrompt.value = false
         viewModelScope.launch {
             preferences.setSyncTokenRefreshSeconds(seconds)
+        }
+    }
+
+    fun setCustomSaveFolder(
+        context: Context,
+        treeUri: Uri,
+        displayPath: String,
+        folderSetToastFormat: String,
+        savedToFolderFormat: String? = null
+    ) {
+        viewModelScope.launch {
+            preferences.setSaveFolder(treeUri.toString(), displayPath)
+            val pending = lastFallbackExport
+            lastFallbackExport = null
+            if (pending != null && pending.first.exists() && pending.first.length() > 0L) {
+                val copyRes = PortalPdfEngine.exportFileToPublicStorage(
+                    context = context,
+                    sourceFile = pending.first,
+                    displayFileName = pending.second,
+                    mimeType = pending.third,
+                    customTreeUriString = treeUri.toString()
+                )
+                val msg = copyRes.fold(
+                    onSuccess = { out ->
+                        if (!savedToFolderFormat.isNullOrBlank()) {
+                            String.format(savedToFolderFormat, out.displayPath)
+                        } else {
+                            String.format(folderSetToastFormat, displayPath)
+                        }
+                    },
+                    onFailure = {
+                        String.format(folderSetToastFormat, displayPath)
+                    }
+                )
+                _events.emit(UiEvent.ShowMessage(msg, openVaultAction = true))
+            } else {
+                _events.emit(UiEvent.ShowMessage(String.format(folderSetToastFormat, displayPath)))
+            }
+        }
+    }
+
+    fun clearCustomSaveFolder(toastMessage: String) {
+        viewModelScope.launch {
+            preferences.clearSaveFolder()
+            _events.emit(UiEvent.ShowMessage(toastMessage))
         }
     }
 
@@ -1005,7 +1064,8 @@ class JamabandiViewModel(
         successMessage: String,
         errorMessage: String,
         publicSavedMessageFormat: String? = null,
-        vaultOnlyMessageFormat: String? = null
+        vaultOnlyMessageFormat: String? = null,
+        chooseFolderHintSuffix: String? = null
     ) {
         val current = _nativeLookupState.value
         val page = current.page ?: return
@@ -1048,18 +1108,31 @@ class JamabandiViewModel(
                                 fileSizeBytes = sizeBytes
                             )
                         )
-                        val publicExport = PortalPdfEngine.exportFileToPublicDownloads(
+                        val publicExport = PortalPdfEngine.exportFileToPublicStorage(
                             context = context,
                             sourceFile = file,
                             displayFileName = file.name,
-                            mimeType = "application/pdf"
+                            mimeType = "application/pdf",
+                            customTreeUriString = saveFolderUri.value
                         )
+                        var offerFolderPicker = false
                         val toastText = publicExport.fold(
-                            onSuccess = { publicPath ->
-                                if (!publicSavedMessageFormat.isNullOrBlank()) {
-                                    String.format(publicSavedMessageFormat, publicPath)
+                            onSuccess = { outcome ->
+                                if (!outcome.usedTargetFolder) {
+                                    offerFolderPicker = true
+                                    lastFallbackExport = Triple(file, file.name, "application/pdf")
+                                } else {
+                                    lastFallbackExport = null
+                                }
+                                val base = if (!publicSavedMessageFormat.isNullOrBlank()) {
+                                    String.format(publicSavedMessageFormat, outcome.displayPath)
                                 } else {
                                     successMessage
+                                }
+                                if (offerFolderPicker && !chooseFolderHintSuffix.isNullOrBlank()) {
+                                    base + chooseFolderHintSuffix
+                                } else {
+                                    base
                                 }
                             },
                             onFailure = {
@@ -1070,7 +1143,13 @@ class JamabandiViewModel(
                                 }
                             }
                         )
-                        _events.emit(UiEvent.ShowMessage(toastText, openVaultAction = true))
+                        _events.emit(
+                            UiEvent.ShowMessage(
+                                message = toastText,
+                                openVaultAction = true,
+                                chooseFolderAction = offerFolderPicker
+                            )
+                        )
                     },
                     onFailure = {
                         _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
@@ -1403,7 +1482,8 @@ class JamabandiViewModel(
         successMessage: String,
         errorMessage: String,
         publicSavedMessageFormat: String? = null,
-        vaultOnlyMessageFormat: String? = null
+        vaultOnlyMessageFormat: String? = null,
+        chooseFolderHintSuffix: String? = null
     ) {
         if (_isCapturingPdf.value) return
         viewModelScope.launch {
@@ -1447,18 +1527,31 @@ class JamabandiViewModel(
                             fileSizeBytes = sizeBytes
                         )
                         repository.saveRecord(record)
-                        val publicExport = PortalPdfEngine.exportFileToPublicDownloads(
+                        val publicExport = PortalPdfEngine.exportFileToPublicStorage(
                             context = context,
                             sourceFile = file,
                             displayFileName = file.name,
-                            mimeType = "application/pdf"
+                            mimeType = "application/pdf",
+                            customTreeUriString = saveFolderUri.value
                         )
+                        var offerFolderPicker = false
                         val toastText = publicExport.fold(
-                            onSuccess = { publicPath ->
-                                if (!publicSavedMessageFormat.isNullOrBlank()) {
-                                    String.format(publicSavedMessageFormat, publicPath)
+                            onSuccess = { outcome ->
+                                if (!outcome.usedTargetFolder) {
+                                    offerFolderPicker = true
+                                    lastFallbackExport = Triple(file, file.name, "application/pdf")
+                                } else {
+                                    lastFallbackExport = null
+                                }
+                                val base = if (!publicSavedMessageFormat.isNullOrBlank()) {
+                                    String.format(publicSavedMessageFormat, outcome.displayPath)
                                 } else {
                                     successMessage
+                                }
+                                if (offerFolderPicker && !chooseFolderHintSuffix.isNullOrBlank()) {
+                                    base + chooseFolderHintSuffix
+                                } else {
+                                    base
                                 }
                             },
                             onFailure = {
@@ -1469,7 +1562,13 @@ class JamabandiViewModel(
                                 }
                             }
                         )
-                        _events.emit(UiEvent.ShowMessage(toastText, openVaultAction = true))
+                        _events.emit(
+                            UiEvent.ShowMessage(
+                                message = toastText,
+                                openVaultAction = true,
+                                chooseFolderAction = offerFolderPicker
+                            )
+                        )
                     },
                     onFailure = {
                         _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
@@ -1491,7 +1590,8 @@ class JamabandiViewModel(
         toastPrefix: String,
         errorToast: String,
         publicSavedMessageFormat: String? = null,
-        vaultOnlyMessageFormat: String? = null
+        vaultOnlyMessageFormat: String? = null,
+        chooseFolderHintSuffix: String? = null
     ) {
         viewModelScope.launch {
             val result = PortalPdfEngine.downloadPortalFile(
@@ -1511,18 +1611,32 @@ class JamabandiViewModel(
                         fileSizeBytes = sizeBytes
                     )
                     repository.saveRecord(record)
-                    val publicExport = PortalPdfEngine.exportFileToPublicDownloads(
+                    val resolvedMime = mimeType ?: PortalPdfEngine.mimeTypeForFile(file)
+                    val publicExport = PortalPdfEngine.exportFileToPublicStorage(
                         context = context,
                         sourceFile = file,
                         displayFileName = displayName,
-                        mimeType = mimeType ?: PortalPdfEngine.mimeTypeForFile(file)
+                        mimeType = resolvedMime,
+                        customTreeUriString = saveFolderUri.value
                     )
+                    var offerFolderPicker = false
                     val toastText = publicExport.fold(
-                        onSuccess = { publicPath ->
-                            if (!publicSavedMessageFormat.isNullOrBlank()) {
-                                String.format(publicSavedMessageFormat, publicPath)
+                        onSuccess = { outcome ->
+                            if (!outcome.usedTargetFolder) {
+                                offerFolderPicker = true
+                                lastFallbackExport = Triple(file, displayName, resolvedMime)
+                            } else {
+                                lastFallbackExport = null
+                            }
+                            val base = if (!publicSavedMessageFormat.isNullOrBlank()) {
+                                String.format(publicSavedMessageFormat, outcome.displayPath)
                             } else {
                                 "$toastPrefix $displayName"
+                            }
+                            if (offerFolderPicker && !chooseFolderHintSuffix.isNullOrBlank()) {
+                                base + chooseFolderHintSuffix
+                            } else {
+                                base
                             }
                         },
                         onFailure = {
@@ -1533,7 +1647,13 @@ class JamabandiViewModel(
                             }
                         }
                     )
-                    _events.emit(UiEvent.ShowMessage(toastText, openVaultAction = true))
+                    _events.emit(
+                        UiEvent.ShowMessage(
+                            message = toastText,
+                            openVaultAction = true,
+                            chooseFolderAction = offerFolderPicker
+                        )
+                    )
                 },
                 onFailure = {
                     _events.emit(UiEvent.ShowMessage(errorToast, openVaultAction = false))

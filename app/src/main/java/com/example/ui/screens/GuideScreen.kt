@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
@@ -71,6 +72,9 @@ fun GuideScreen(
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDesktopViewport: (Boolean) -> Unit,
     onUpdateSyncTokenTimer: (Int) -> Unit,
+    saveFolderPath: String?,
+    onChooseSaveFolder: () -> Unit,
+    onResetSaveFolder: () -> Unit,
     onResetSessionToken: () -> Unit,
     onResetDefaults: () -> Unit,
     modifier: Modifier = Modifier
@@ -233,6 +237,60 @@ fun GuideScreen(
                                 onCheckedChange = onToggleDesktopViewport,
                                 modifier = Modifier.testTag("guide_desktop_switch")
                             )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // PDF Save Folder (/storage/emulated/0/Jamabandi via SAF on Android 11+)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.saveFolderSettingTitle,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = saveFolderPath ?: strings.saveFolderFallbackSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onChooseSaveFolder,
+                                    modifier = Modifier.testTag("guide_choose_save_folder_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text(strings.saveFolderChooseAction)
+                                }
+                                if (!saveFolderPath.isNullOrBlank()) {
+                                    OutlinedButton(
+                                        onClick = onResetSaveFolder,
+                                        modifier = Modifier.testTag("guide_reset_save_folder_button")
+                                    ) {
+                                        Text(strings.saveFolderResetAction)
+                                    }
+                                }
+                            }
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

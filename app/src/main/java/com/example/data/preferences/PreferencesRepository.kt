@@ -30,6 +30,8 @@ class PreferencesRepository(private val context: Context) {
         val DESKTOP_VIEWPORT = booleanPreferencesKey("desktop_viewport")
         val WEB_PORTAL_ENABLED = booleanPreferencesKey("web_portal_enabled")
         val SYNC_TOKEN_REFRESH_SECONDS = intPreferencesKey("sync_token_refresh_seconds")
+        val SAVE_FOLDER_URI = stringPreferencesKey("save_folder_uri")
+        val SAVE_FOLDER_PATH = stringPreferencesKey("save_folder_path")
     }
 
     val languageFlow: Flow<AppLanguage> = context.jamabandiDataStore.data.map { prefs ->
@@ -57,6 +59,14 @@ class PreferencesRepository(private val context: Context) {
 
     val syncTokenRefreshSecondsFlow: Flow<Int> = context.jamabandiDataStore.data.map { prefs ->
         (prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] ?: 0).coerceIn(0, 3600)
+    }
+
+    val saveFolderUriFlow: Flow<String?> = context.jamabandiDataStore.data.map { prefs ->
+        prefs[Keys.SAVE_FOLDER_URI]?.takeIf { it.isNotBlank() }
+    }
+
+    val saveFolderPathFlow: Flow<String?> = context.jamabandiDataStore.data.map { prefs ->
+        prefs[Keys.SAVE_FOLDER_PATH]?.takeIf { it.isNotBlank() }
     }
 
     suspend fun setLanguage(language: AppLanguage) {
@@ -90,6 +100,20 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setSaveFolder(uriString: String, displayPath: String) {
+        context.jamabandiDataStore.edit { prefs ->
+            prefs[Keys.SAVE_FOLDER_URI] = uriString
+            prefs[Keys.SAVE_FOLDER_PATH] = displayPath
+        }
+    }
+
+    suspend fun clearSaveFolder() {
+        context.jamabandiDataStore.edit { prefs ->
+            prefs.remove(Keys.SAVE_FOLDER_URI)
+            prefs.remove(Keys.SAVE_FOLDER_PATH)
+        }
+    }
+
     suspend fun resetToDefaults() {
         context.jamabandiDataStore.edit { prefs ->
             prefs[Keys.LANGUAGE] = AppLanguage.ENGLISH.code
@@ -97,6 +121,8 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.DESKTOP_VIEWPORT] = true
             prefs[Keys.WEB_PORTAL_ENABLED] = true
             prefs[Keys.SYNC_TOKEN_REFRESH_SECONDS] = 0
+            prefs.remove(Keys.SAVE_FOLDER_URI)
+            prefs.remove(Keys.SAVE_FOLDER_PATH)
         }
     }
 }

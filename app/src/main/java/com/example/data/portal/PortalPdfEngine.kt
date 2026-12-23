@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Environment
@@ -16,7 +17,9 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebView
@@ -68,6 +71,12 @@ object PortalPdfEngine {
     private const val MAX_WEBVIEW_PDF_PAGES: Int = 20
     private const val MIN_FREE_SPACE_BYTES: Long = 2L * 1024L * 1024L
     const val PUBLIC_DOWNLOAD_SUBDIR: String = "Jamabandi"
+    const val TARGET_PUBLIC_FOLDER_PATH: String = "/storage/emulated/0/Jamabandi"
+
+    data class PublicExportResult(
+        val displayPath: String,
+        val usedTargetFolder: Boolean
+    )
 
     data class WebViewPdfCaptureResult(
         val file: File,
@@ -556,22 +565,117 @@ object PortalPdfEngine {
     }
 
     /**
-     * Copies a Vault-saved PDF or downloaded portal file into the user-visible
-     * public `Downloads/Jamabandi` folder so it immediately appears in Files/Downloads apps.
+     * Builds an initial URI hint pointing Android's folder picker directly at
+     * `/storage/emulated/0/Jamabandi`.
+     */
+    fun buildInitialJamabandiTreeUri(): Uri =
+        DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:$PUBLIC_DOWNLOAD_SUBDIR"
+        )
+
+    /**
+     * Converts a Storage Access Framework tree URI into a clear device path
+     * (for example `/storage/emulated/0/Jamabandi`).
+     */
+    fun formatTreeUriDisplayPath(treeUri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return treeUri.lastPathSegment ?: PUBLIC_DOWNLOAD_SUBDIR
+        return when {
+            docId.startsWith("primary:") -> {
+                val rel = docId.removePrefix("primary:").trim('/')
+                if (rel.isBlank()) "/storage/emulated/0" else "/storage/emulated/0/$rel"
+            }
+            docId.contains(':') -> {
+                val vol = docId.substringBefore(':')
+                val rel = docId.substringAfter(':').trim('/')
+                if (rel.isBlank()) "/storage/$vol" else "/storage/$vol/$rel"
+            }
+            else -> docId
+        }
+    }
+
+    fun hasPersistedTreeWritePermission(context: Context, treeUri: Uri): Boolean {
+        return runCatching {
+            context.contentResolver.persistedUriPermissions.any { perm ->
+                perm.uri == treeUri && perm.isWritePermission
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun copyFileAtomicallyToDir(
+        context: Context,
+        sourceFile: File,
+        targetDir: File,
+        safeName: String,
+        resolvedMime: String
+    ): File {
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            throw IllegalStateException("Unable to create target directory: ${targetDir.absolutePath}")
+        }
+        var targetFile = File(targetDir, safeName)
+        if (targetFile.exists()) {
+            val stem = safeName.substringBeforeLast('.')
+            val ext = safeName.substringAfterLast('.', "pdf")
+            var suffix = 1
+            while (targetFile.exists() && suffix < 100) {
+                targetFile = File(targetDir, "${stem}_$suffix.$ext")
+                suffix++
+            }
+        }
+        val tempFile = File(targetDir, ".${targetFile.name}.tmp")
+        try {
+            var copiedBytes = 0L
+            FileInputStream(sourceFile).use { input ->
+                FileOutputStream(tempFile).use { out ->
+                    copiedBytes = input.copyTo(out)
+                    out.fd.sync()
+                }
+            }
+            if (copiedBytes <= 0L) {
+                throw IllegalStateException("No bytes written to ${targetDir.absolutePath}")
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+        } catch (e: Throwable) {
+            runCatching { tempFile.delete() }
+            throw e
+        }
+        runCatching {
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(targetFile.absolutePath),
+                arrayOf(resolvedMime),
+                null
+            )
+        }
+        return targetFile
+    }
+
+    /**
+     * Copies a Vault-saved PDF or downloaded portal file to user-visible device storage,
+     * preferring `/storage/emulated/0/Jamabandi`:
      *
-     * - Android 10+ (API 29+): Uses scoped `MediaStore.Downloads` with `IS_PENDING` atomic
-     *   publish (zero storage permission required).
-     * - Android 7–9 (API 24–28): Writes to `DIRECTORY_DOWNLOADS/Jamabandi` via temp file +
-     *   rename and notifies `MediaScannerConnection`.
+     * 1. If the user has granted a SAF folder URI (e.g. `/storage/emulated/0/Jamabandi`), writes
+     *    directly into that folder via `DocumentsContract.createDocument` (Android 7–16, zero
+     *    dangerous storage permissions).
+     * 2. On Android 7–10 (API 24–29), attempts direct write to `/storage/emulated/0/Jamabandi`
+     *    via `Environment.getExternalStorageDirectory()` + `MediaScannerConnection`.
+     * 3. On Android 11+ (API 30+) before the user grants folder access, falls back to
+     *    `MediaStore.Downloads` (`Download/Jamabandi/`) so no PDF is ever lost, and flags
+     *    `usedTargetFolder = false` so the UI offers a 1-tap `Choose Folder` button.
      *
      * The app-private Vault copy is never modified or deleted if public export fails.
      */
-    suspend fun exportFileToPublicDownloads(
+    suspend fun exportFileToPublicStorage(
         context: Context,
         sourceFile: File,
         displayFileName: String,
-        mimeType: String = mimeTypeForFile(sourceFile)
-    ): Result<String> = withContext(Dispatchers.IO) {
+        mimeType: String = mimeTypeForFile(sourceFile),
+        customTreeUriString: String? = null
+    ): Result<PublicExportResult> = withContext(Dispatchers.IO) {
         runCatching {
             if (!sourceFile.exists() || !sourceFile.isFile || sourceFile.length() <= 0L) {
                 throw IllegalStateException("Source file is missing or empty")
@@ -582,6 +686,67 @@ object PortalPdfEngine {
             )
             val resolvedMime = mimeType.ifBlank { mimeTypeForFile(sourceFile) }
 
+            // 1) User-granted SAF folder (works directly on /storage/emulated/0/Jamabandi on Android 11–16)
+            if (!customTreeUriString.isNullOrBlank()) {
+                val treeUri = Uri.parse(customTreeUriString)
+                if (hasPersistedTreeWritePermission(context, treeUri)) {
+                    val resolver = context.contentResolver
+                    val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+                    val createdUri = DocumentsContract.createDocument(
+                        resolver,
+                        parentUri,
+                        resolvedMime,
+                        safeName
+                    ) ?: throw IllegalStateException("Unable to create file in selected folder")
+                    try {
+                        var copiedBytes = 0L
+                        resolver.openOutputStream(createdUri, "w")?.use { out ->
+                            FileInputStream(sourceFile).use { input ->
+                                copiedBytes = input.copyTo(out)
+                            }
+                            out.flush()
+                        } ?: throw IllegalStateException("Unable to open output stream for selected folder")
+                        if (copiedBytes <= 0L) {
+                            throw IllegalStateException("No bytes written to selected folder")
+                        }
+                        val actualName = resolver.query(
+                            createdUri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }?.takeIf { it.isNotBlank() } ?: safeName
+                        val folderDisplayPath = formatTreeUriDisplayPath(treeUri).trimEnd('/')
+                        return@runCatching PublicExportResult(
+                            displayPath = "$folderDisplayPath/$actualName",
+                            usedTargetFolder = true
+                        )
+                    } catch (e: Throwable) {
+                        runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+                        throw e
+                    }
+                }
+            }
+
+            // 2) Direct /storage/emulated/0/Jamabandi on Android 7–10 (API 24–29)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+                @Suppress("DEPRECATION")
+                val rootTargetDir = File(Environment.getExternalStorageDirectory(), PUBLIC_DOWNLOAD_SUBDIR)
+                val directResult = runCatching {
+                    copyFileAtomicallyToDir(context, sourceFile, rootTargetDir, safeName, resolvedMime)
+                }.getOrNull()
+                if (directResult != null) {
+                    return@runCatching PublicExportResult(
+                        displayPath = "$TARGET_PUBLIC_FOLDER_PATH/${directResult.name}",
+                        usedTargetFolder = true
+                    )
+                }
+            }
+
+            // 3) Fallback to MediaStore.Downloads/Jamabandi (Android 10+) or Downloads/Jamabandi (API 24–28)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOAD_SUBDIR"
@@ -617,7 +782,10 @@ object PortalPdfEngine {
                         put(MediaStore.Downloads.IS_PENDING, 0)
                     }
                     resolver.update(itemUri, finalizeValues, null, null)
-                    "$relativePath/$actualName"
+                    PublicExportResult(
+                        displayPath = "$relativePath/$actualName",
+                        usedTargetFolder = false
+                    )
                 } catch (e: Throwable) {
                     runCatching { resolver.delete(itemUri, null, null) }
                     throw e
@@ -626,49 +794,26 @@ object PortalPdfEngine {
                 @Suppress("DEPRECATION")
                 val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 val targetDir = File(downloadsRoot, PUBLIC_DOWNLOAD_SUBDIR)
-                if (!targetDir.exists() && !targetDir.mkdirs()) {
-                    throw IllegalStateException("Unable to create public Downloads directory")
-                }
-                var targetFile = File(targetDir, safeName)
-                if (targetFile.exists()) {
-                    val stem = safeName.substringBeforeLast('.')
-                    val ext = safeName.substringAfterLast('.', "pdf")
-                    var suffix = 1
-                    while (targetFile.exists() && suffix < 100) {
-                        targetFile = File(targetDir, "${stem}_$suffix.$ext")
-                        suffix++
-                    }
-                }
-                val tempFile = File(targetDir, ".${targetFile.name}.tmp")
-                try {
-                    var copiedBytes = 0L
-                    FileInputStream(sourceFile).use { input ->
-                        FileOutputStream(tempFile).use { out ->
-                            copiedBytes = input.copyTo(out)
-                            out.fd.sync()
-                        }
-                    }
-                    if (copiedBytes <= 0L) {
-                        throw IllegalStateException("No bytes written to Downloads")
-                    }
-                    if (!tempFile.renameTo(targetFile)) {
-                        tempFile.copyTo(targetFile, overwrite = true)
-                        tempFile.delete()
-                    }
-                } catch (e: Throwable) {
-                    runCatching { tempFile.delete() }
-                    throw e
-                }
-                runCatching {
-                    MediaScannerConnection.scanFile(
-                        context,
-                        arrayOf(targetFile.absolutePath),
-                        arrayOf(resolvedMime),
-                        null
-                    )
-                }
-                "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOAD_SUBDIR/${targetFile.name}"
+                val savedFile = copyFileAtomicallyToDir(context, sourceFile, targetDir, safeName, resolvedMime)
+                PublicExportResult(
+                    displayPath = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOAD_SUBDIR/${savedFile.name}",
+                    usedTargetFolder = false
+                )
             }
         }
     }
+
+    suspend fun exportFileToPublicDownloads(
+        context: Context,
+        sourceFile: File,
+        displayFileName: String,
+        mimeType: String = mimeTypeForFile(sourceFile),
+        customTreeUriString: String? = null
+    ): Result<String> = exportFileToPublicStorage(
+        context = context,
+        sourceFile = sourceFile,
+        displayFileName = displayFileName,
+        mimeType = mimeType,
+        customTreeUriString = customTreeUriString
+    ).map { it.displayPath }
 }

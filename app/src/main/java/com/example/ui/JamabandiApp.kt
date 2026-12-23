@@ -11,6 +11,8 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -99,6 +102,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val isCapturingPdf by viewModel.isCapturingPdf.collectAsStateWithLifecycle()
     val captchaTokenState by viewModel.captchaTokenState.collectAsStateWithLifecycle()
     val syncTokenRefreshSeconds by viewModel.syncTokenRefreshSeconds.collectAsStateWithLifecycle()
+    val saveFolderPath by viewModel.saveFolderPath.collectAsStateWithLifecycle()
     val syncTokenRemainingSeconds by viewModel.syncTokenRemainingSeconds.collectAsStateWithLifecycle()
     val showTokenRefreshPrompt by viewModel.showTokenRefreshPrompt.collectAsStateWithLifecycle()
     val nativeLookupState by viewModel.nativeLookupState.collectAsStateWithLifecycle()
@@ -175,14 +179,47 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         currentRoute = route
     }
 
+    val pickSaveFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val persisted = runCatching {
+            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            true
+        }.getOrDefault(false)
+        if (!persisted && !PortalPdfEngine.hasPersistedTreeWritePermission(context, treeUri)) {
+            scope.launch {
+                snackbarHostState.showSnackbar(strings.saveFolderAccessDeniedToast)
+            }
+            return@rememberLauncherForActivityResult
+        }
+        val displayPath = PortalPdfEngine.formatTreeUriDisplayPath(treeUri)
+        viewModel.setCustomSaveFolder(
+            context = context,
+            treeUri = treeUri,
+            displayPath = displayPath,
+            folderSetToastFormat = strings.saveFolderSetToastFormat,
+            savedToFolderFormat = strings.savedToDownloadsFormat
+        )
+    }
+
+    val launchSaveFolderPicker: () -> Unit = {
+        pickSaveFolderLauncher.launch(PortalPdfEngine.buildInitialJamabandiTreeUri())
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
                 is UiEvent.ShowMessage -> {
-                    snackbarHostState.showSnackbar(
+                    val result = snackbarHostState.showSnackbar(
                         message = event.message,
-                        duration = SnackbarDuration.Short
+                        actionLabel = if (event.chooseFolderAction) strings.saveFolderChooseAction else null,
+                        duration = if (event.chooseFolderAction) SnackbarDuration.Long else SnackbarDuration.Short
                     )
+                    if (event.chooseFolderAction && result == SnackbarResult.ActionPerformed) {
+                        launchSaveFolderPicker()
+                    }
                 }
                 is UiEvent.OpenSavedRecord -> {
                     activePdfRecord = event.record
@@ -425,7 +462,8 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 toastPrefix = strings.downloadedFromPortalToast,
                                 errorToast = strings.saveErrorToast,
                                 publicSavedMessageFormat = strings.downloadedToDownloadsFormat,
-                                vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
+                                vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat,
+                                chooseFolderHintSuffix = strings.saveFolderFallbackHintSuffix
                             )
                         },
                         onOpenExternal = { url ->
@@ -466,7 +504,8 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 successMessage = strings.savedSnapshotToast,
                                 errorMessage = strings.saveErrorToast,
                                 publicSavedMessageFormat = strings.savedToDownloadsFormat,
-                                vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
+                                vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat,
+                                chooseFolderHintSuffix = strings.saveFolderFallbackHintSuffix
                             )
                         }
                     )
@@ -513,7 +552,8 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                         successMessage = strings.savedSnapshotToast,
                                         errorMessage = strings.saveErrorToast,
                                         publicSavedMessageFormat = strings.savedToDownloadsFormat,
-                                        vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
+                                        vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat,
+                                        chooseFolderHintSuffix = strings.saveFolderFallbackHintSuffix
                                     )
                                 },
                                 onOpenInWebView = { url, section ->
@@ -572,6 +612,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 onSelectThemeMode = viewModel::setThemeMode,
                                 onToggleDesktopViewport = viewModel::setDesktopViewport,
                                 onUpdateSyncTokenTimer = viewModel::setSyncTokenRefreshSeconds,
+                                saveFolderPath = saveFolderPath,
+                                onChooseSaveFolder = launchSaveFolderPicker,
+                                onResetSaveFolder = {
+                                    viewModel.clearCustomSaveFolder(strings.saveFolderResetToast)
+                                },
                                 onResetSessionToken = resetTokensEverywhere,
                                 onResetDefaults = {
                                     viewModel.resetSettingsToDefaults(strings.settingsResetDefaultsToast)
@@ -618,7 +663,8 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         successMessage = strings.savedSnapshotToast,
                         errorMessage = strings.saveErrorToast,
                         publicSavedMessageFormat = strings.savedToDownloadsFormat,
-                        vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
+                        vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat,
+                        chooseFolderHintSuffix = strings.saveFolderFallbackHintSuffix
                     )
                 }
             )
