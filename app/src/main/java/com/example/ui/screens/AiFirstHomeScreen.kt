@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -241,7 +243,7 @@ fun AiFirstHomeScreen(
                 ) {
                     // 1. Jamabandi AI Assistant Card
                     item {
-                        AnimatedVisibility(
+                        SafeAnimatedVisibility(
                             visible = entered,
                             enter = fadeIn(tween(260)) + slideInVertically(tween(300)) { it / 8 }
                         ) {
@@ -335,7 +337,7 @@ fun AiFirstHomeScreen(
 
                     // 2. Recent Activity Card
                     item {
-                        AnimatedVisibility(
+                        SafeAnimatedVisibility(
                             visible = entered,
                             enter = fadeIn(tween(300, delayMillis = 70)) +
                                 slideInVertically(tween(340, delayMillis = 70)) { it / 6 }
@@ -610,7 +612,7 @@ fun AiFirstHomeScreen(
             Dialog(onDismissRequest = { showAllActivity = false }) {
                 var modalVisible by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { modalVisible = true }
-                AnimatedVisibility(
+                SafeAnimatedVisibility(
                     visible = modalVisible,
                     enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.93f)
                 ) {
@@ -844,5 +846,22 @@ private fun HomeActivityRow(
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun SafeAnimatedVisibility(
+    visible: Boolean,
+    enter: EnterTransition,
+    exit: ExitTransition = ExitTransition.None,
+    content: @Composable () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = enter,
+        exit = exit
+    ) {
+        content()
     }
 }
