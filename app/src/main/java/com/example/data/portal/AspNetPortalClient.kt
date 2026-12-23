@@ -1565,11 +1565,15 @@ object AspNetPortalClient {
                     val redirectUrl = extractJsRedirectUrl(html, finalUrl)
                     if (redirectUrl != null) {
                         val redirectRes = runCatching {
-                            fetchPage(redirectUrl, fetchCaptchaImage = false)
+                            executeGetWithFallback(
+                                url = redirectUrl,
+                                httpClient = httpClient,
+                                refererUrl = finalUrl
+                            )
                         }.getOrNull()
-                        if (redirectRes != null && redirectRes.rawHtml.isNotBlank()) {
-                            html = redirectRes.rawHtml
-                            finalUrl = redirectRes.currentUrl
+                        if (redirectRes != null && redirectRes.first.isNotBlank()) {
+                            html = redirectRes.first
+                            finalUrl = redirectRes.second
                             doc = Jsoup.parse(html, finalUrl)
                         }
                     }
