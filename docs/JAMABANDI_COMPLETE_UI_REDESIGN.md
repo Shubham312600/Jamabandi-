@@ -191,3 +191,134 @@ Centralize reusable tokens in the existing theme files:
 - No screen has clipped controls, unreadable Hindi text, broken navigation or keyboard-obscured inputs.
 - Existing security and backend behavior remains unchanged.
 - CI is green; the report identifies the exact successful workflow run and commit SHA.
+
+
+## 11. Additional reference screens — AI, Settings and Navigation Drawer (new requirement)
+
+The three additional screenshots supplied by the product owner are mandatory visual references. Redesign these three areas **from scratch**, not as a minor polish pass. Keep the same Jamabandi navy / royal-blue / cyan identity used by Smart Fetch, but give each screen its own clear hierarchy.
+
+### 11.1 AI Assistant — rebuild the screen composition
+
+**Source:** `app/src/main/java/com/example/ui/screens/AiAssistantScreen.kt`  
+**Existing behavior to preserve:** Chat, Nakal, AI Tools and Memory tabs; model selection; persona selection; document attachment; voice input; chat send; AI response rendering; pending tool approval; tool result display; Nakal share calculator; memory opt-in and notes.
+
+#### New layout
+1. Keep the shared app top bar and bottom navigation supplied by `JamabandiApp.kt`; do not create a second competing app header or duplicate bottom navigation inside this screen.
+2. At the top of the page, create a compact dark navy-to-blue AI identity card with a cyan AI icon tile, title **“AI Assistant & Nakal Intelligence”**, and a short factual subtitle such as **“Allowlisted tools · Approval-gated · Offline calculations”**. It must wrap cleanly on narrow devices.
+3. Replace the current loose chips with a consistent, horizontally scrollable tab bar: Chat, Nakal, AI Tools, Memory. Selected tab gets a soft cyan fill and strong readable text; unselected tabs use subtle outlines. Keep selected tab state and all current tab content.
+4. Put model choice and assistant persona choice in separate labelled selector rows. Use compact segmented controls or horizontally scrolling pills, not oversized buttons. Show the selected model/persona clearly; do not imply a model is available if the repository reports it unavailable.
+5. In Chat, show a welcoming first-run panel only when the conversation is empty. Include a small set of useful suggested prompts such as “Explain Khewat & Khasra”, “Read this Nakal”, “Compare two records”, and “Estimate stamp duty”. Each suggestion must populate or submit through the existing prompt path and must not display fabricated answers.
+6. In an active conversation, prioritize the message thread. User and assistant messages need distinct surfaces, readable line lengths, clear timestamps only if already available, and visible provenance/caution notes where appropriate. Tool proposals must be visually distinct and show arguments in a readable, collapsible detail area.
+7. Pending tool calls must have clear **Approve / Reject** actions and a concise explanation of what the tool will do. Preserve the existing approval-gated coordinator; never auto-approve a call because of a visual redesign.
+8. Pin a polished composer above the shared bottom navigation using the existing screen layout/insets: attachment button, optional voice button, multiline text input, send button. Add attachment chips with file name and remove action. Keep consent gating and the 4-file / 5 MB / allowed MIME restrictions. Avoid the current tall, uneven composer arrangement.
+9. The Nakal tab should present document context and the offline share/area calculator as clean, separate cards. Make units and numeric inputs explicit; retain deterministic calculation logic.
+10. AI Tools should use searchable/filterable tool cards with category, plain-language description, and allowlist/safety status. Tool metadata must remain sourced from the existing registry.
+11. Memory should have a clear opt-in explanation and explicit enable/disable control. When disabled, notes must not be sent. Provide clear add/edit/delete affordances only for supported existing operations; never invent persistence.
+12. Empty, loading, offline, backend-error, no-document and attachment-consent states need deliberate UI, not raw text or blank gaps.
+
+#### AI visual rules
+- Do not reproduce the screenshot's clipped horizontal chips or clipped composer. Horizontal scroll is allowed but the selected item and affordance must remain discoverable.
+- Use navy only for the identity card and high-emphasis controls; keep message reading surfaces light in light mode and appropriately elevated in dark mode.
+- Use cyan for active states, not every icon and border.
+- Respect Hindi/English, large font scaling, keyboard visibility and accessibility labels.
+
+### 11.2 Settings — redesign as a structured settings hub
+
+**Source:** `app/src/main/java/com/example/ui/screens/GuideScreen.kt`  
+**Route wiring:** `JamabandiApp.kt` (`ROUTE_GUIDE`)  
+**Existing settings and callbacks to preserve:** language, theme mode, Desktop Fit, PDF save folder selection/reset, CAPTCHA/session state and reset, token refresh timer presets/custom seconds/apply, reset defaults, official portal link and version/transparency information.
+
+#### New layout
+1. Retain the shared global header and bottom navigation. Settings content begins with a compact page title **Settings** and a short subtitle.
+2. Replace the single long outlined container with a set of distinct grouped cards. Each card has a small icon tile, a strong title, a short explanation and the relevant controls. Use consistent vertical spacing and avoid nesting multiple borders.
+3. **Appearance**
+   - Language: English / हिन्दी segmented selector.
+   - Theme: System / Light / Dark segmented selector.
+   - Make the selected state unmistakable and keep Hindi labels readable.
+4. **Portal display**
+   - Desktop Fit setting as a full-width row with desktop icon, concise description and a real switch.
+   - Explain that it affects the official portal viewport only; it must not be represented as an accessibility or device-wide setting.
+5. **Documents**
+   - PDF Save Folder card showing a shortened but readable path, with Choose Folder and Reset actions.
+   - Long paths should wrap or ellipsize without pushing buttons off-screen.
+6. **Portal session**
+   - Show whether a session cookie exists and the current CAPTCHA state using a neutral status indicator.
+   - Add a clearly labelled Reset Session action with confirmation if reset can discard active portal session state.
+   - Never display raw cookies, token values, challenge answers or credentials.
+7. **Token refresh**
+   - Explain what the timer controls.
+   - Presets Off, 30s, 1m, 2m, 5m should be a horizontally scrollable segmented row or compact grid.
+   - Custom seconds input and Apply action should form one responsive row on wider screens and stack on narrow screens.
+   - Keep the 10–3600 second validation and current ViewModel callback behavior.
+8. **Reset settings**
+   - Separate destructive/reset action from ordinary settings.
+   - Clearly state what is restored (English, System theme, Desktop Fit and timer defaults) and provide a confirmation step if needed.
+9. **Official source / About**
+   - Use a compact source card with the official portal URL, factual disclaimer that this app is not an official government app, local PDF privacy statement and current version/build.
+   - Keep the external-link action functional and validate the URL as the official portal.
+10. Provide clear feedback after successful folder selection, reset, timer application or session reset through existing callbacks/snackbars.
+
+#### Settings visual rules
+- Do not keep the current giant single bordered panel. Each functional group should be independently scannable.
+- Use a maximum content width on tablets; on phones use a single column with controls filling the available width.
+- No setting row should have a multi-line label squeezed into a tiny narrow column. Allow the description to wrap under the title.
+- Maintain switch state, selected chips, folder picker, session reset, timer updates and reset defaults exactly as they work today.
+
+### 11.3 Navigation Drawer — rebuild the visual hierarchy from scratch
+
+**Source:** `app/src/main/java/com/example/ui/components/JamabandiDrawer.kt`  
+**Action routing:** `JamabandiApp.kt` via `handleDrawerAction`  
+**Existing actions to preserve:** Portal Home, Nakal, Intkal, Naksha, Refresh Session Token, Desktop Fit, Print, PDF, About App, Rate App, Share App, Privacy Policy and Settings (where present in the current action enum).
+
+#### New layout
+1. Keep the current left-side overlay interaction, scrim, close button, swipe-to-close gesture, edge-swipe affordance, BackHandler behavior and safe-drawing insets.
+2. Use a deep navy panel with a restrained blue gradient. The panel should feel like a premium navigation surface, not a stack of identical bright-blue buttons.
+3. Header: a larger cyan/blue app emblem, **Jamabandi** title, “Haryana Land Record Documents” subtitle and a clear close button. Add a thin divider below.
+4. Group the menu into labelled sections:
+   - **Portal**: Portal Home, Nakal, Intkal, Naksha.
+   - **Actions**: Refresh Session Token, Desktop Fit, Print, PDF.
+   - **App**: Settings, About App, Rate App, Share App, Privacy Policy.
+   Only render actions actually present in the existing enum; do not invent or silently remove routes.
+5. Use compact icon-and-label rows with consistent 52–60 dp touch height, clear pressed state and generous spacing. Avoid the screenshot's repeated oversized rounded capsules for every single action.
+6. Selected portal destination should have one cyan-highlighted row with a small leading marker or soft cyan surface. Do not make every row cyan.
+7. Desktop Fit must remain a real toggle action with its actual current state; it must not become a decorative badge.
+8. Print and PDF must retain the current loading/busy behavior and invoke the existing actions. Refresh Session Token must continue using the existing session reset/refresh path.
+9. Keep the footer “Haryana Land Records” as subtle text, separated from the menu by a divider.
+10. Make the drawer scroll naturally on short screens, keep the close button reachable, and prevent content from colliding with the Android system navigation area.
+
+#### Drawer interaction rules
+- Preserve the existing test tags or update the associated tests in the same change.
+- Tapping a menu action closes the drawer and executes the same `onAction` callback as before.
+- Scrim tap, close button, Android Back and swipe close must all behave identically.
+- Do not change route mappings, portal sections, print/export implementation or external share/privacy behavior.
+
+## 12. Global UI consistency and screenshot review
+
+- The app header and bottom navigation remain shared shell components; individual screens must not duplicate them.
+- Use one consistent radius/spacing/typography scale across AI, Settings, Smart Fetch and Drawer.
+- Use the screenshots as layout/style references, not as permission to copy their clipping, tiny labels, overflow or cramped spacing.
+- Provide a screenshot review at common phone widths (360 dp, 393 dp and 430 dp), plus a tablet layout. Verify light and dark themes, Hindi, large font scale, keyboard-open composer and a short-height device.
+- Verify navigation drawer open/closed states and Settings scroll positions.
+- Run Compose UI tests for AI tabs, model/persona selection, attachment consent and removal, voice entry, sending, tool approval/rejection, memory opt-in, settings controls, timer validation, folder picker callbacks, session reset, drawer route callbacks, drawer toggle state, swipe close and BackHandler.
+- Preserve existing behavior and security contracts. A UI test must assert the callback/state change, not only that a control is visible.
+
+## 13. Updated delivery requirements
+
+This remains an implementation task for Google AI Studio. The coding agent must edit the actual Kotlin/Compose sources, not stop after adding documentation or produce only mockups.
+
+Required changed areas include:
+- `AiAssistantScreen.kt`
+- `GuideScreen.kt`
+- `JamabandiDrawer.kt`
+- `JamabandiApp.kt` only where shared shell/insets require adjustment
+- Theme/components/resources/tests as needed
+
+Do not rewrite backend, portal fetching, session, CAPTCHA, tool execution, storage or signing logic as part of this visual task.
+
+Before reporting completion, provide:
+1. Exact files changed and what was redesigned.
+2. Confirmation that all existing AI, Settings and Drawer actions still work.
+3. Confirmation that Required Steps remains completely removed from Smart Fetch.
+4. Screenshots of the redesigned AI, Settings, Drawer and Smart Fetch screens.
+5. Android unit test, Compose UI test, lint, debug APK and signed release APK results.
+6. Exact Git commit SHA and GitHub Actions run URL. A queued or running workflow is not a pass.
