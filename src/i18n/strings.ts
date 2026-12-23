@@ -17,6 +17,7 @@ export interface AppStrings {
   navHome: string;
   navLookup: string;
   navPortal: string;
+  navTools: string;
   navVault: string;
   navGuide: string;
   navSettings: string;
@@ -279,6 +280,12 @@ export interface AppStrings {
   modeBClearImport: string;
   modeBNoTablesWarning: string;
   modeBPreviewTitle: string;
+  privacyCardTitle: string;
+  privacyCardBody: string;
+  privacyLocalStorageNote: string;
+  privacyBackendNote: string;
+  privacyNoAnalyticsNote: string;
+  privacyClearHistoryHint: string;
 }
 
 const ENGLISH_STRINGS: AppStrings = {
@@ -287,6 +294,7 @@ const ENGLISH_STRINGS: AppStrings = {
   navHome: 'Services',
   navLookup: 'Smart Fetch',
   navPortal: 'Web Portal',
+  navTools: 'Tools',
   navVault: 'Vault',
   navGuide: 'Guide',
   navSettings: 'Settings',
@@ -489,7 +497,7 @@ const ENGLISH_STRINGS: AppStrings = {
   languageSettingTitle: 'App Language / भाषा',
   languageSettingSubtitle: 'Switch interface labels between English and हिन्दी',
   themeSettingTitle: 'Appearance Theme',
-  themeSettingSubtitle: 'Switch between Warm Parchment Light and Forest Dark mode',
+  themeSettingSubtitle: 'Switch between Royal Navy Light and Deep Navy Turquoise Dark mode',
   themeLightLabel: 'Light',
   themeDarkLabel: 'Dark',
   desktopSettingTitle: 'Portal Layout Width',
@@ -665,6 +673,13 @@ const ENGLISH_STRINGS: AppStrings = {
   modeBClearImport: 'Clear Import',
   modeBNoTablesWarning: 'No structured tables found — showing extracted text preview.',
   modeBPreviewTitle: 'Extracted Text Preview',
+  privacyCardTitle: 'Privacy & Data Protection',
+  privacyCardBody:
+    'Your preferences, saved plot presets, calculation history, and downloaded record previews stay on this device. No analytics, advertising, or crash-reporting SDKs are bundled.',
+  privacyLocalStorageNote: 'Local only: Theme, language, presets, and utility history.',
+  privacyBackendNote: 'Backend relay: Strictly allowlisted HTTPS requests to jamabandi.nic.in with isolated session cookies.',
+  privacyNoAnalyticsNote: 'Not end-to-end encrypted — do not rely on browser storage as a certified legal archive.',
+  privacyClearHistoryHint: 'Use Reset Session to clear server cookies, or Clear All in Tools → History.',
 };
 
 const HINDI_STRINGS: AppStrings = {
@@ -673,6 +688,7 @@ const HINDI_STRINGS: AppStrings = {
   navHome: 'सेवाएं',
   navLookup: 'स्मार्ट फ़ेच',
   navPortal: 'वेब पोर्टल',
+  navTools: 'उपकरण',
   navVault: 'वॉल्ट',
   navGuide: 'गाइड',
   navSettings: 'सेटिंग्स',
@@ -872,7 +888,7 @@ const HINDI_STRINGS: AppStrings = {
   languageSettingTitle: 'ऐप भाषा / App Language',
   languageSettingSubtitle: 'English और हिन्दी के बीच तुरंत बदलें',
   themeSettingTitle: 'ऐप थीम',
-  themeSettingSubtitle: 'वॉर्म लाइट और फ़ॉरेस्ट डार्क मोड के बीच चुनें',
+  themeSettingSubtitle: 'रॉयल नेवी लाइट और डीप नेवी टरक्वॉइज़ डार्क मोड के बीच चुनें',
   themeLightLabel: 'लाइट',
   themeDarkLabel: 'डार्क',
   desktopSettingTitle: 'पोर्टल लेआउट चौड़ाई',
@@ -1042,6 +1058,13 @@ const HINDI_STRINGS: AppStrings = {
   modeBClearImport: 'आयात हटाएं',
   modeBNoTablesWarning: 'कोई तालिका नहीं मिली — केवल निकाला गया टेक्स्ट पूर्वावलोकन दिखाया जा रहा है।',
   modeBPreviewTitle: 'निकाला गया टेक्स्ट पूर्वावलोकन',
+  privacyCardTitle: 'गोपनीयता और डेटा सुरक्षा',
+  privacyCardBody:
+    'आपकी प्राथमिकताएं, प्लॉट प्रीसेट, गणना इतिहास और स्थानीय पूर्वावलोकन इसी डिवाइस पर रहते हैं। ऐप में कोई विज्ञापन, एनालिटिक्स या क्रैश-रिपोर्टिंग SDK शामिल नहीं है।',
+  privacyLocalStorageNote: 'केवल स्थानीय: थीम, भाषा, प्रीसेट और उपकरण इतिहास।',
+  privacyBackendNote: 'बैकएंड रिले: अलग-अलग सत्र कुकी के साथ केवल स्वीकृत HTTPS jamabandi.nic.in अनुरोध।',
+  privacyNoAnalyticsNote: 'यह एंड-टू-एंड एन्क्रिप्टेड नहीं है — ब्राउज़र संग्रहण को प्रमाणित कानूनी संग्रह न मानें।',
+  privacyClearHistoryHint: 'सत्र कुकी साफ़ करने के लिए सत्र रीसेट करें या उपकरण → इतिहास में सभी हटाएं।',
 };
 
 export function stringsFor(language: AppLanguage): AppStrings {

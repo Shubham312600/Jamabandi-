@@ -1,13 +1,14 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Privacy-first Auto Backup rules (API 23–30).
+  Saved land records (files/records/), the Room database (jamabandi_vault.db),
+  and WebView cookies/storage are EXCLUDED from automatic cloud backup by default.
+  Users must explicitly export metadata or documents when desired.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="file" path="records/" />
+    <exclude domain="database" path="jamabandi_vault.db" />
+    <exclude domain="database" path="jamabandi_vault.db-wal" />
+    <exclude domain="database" path="jamabandi_vault.db-shm" />
+    <exclude domain="root" path="app_webview/" />
 </full-backup-content>

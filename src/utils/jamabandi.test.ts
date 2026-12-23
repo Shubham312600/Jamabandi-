@@ -414,7 +414,7 @@ describe('Embedded Portal Frame Rewriter & Safety', () => {
     assert.equal(html.includes('&lt;img src=x onerror=alert(1)&gt;'), true);
     assert.equal(html.includes('https://jamabandi.nic.in/'), true);
     assert.equal(html.includes('नए टैब में आधिकारिक साइट खोलें'), true);
-    assert.equal(html.includes('#0F1712'), true);
+    assert.equal(html.includes('#071426'), true);
   });
 
   it('rewrites input[src], inline styles, and injects XHR/fetch/CAPTCHA runtime shim', () => {

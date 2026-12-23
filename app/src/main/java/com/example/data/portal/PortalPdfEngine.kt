@@ -59,7 +59,20 @@ object PortalPdfEngine {
             .build()
     }
 
-    private fun recordsDir(context: Context): File {
+    private const val MAX_DOWNLOAD_BYTES: Long = 50L * 1024L * 1024L
+    private const val MAX_WEBVIEW_PDF_PAGES: Int = 20
+    private const val MIN_FREE_SPACE_BYTES: Long = 2L * 1024L * 1024L
+
+    data class WebViewPdfCaptureResult(
+        val file: File,
+        val sizeBytes: Long,
+        val renderedPages: Int,
+        val estimatedTotalPages: Int,
+        val wasTruncated: Boolean,
+        val truncationReason: String? = null
+    )
+
+    fun recordsDir(context: Context): File {
         val dir = File(context.filesDir, "records")
         if (!dir.exists()) {
             dir.mkdirs()
@@ -67,11 +80,38 @@ object PortalPdfEngine {
         return dir
     }
 
-    private fun sanitizeFileName(raw: String): String {
-        val cleaned = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .trim('_')
+    /**
+     * Resolves a record path only if it resides canonically inside [filesDir]/records/
+     * to prevent path traversal or accidental exposure of private app files.
+     */
+    fun safeResolveRecordFile(context: Context, filePath: String): File? {
+        if (filePath.isBlank()) return null
+        val dir = recordsDir(context)
+        val canonicalDir = runCatching { dir.canonicalPath }.getOrNull() ?: return null
+        val file = File(filePath)
+        val canonicalFile = runCatching { file.canonicalPath }.getOrNull() ?: return null
+        return if (canonicalFile.startsWith(canonicalDir + File.separator)) file else null
+    }
+
+    fun sanitizeFileName(raw: String): String {
+        val leaf = raw.replace('\\', '/').substringAfterLast('/')
+        val cleaned = leaf.replace(Regex("\\.\\.+"), "_")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('_', '.', '-')
             .take(48)
         return if (cleaned.isBlank()) "jamabandi_record" else cleaned
+    }
+
+    fun generateUniqueRecordFile(dir: File, baseName: String, ext: String): File {
+        val safeBase = sanitizeFileName(baseName)
+        val safeExt = ext.lowercase().filter { it.isLetterOrDigit() }.ifBlank { "pdf" }
+        val first = File(dir, "$safeBase.$safeExt")
+        if (!first.exists()) return first
+        for (i in 1..9999) {
+            val candidate = File(dir, "${safeBase}_$i.$safeExt")
+            if (!candidate.exists()) return candidate
+        }
+        return File(dir, "${safeBase}_${System.currentTimeMillis()}.$safeExt")
     }
 
     /**
@@ -83,23 +123,46 @@ object PortalPdfEngine {
         context: Context,
         webView: WebView,
         titleHint: String
-    ): Result<Pair<File, Long>> = runCatching {
+    ): Result<Pair<File, Long>> =
+        captureWebViewToPdfDetailed(context, webView, titleHint).map { it.file to it.sizeBytes }
+
+    suspend fun captureWebViewToPdfDetailed(
+        context: Context,
+        webView: WebView,
+        titleHint: String
+    ): Result<WebViewPdfCaptureResult> = runCatching {
+        val dir = recordsDir(context)
+        if (dir.usableSpace in 1L until MIN_FREE_SPACE_BYTES) {
+            error("Insufficient storage space to save PDF.")
+        }
         val pdfDocument = PdfDocument()
         try {
             val viewWidth = max(webView.width, 800)
-            val totalContentHeight = max(
+            val rawTotalHeight = max(
                 (webView.contentHeight * webView.scale).toInt(),
                 max(webView.height, 1000)
-            ).coerceAtMost(viewWidth * 18) // Cap extreme infinite-scroll heights safely
+            )
+            val heightCapPx = viewWidth * 18
+            val heightWasClamped = rawTotalHeight > heightCapPx
+            val totalContentHeight = rawTotalHeight.coerceAtMost(heightCapPx)
 
             // Standard A4-like proportion scaled to match WebView width cleanly
             val pageWidth = 840
             val pageHeight = 1188
             val scaleFactor = pageWidth.toFloat() / viewWidth.toFloat()
             val sliceHeightInViewPx = (pageHeight / scaleFactor).toInt().coerceAtLeast(1)
+            val rawPageCount = ceil(rawTotalHeight.toDouble() / sliceHeightInViewPx.toDouble())
+                .toInt()
+                .coerceAtLeast(1)
             val pageCount = ceil(totalContentHeight.toDouble() / sliceHeightInViewPx.toDouble())
                 .toInt()
-                .coerceIn(1, 20)
+                .coerceIn(1, MAX_WEBVIEW_PDF_PAGES)
+            val wasTruncated = heightWasClamped || rawPageCount > MAX_WEBVIEW_PDF_PAGES
+            val truncationReason = if (wasTruncated) {
+                "Captured $pageCount of $rawPageCount estimated pages (safety cap: $MAX_WEBVIEW_PDF_PAGES pages). Use Print or Official PDF Download for complete output."
+            } else {
+                null
+            }
 
             val savedScrollX = webView.scrollX
             val savedScrollY = webView.scrollY
@@ -120,15 +183,30 @@ object PortalPdfEngine {
 
             webView.scrollTo(savedScrollX, savedScrollY)
 
-            val fileName = "${sanitizeFileName(titleHint)}_${System.currentTimeMillis()}.pdf"
-            val outputFile = File(recordsDir(context), fileName)
+            val outputFile = generateUniqueRecordFile(
+                dir = dir,
+                baseName = "${sanitizeFileName(titleHint)}_${System.currentTimeMillis()}",
+                ext = "pdf"
+            )
 
-            withContext(Dispatchers.IO) {
-                FileOutputStream(outputFile).use { out ->
-                    pdfDocument.writeTo(out)
+            try {
+                withContext(Dispatchers.IO) {
+                    FileOutputStream(outputFile).use { out ->
+                        pdfDocument.writeTo(out)
+                    }
                 }
+            } catch (t: Throwable) {
+                if (outputFile.exists()) outputFile.delete()
+                throw t
             }
-            outputFile to outputFile.length()
+            WebViewPdfCaptureResult(
+                file = outputFile,
+                sizeBytes = outputFile.length(),
+                renderedPages = pageCount,
+                estimatedTotalPages = rawPageCount,
+                wasTruncated = wasTruncated,
+                truncationReason = truncationReason
+            )
         } finally {
             pdfDocument.close()
         }
@@ -246,6 +324,14 @@ object PortalPdfEngine {
                     if (!resp.isSuccessful) {
                         error("HTTP ${resp.code}")
                     }
+                    val contentLength = resp.body?.contentLength() ?: -1L
+                    if (contentLength > MAX_DOWNLOAD_BYTES) {
+                        error("File exceeds the 50 MB download safety limit.")
+                    }
+                    val dir = recordsDir(context)
+                    if (dir.usableSpace in 1L until max(MIN_FREE_SPACE_BYTES, contentLength.coerceAtLeast(0L))) {
+                        error("Insufficient storage space to save downloaded file.")
+                    }
                     val body = resp.body ?: error("Empty response body")
                     val guessedName = URLUtil.guessFileName(hopUrl, contentDisposition, mimeType)
                     val baseName = sanitizeFileName(guessedName.substringBeforeLast('.'))
@@ -257,11 +343,30 @@ object PortalPdfEngine {
                         else -> "pdf"
                     }
                     val cleanDisplayName = if (rawExt == ext) guessedName else "$baseName.$ext"
-                    val finalFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.$ext")
-                    body.byteStream().use { input ->
-                        FileOutputStream(finalFile).use { output ->
-                            input.copyTo(output)
+                    val finalFile = generateUniqueRecordFile(
+                        dir = dir,
+                        baseName = "${baseName}_${System.currentTimeMillis()}",
+                        ext = ext
+                    )
+                    try {
+                        var totalWritten = 0L
+                        body.byteStream().use { input ->
+                            FileOutputStream(finalFile).use { output ->
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    val read = input.read(buf)
+                                    if (read == -1) break
+                                    totalWritten += read
+                                    if (totalWritten > MAX_DOWNLOAD_BYTES) {
+                                        error("Downloaded file exceeds the 50 MB safety limit.")
+                                    }
+                                    output.write(buf, 0, read)
+                                }
+                            }
                         }
+                    } catch (t: Throwable) {
+                        if (finalFile.exists()) finalFile.delete()
+                        throw t
                     }
                     downloaded = Triple(finalFile, cleanDisplayName, finalFile.length())
                 }
@@ -276,10 +381,10 @@ object PortalPdfEngine {
         printManager.print(jobName, adapter, PrintAttributes.Builder().build())
     }
 
-    fun printSavedPdf(context: Context, filePath: String, jobName: String) {
-        val file = File(filePath)
-        if (!file.exists()) return
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+    fun printSavedPdf(context: Context, filePath: String, jobName: String): Boolean {
+        val file = safeResolveRecordFile(context, filePath) ?: return false
+        if (!file.exists() || !file.isFile) return false
+        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return false
         val adapter = object : PrintDocumentAdapter() {
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
@@ -308,7 +413,16 @@ object PortalPdfEngine {
                 try {
                     FileInputStream(file).use { input ->
                         FileOutputStream(destination.fileDescriptor).use { output ->
-                            input.copyTo(output)
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                if (cancellationSignal?.isCanceled == true) {
+                                    callback.onWriteCancelled()
+                                    return
+                                }
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                            }
                         }
                     }
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
@@ -317,33 +431,66 @@ object PortalPdfEngine {
                 }
             }
         }
-        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+        return runCatching {
+            printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+            true
+        }.getOrDefault(false)
     }
 
-    fun shareSavedFile(context: Context, filePath: String, title: String) {
-        val file = File(filePath)
-        if (!file.exists()) return
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        val mime = when {
-            file.extension.equals("pdf", ignoreCase = true) -> "application/pdf"
-            file.extension.equals("png", ignoreCase = true) -> "image/png"
-            file.extension.equals("jpg", ignoreCase = true) ||
-                file.extension.equals("jpeg", ignoreCase = true) -> "image/jpeg"
-            else -> "application/octet-stream"
-        }
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, title)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(intent, context.getString(R.string.share_record_chooser))
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
+    private fun mimeTypeForFile(file: File): String = when {
+        file.extension.equals("pdf", ignoreCase = true) -> "application/pdf"
+        file.extension.equals("png", ignoreCase = true) -> "image/png"
+        file.extension.equals("jpg", ignoreCase = true) ||
+            file.extension.equals("jpeg", ignoreCase = true) -> "image/jpeg"
+        file.extension.equals("html", ignoreCase = true) ||
+            file.extension.equals("htm", ignoreCase = true) -> "text/html"
+        file.extension.equals("csv", ignoreCase = true) -> "text/csv"
+        file.extension.equals("txt", ignoreCase = true) -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
+    fun shareSavedFile(context: Context, filePath: String, title: String): Boolean {
+        val file = safeResolveRecordFile(context, filePath) ?: return false
+        if (!file.exists() || !file.isFile) return false
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val mime = mimeTypeForFile(file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TITLE, title)
+                clipData = android.content.ClipData.newRawUri(title, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, context.getString(R.string.share_record_chooser))
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openSavedFileExternally(context: Context, filePath: String, title: String): Boolean {
+        val file = safeResolveRecordFile(context, filePath) ?: return false
+        if (!file.exists() || !file.isFile) return false
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeTypeForFile(file))
+                clipData = android.content.ClipData.newRawUri(title, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
     }
 
     suspend fun renderNativeTablesToPdf(

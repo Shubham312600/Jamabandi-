@@ -172,14 +172,14 @@ export function SmartFetchErrorPanel({
       {/* 7-Field Status Grid */}
       <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-on-surface-variant)]">
+          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
             {strings.statusConnectionLabel}
           </p>
           <p className="mt-0.5 text-xs font-bold text-[var(--color-error)]">{connectionLabel}</p>
         </div>
 
         <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-on-surface-variant)]">
+          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
             {strings.statusFetchModeLabel}
           </p>
           <p className="mt-0.5 text-xs font-bold text-[var(--color-primary)]">
@@ -188,7 +188,7 @@ export function SmartFetchErrorPanel({
         </div>
 
         <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-on-surface-variant)]">
+          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
             {strings.statusBackendLabel}
           </p>
           <p
@@ -211,7 +211,7 @@ export function SmartFetchErrorPanel({
         </div>
 
         <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-on-surface-variant)]">
+          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
             {strings.statusPortalLabel}
           </p>
           <p
@@ -225,7 +225,7 @@ export function SmartFetchErrorPanel({
         </div>
 
         <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-on-surface-variant)]">
+          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
             {strings.statusSessionLabel}
           </p>
           <p
@@ -237,7 +237,7 @@ export function SmartFetchErrorPanel({
         </div>
 
         <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-on-surface-variant)]">
+          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
             {strings.statusLastSuccessLabel}
           </p>
           <p className="tabular-nums mt-0.5 text-xs font-bold text-[var(--color-on-surface)]">

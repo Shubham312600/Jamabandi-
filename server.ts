@@ -14,6 +14,10 @@ import {
   hasPersistentEncryptionKey,
 } from './src/server/sessionStore.ts';
 import {
+  isOriginAllowedForCsrf,
+  securityHeadersMiddleware,
+} from './src/server/securityHeaders.ts';
+import {
   buildTokenState,
   deriveSessionStatus,
   fetchCaptchaImageAsDataUrl,
@@ -38,6 +42,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable('x-powered-by');
+app.use(securityHeadersMiddleware);
 app.use(express.json({ limit: '1mb' }));
 
 function sanitizeFieldRecord(input: unknown): Record<string, string> {
@@ -184,6 +190,36 @@ app.get('/api/portal/health', (_req, res) => {
 });
 
 app.use('/api/portal', portalRateLimiter);
+
+// CSRF defense-in-depth for cookie-authenticated state-changing JSON endpoints.
+// `/api/portal/frame` is explicitly exempted because the sandboxed iframe omits
+// `allow-same-origin` and sends `Origin: null` on proxied ASP.NET form POSTs.
+app.use('/api/portal', (req, res, next) => {
+  const isStateChanging =
+    req.method === 'POST' ||
+    req.method === 'PUT' ||
+    req.method === 'PATCH' ||
+    req.method === 'DELETE';
+  if (!isStateChanging || req.path === '/frame') {
+    next();
+    return;
+  }
+  const allowed = isOriginAllowedForCsrf(
+    req.header('origin'),
+    req.header('host'),
+    req.header('x-forwarded-host'),
+  );
+  if (!allowed) {
+    res.status(403).json({
+      reachable: false,
+      correlationId: createCorrelationId(),
+      errorCode: 'HTTP_ACCESS_DENIED',
+      errorMessage: 'Cross-origin request rejected.',
+    });
+    return;
+  }
+  next();
+});
 
 // Traffic resilience & circuit breaker status endpoint
 app.get('/api/portal/status', (_req, res) => {
@@ -815,6 +851,58 @@ app.get('/api/portal/asset', async (req, res) => {
     res.status(502).set('X-Content-Type-Options', 'nosniff').send('Asset unavailable');
   }
 });
+
+// Centralized safe error handler (prevents leaking stack traces or internals)
+app.use(
+  (
+    err: unknown,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction,
+  ) => {
+    void _next;
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const type =
+      typeof err === 'object' &&
+      err !== null &&
+      typeof (err as { type?: unknown }).type === 'string'
+        ? (err as { type: string }).type
+        : '';
+
+    if (res.headersSent) {
+      return;
+    }
+    if (status === 413 || type === 'entity.too.large') {
+      res.status(413).json({
+        reachable: false,
+        correlationId: createCorrelationId(),
+        errorCode: 'INVALID_PORTAL_RESPONSE',
+        errorMessage: 'Request payload exceeds the allowed size limit.',
+      });
+      return;
+    }
+    if (status === 400 || type === 'entity.parse.failed') {
+      res.status(400).json({
+        reachable: false,
+        correlationId: createCorrelationId(),
+        errorCode: 'INVALID_PORTAL_RESPONSE',
+        errorMessage: 'Malformed JSON request body.',
+      });
+      return;
+    }
+    res.status(500).json({
+      reachable: false,
+      correlationId: createCorrelationId(),
+      errorCode: 'UNKNOWN_NETWORK_ERROR',
+      errorMessage: 'Unexpected server error.',
+    });
+  },
+);
 
 async function startServer() {
   const port = Number(process.env.PORT) || 3000;

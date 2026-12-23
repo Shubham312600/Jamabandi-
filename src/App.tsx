@@ -5,6 +5,7 @@ import { TokenRefreshDialog } from './components/TokenRefreshDialog.tsx';
 import { PortalScreen } from './screens/PortalScreen.tsx';
 import { LiveLookupScreen } from './screens/LiveLookupScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
+import { UtilitiesScreen } from './screens/UtilitiesScreen.tsx';
 import { isErrorPageUrl, PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
 import type {
@@ -1197,6 +1198,8 @@ export function App() {
             onOpenTimerSettings={() => handleSelectTab('settings')}
           />
         )}
+
+        {activeTab === 'tools' && <UtilitiesScreen language={prefs.language} />}
 
         {activeTab === 'settings' && (
           <SettingsScreen

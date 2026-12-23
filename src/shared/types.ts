@@ -158,6 +158,14 @@ export interface SavedRecord {
   sourceUrl: string;
   fileSizeBytes: number;
   savedAtMillis: number;
+  /** Optional organization fields added in Part 4 */
+  folder?: string;
+  isFavorite?: boolean;
+  notes?: string;
+  tags?: string[];
+  trashedAtMillis?: number | null;
+  updatedAtMillis?: number;
+  fileKey?: string;
   /** Structured tables or summary rendered into PDF and built-in document reader */
   tables?: ParsedResultTable[];
   serverNotice?: string | null;

@@ -17,5 +17,11 @@ data class SavedRecordEntity(
     val sourceUrl: String,
     val localFilePath: String,
     val fileSizeBytes: Long,
-    val savedAtMillis: Long = System.currentTimeMillis()
+    val savedAtMillis: Long = System.currentTimeMillis(),
+    val folder: String = "General",
+    val isFavorite: Boolean = false,
+    val notes: String = "",
+    val tags: String = "",
+    val trashedAtMillis: Long? = null,
+    val updatedAtMillis: Long = savedAtMillis
 )

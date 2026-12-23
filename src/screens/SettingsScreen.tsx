@@ -492,6 +492,30 @@ export function SettingsScreen({
               <span>{strings.settingsResetDefaults}</span>
             </button>
           </div>
+
+          {/* Privacy & Data Protection */}
+          <div className="space-y-2 p-4 sm:p-5" data-testid="settings-privacy-section">
+            <div className="flex items-start gap-3">
+              <ShieldCheck
+                className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-primary)]"
+                aria-hidden="true"
+              />
+              <div className="space-y-1.5">
+                <h2 className="text-sm font-bold text-[var(--color-on-surface)]">
+                  {strings.privacyCardTitle}
+                </h2>
+                <p className="text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+                  {strings.privacyCardBody}
+                </p>
+                <ul className="space-y-1 text-xs text-[var(--color-on-surface-variant)]">
+                  <li>{strings.privacyLocalStorageNote}</li>
+                  <li>{strings.privacyBackendNote}</li>
+                  <li>{strings.privacyNoAnalyticsNote}</li>
+                  <li>{strings.privacyClearHistoryHint}</li>
+                </ul>
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </div>

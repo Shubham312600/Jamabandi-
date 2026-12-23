@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns';
-import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
@@ -512,10 +511,12 @@ interface SingleHttpsProbeResult {
 
 function performSingleHttpsGet(urlStr: string, timeoutMs: number): Promise<SingleHttpsProbeResult> {
   const parsed = new URL(urlStr);
+  if (parsed.protocol !== 'https:') {
+    return Promise.reject(new Error('Only HTTPS portal URLs are allowed during diagnostics'));
+  }
   const start = Date.now();
-  const lib = parsed.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
-    const req = lib.request(
+    const req = https.request(
       parsed,
       {
         method: 'GET',

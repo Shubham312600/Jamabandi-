@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Strict TLS-only network security configuration (Part 7).
+  - Cleartext HTTP is disabled globally and for all official portal domains.
+  - Only system Certificate Authorities are trusted in production builds;
+    user-installed CAs are intentionally excluded to prevent MitM interception.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">jamabandi.nic.in</domain>
+        <domain includeSubdomains="false">www.jamabandi.nic.in</domain>
+        <domain includeSubdomains="false">haris.jamabandi.nic.in</domain>
+        <domain includeSubdomains="false">halris.jamabandi.nic.in</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

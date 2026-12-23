@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SavedRecordEntity::class, PlotPresetEntity::class, DropdownCacheEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class JamabandiDatabase : RoomDatabase() {
@@ -40,6 +40,18 @@ abstract class JamabandiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `saved_records` ADD COLUMN `folder` TEXT NOT NULL DEFAULT 'General'")
+                db.execSQL("ALTER TABLE `saved_records` ADD COLUMN `isFavorite` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `saved_records` ADD COLUMN `notes` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `saved_records` ADD COLUMN `tags` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `saved_records` ADD COLUMN `trashedAtMillis` INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE `saved_records` ADD COLUMN `updatedAtMillis` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `saved_records` SET `updatedAtMillis` = `savedAtMillis` WHERE `updatedAtMillis` = 0")
+            }
+        }
+
         fun getInstance(context: Context): JamabandiDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -47,7 +59,7 @@ abstract class JamabandiDatabase : RoomDatabase() {
                     JamabandiDatabase::class.java,
                     "jamabandi_vault.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

@@ -2524,16 +2524,16 @@ export function renderFrameUnavailableHtml(params: {
   const retryLabel = lang === 'hi' ? 'एम्बेडेड पेज पुनः प्रयास करें' : 'Retry Embedded Page';
   const openLabel = lang === 'hi' ? 'नए टैब में आधिकारिक साइट खोलें' : 'Open Official Site in New Tab';
 
-  const bg = isDark ? '#0F1712' : '#FAF7F0';
-  const cardBg = isDark ? '#16201A' : '#FDFBF6';
-  const border = isDark ? '#2F4035' : '#DDD4C5';
-  const titleColor = isDark ? '#7CD69D' : '#145A32';
-  const textColor = isDark ? '#A7B8AD' : '#526358';
-  const urlColor = isDark ? '#E8BA6E' : '#9C6514';
-  const errBg = isDark ? '#212E26' : '#F0EAE0';
-  const errColor = isDark ? '#E8EFE9' : '#1A241E';
-  const btnPrimaryBg = isDark ? '#7CD69D' : '#145A32';
-  const btnPrimaryText = isDark ? '#072814' : '#FFFFFF';
+  const bg = isDark ? '#071426' : '#F3F7FC';
+  const cardBg = isDark ? '#122943' : '#FFFFFF';
+  const border = isDark ? '#29445F' : '#C5D5E8';
+  const titleColor = isDark ? '#20C7C2' : '#063B83';
+  const textColor = isDark ? '#A9B9CA' : '#4E6076';
+  const urlColor = isDark ? '#66B7FF' : '#0877D1';
+  const errBg = isDark ? '#183653' : '#E7EFF8';
+  const errColor = isDark ? '#F4F8FC' : '#14243A';
+  const btnPrimaryBg = isDark ? '#20C7C2' : '#063B83';
+  const btnPrimaryText = isDark ? '#042026' : '#FFFFFF';
 
   return `<!doctype html>
 <html lang="${lang}">

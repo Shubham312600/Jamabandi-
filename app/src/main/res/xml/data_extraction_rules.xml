@@ -1,19 +1,23 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Privacy-first Android 12+ (API 31+) Data Extraction Rules.
+  Sensitive land records, Room database files, and WebView session storage are
+  EXCLUDED from both cloud backup and device-to-device transfer by default.
+  Only non-sensitive UI preferences (DataStore) may be transferred.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="records/" />
+        <exclude domain="database" path="jamabandi_vault.db" />
+        <exclude domain="database" path="jamabandi_vault.db-wal" />
+        <exclude domain="database" path="jamabandi_vault.db-shm" />
+        <exclude domain="root" path="app_webview/" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="records/" />
+        <exclude domain="database" path="jamabandi_vault.db" />
+        <exclude domain="database" path="jamabandi_vault.db-wal" />
+        <exclude domain="database" path="jamabandi_vault.db-shm" />
+        <exclude domain="root" path="app_webview/" />
     </device-transfer>
-    -->
 </data-extraction-rules>

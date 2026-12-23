@@ -7,6 +7,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val LightColorScheme = lightColorScheme(
@@ -57,10 +58,10 @@ private val DarkColorScheme = darkColorScheme(
     onSurfaceVariant = MutedSlateBlueDark,
     outline = NavyBorderDark,
     outlineVariant = NavyBorderDark,
-    error = CivicAlertRed,
-    onError = OnCivicAlertRed,
-    errorContainer = CivicAlertContainer,
-    onErrorContainer = OnCivicAlertContainer
+    error = StatusError,
+    onError = Color(0xFF3B0C10),
+    errorContainer = StatusErrorContainer,
+    onErrorContainer = Color(0xFFFCDADA)
 )
 
 val JamabandiShapes = Shapes(

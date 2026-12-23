@@ -18,34 +18,34 @@
 }
 
 :root {
-  --color-primary: #145A32;
+  --color-primary: #063B83;
   --color-on-primary: #FFFFFF;
-  --color-primary-container: #D5EDE0;
-  --color-on-primary-container: #0A331C;
+  --color-primary-container: #D8E8FA;
+  --color-on-primary-container: #061D45;
 
-  --color-secondary: #9C6514;
+  --color-secondary: #0877D1;
   --color-on-secondary: #FFFFFF;
-  --color-secondary-container: #F6E7CA;
-  --color-on-secondary-container: #362000;
+  --color-secondary-container: #D5EDFF;
+  --color-on-secondary-container: #052748;
 
-  --color-tertiary: #285F59;
+  --color-tertiary: #0C8FA1;
   --color-on-tertiary: #FFFFFF;
-  --color-tertiary-container: #CDE9E4;
-  --color-on-tertiary-container: #092A26;
+  --color-tertiary-container: #CFF7FB;
+  --color-on-tertiary-container: #042D38;
 
-  --color-background: #FAF7F0;
-  --color-on-background: #1A241E;
-  --color-surface: #FDFBF6;
-  --color-on-surface: #1A241E;
-  --color-surface-variant: #F0EAE0;
-  --color-on-surface-variant: #526358;
-  --color-outline: #DDD4C5;
-  --color-outline-variant: #EBE4D8;
+  --color-background: #F3F7FC;
+  --color-on-background: #14243A;
+  --color-surface: #FFFFFF;
+  --color-on-surface: #14243A;
+  --color-surface-variant: #E7EFF8;
+  --color-on-surface-variant: #4E6076;
+  --color-outline: #C5D5E8;
+  --color-outline-variant: #DCE6F1;
 
   --color-error: #B3261E;
   --color-on-error: #FFFFFF;
-  --color-error-container: #F9DEDC;
-  --color-on-error-container: #410E0B;
+  --color-error-container: #FDEAEA;
+  --color-on-error-container: #4A0E0E;
 }
 
 html.dark {

@@ -12,7 +12,6 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,15 +20,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NavigateBefore
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.SavedRecordEntity
@@ -68,6 +73,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private sealed interface PdfLoadState {
+    data object Loading : PdfLoadState
+    data class Ready(val pageCount: Int, val isImage: Boolean, val currentBitmap: Bitmap) : PdfLoadState
+    data class Error(val message: String, val allowExternalOpen: Boolean) : PdfLoadState
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfReaderScreen(
@@ -76,17 +87,20 @@ fun PdfReaderScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    var pages by remember(record.localFilePath) { mutableStateOf<List<Bitmap>>(emptyList()) }
-    var isLoading by remember(record.localFilePath) { mutableStateOf(true) }
-    var loadError by remember(record.localFilePath) { mutableStateOf(false) }
+    var currentPageIndex by remember(record.localFilePath) { mutableIntStateOf(0) }
+    var totalPageCount by remember(record.localFilePath) { mutableIntStateOf(0) }
+    var loadState by remember(record.localFilePath) { mutableStateOf<PdfLoadState>(PdfLoadState.Loading) }
+    var actionNotice by remember { mutableStateOf<String?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
-    DisposableEffect(pages) {
-        val currentPages = pages
+    // Keep only the currently displayed bitmap in memory so huge/multi-page PDFs never OOM
+    val activeBitmap = (loadState as? PdfLoadState.Ready)?.currentBitmap
+    DisposableEffect(activeBitmap) {
+        val toRecycle = activeBitmap
         onDispose {
-            currentPages.forEach { bmp ->
-                if (!bmp.isRecycled) bmp.recycle()
+            if (toRecycle != null && !toRecycle.isRecycled) {
+                toRecycle.recycle()
             }
         }
     }
@@ -95,60 +109,103 @@ fun PdfReaderScreen(
         onClose()
     }
 
-    LaunchedEffect(record.localFilePath) {
-        isLoading = true
-        loadError = false
-        val rendered = withContext(Dispatchers.IO) {
-            val file = File(record.localFilePath)
-            if (!file.exists()) return@withContext null
+    LaunchedEffect(record.localFilePath, currentPageIndex) {
+        loadState = PdfLoadState.Loading
+        val nextState = withContext(Dispatchers.IO) {
+            val file = PortalPdfEngine.safeResolveRecordFile(context, record.localFilePath)
+                ?: return@withContext PdfLoadState.Error(
+                    message = "Blocked unsafe or invalid file path.",
+                    allowExternalOpen = false
+                )
+            if (!file.exists() || !file.isFile) {
+                return@withContext PdfLoadState.Error(
+                    message = "This file is missing from device storage (it may have been moved or deleted externally).",
+                    allowExternalOpen = false
+                )
+            }
+            if (file.length() <= 0L) {
+                return@withContext PdfLoadState.Error(
+                    message = "This file is empty (0 bytes) and cannot be rendered.",
+                    allowExternalOpen = false
+                )
+            }
 
             val ext = file.extension.lowercase()
             if (ext in setOf("png", "jpg", "jpeg")) {
-                val bmp = BitmapFactory.decodeFile(file.absolutePath)
-                return@withContext if (bmp != null) listOf(bmp) else null
+                return@withContext try {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    var sample = 1
+                    val maxDim = 2048
+                    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                        sample *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+                    if (bmp != null) {
+                        PdfLoadState.Ready(pageCount = 1, isImage = true, currentBitmap = bmp)
+                    } else {
+                        PdfLoadState.Error("Image file is corrupt or unsupported.", allowExternalOpen = true)
+                    }
+                } catch (_: OutOfMemoryError) {
+                    PdfLoadState.Error("Low memory while decoding image. Open in an external viewer.", allowExternalOpen = true)
+                }
             }
 
-            runCatching {
-                val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                pfd.use { descriptor ->
+            try {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                     PdfRenderer(descriptor).use { renderer ->
-                        val result = mutableListOf<Bitmap>()
-                        val total = renderer.pageCount.coerceAtMost(30)
-                        for (index in 0 until total) {
-                            renderer.openPage(index).use { page ->
-                                val targetWidth = 1240
-                                val safePageWidth = page.width.coerceAtLeast(1)
-                                val targetHeight = ((page.height.toFloat() / safePageWidth.toFloat()) * targetWidth)
-                                    .toInt()
-                                    .coerceIn(1, 3600)
-                                val bitmap = Bitmap.createBitmap(
-                                    targetWidth,
-                                    targetHeight,
-                                    Bitmap.Config.ARGB_8888
-                                )
-                                bitmap.eraseColor(android.graphics.Color.WHITE)
-                                page.render(
-                                    bitmap,
-                                    null,
-                                    null,
-                                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
-                                )
-                                result.add(bitmap)
-                            }
+                        val count = renderer.pageCount
+                        if (count <= 0) {
+                            return@withContext PdfLoadState.Error(
+                                message = "This PDF contains no pages.",
+                                allowExternalOpen = true
+                            )
                         }
-                        result
+                        val safeIndex = currentPageIndex.coerceIn(0, count - 1)
+                        renderer.openPage(safeIndex).use { page ->
+                            val targetWidth = 1240
+                            val safePageWidth = page.width.coerceAtLeast(1)
+                            val targetHeight = ((page.height.toFloat() / safePageWidth.toFloat()) * targetWidth)
+                                .toInt()
+                                .coerceIn(1, 3600)
+                            val bitmap = Bitmap.createBitmap(
+                                targetWidth,
+                                targetHeight,
+                                Bitmap.Config.ARGB_8888
+                            )
+                            bitmap.eraseColor(android.graphics.Color.WHITE)
+                            page.render(
+                                bitmap,
+                                null,
+                                null,
+                                PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                            )
+                            PdfLoadState.Ready(pageCount = count, isImage = false, currentBitmap = bitmap)
+                        }
                     }
                 }
-            }.getOrNull()
+            } catch (_: SecurityException) {
+                PdfLoadState.Error(
+                    message = "This PDF is password-protected. Open it in an external PDF viewer to enter the password.",
+                    allowExternalOpen = true
+                )
+            } catch (_: OutOfMemoryError) {
+                PdfLoadState.Error(
+                    message = "Low memory while rendering PDF page. Try printing or opening externally.",
+                    allowExternalOpen = true
+                )
+            } catch (_: Throwable) {
+                PdfLoadState.Error(
+                    message = "${strings.pdfViewerError} (file may be corrupt or non-PDF).",
+                    allowExternalOpen = true
+                )
+            }
         }
-
-        if (rendered.isNullOrEmpty()) {
-            loadError = true
-            pages = emptyList()
-        } else {
-            pages = rendered
+        if (nextState is PdfLoadState.Ready) {
+            totalPageCount = nextState.pageCount
         }
-        isLoading = false
+        loadState = nextState
     }
 
     val transformState = rememberTransformableState { zoomChange, offsetChange, _ ->
@@ -190,9 +247,12 @@ fun PdfReaderScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (pages.isNotEmpty()) {
+                        if (totalPageCount > 0) {
                             Text(
-                                text = "${pages.size} PDF page(s)",
+                                text = strings.pdfViewerPageFormat.format(
+                                    (currentPageIndex + 1).coerceIn(1, totalPageCount),
+                                    totalPageCount
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -222,11 +282,27 @@ fun PdfReaderScreen(
                     }
                     IconButton(
                         onClick = {
-                            PortalPdfEngine.printSavedPdf(
+                            val ok = PortalPdfEngine.openSavedFileExternally(
+                                context = context,
+                                filePath = record.localFilePath,
+                                title = record.title
+                            )
+                            actionNotice = if (ok) null else "No external viewer available or file missing."
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInNew,
+                            contentDescription = "Open externally"
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val ok = PortalPdfEngine.printSavedPdf(
                                 context = context,
                                 filePath = record.localFilePath,
                                 jobName = record.title
                             )
+                            actionNotice = if (ok) null else "Unable to start print job (file missing or print service unavailable)."
                         }
                     ) {
                         Icon(
@@ -236,11 +312,12 @@ fun PdfReaderScreen(
                     }
                     IconButton(
                         onClick = {
-                            PortalPdfEngine.shareSavedFile(
+                            val ok = PortalPdfEngine.shareSavedFile(
                                 context = context,
                                 filePath = record.localFilePath,
                                 title = record.title
                             )
+                            actionNotice = if (ok) null else "Unable to share file (missing or invalid path)."
                         }
                     ) {
                         Icon(
@@ -250,6 +327,53 @@ fun PdfReaderScreen(
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (totalPageCount > 1) {
+                Surface(
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            enabled = currentPageIndex > 0,
+                            onClick = {
+                                currentPageIndex = (currentPageIndex - 1).coerceAtLeast(0)
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.NavigateBefore,
+                                contentDescription = "Previous page"
+                            )
+                        }
+                        Text(
+                            text = strings.pdfViewerPageFormat.format(currentPageIndex + 1, totalPageCount),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        IconButton(
+                            enabled = currentPageIndex < totalPageCount - 1,
+                            onClick = {
+                                currentPageIndex = (currentPageIndex + 1).coerceAtMost(totalPageCount - 1)
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.NavigateNext,
+                                contentDescription = "Next page"
+                            )
+                        }
+                    }
+                }
+            }
         }
     ) { innerPadding ->
         Box(
@@ -260,11 +384,11 @@ fun PdfReaderScreen(
                 .transformable(state = transformState),
             contentAlignment = Alignment.Center
         ) {
-            when {
-                isLoading -> {
+            when (val state = loadState) {
+                is PdfLoadState.Loading -> {
                     CircularProgressIndicator()
                 }
-                loadError -> {
+                is PdfLoadState.Error -> {
                     Column(
                         modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -277,57 +401,69 @@ fun PdfReaderScreen(
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
-                            text = strings.pdfViewerError,
+                            text = state.message,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
+                        if (state.allowExternalOpen) {
+                            Button(
+                                onClick = {
+                                    PortalPdfEngine.openSavedFileExternally(
+                                        context = context,
+                                        filePath = record.localFilePath,
+                                        title = record.title
+                                    )
+                                }
+                            ) {
+                                Text("Open in External Viewer")
+                            }
+                        }
                     }
                 }
-                else -> {
-                    LazyColumn(
+                is PdfLoadState.Ready -> {
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp)
                             .graphicsLayer(
                                 scaleX = zoomScale,
                                 scaleY = zoomScale,
                                 translationX = panOffset.x,
                                 translationY = panOffset.y
                             ),
-                        contentPadding = PaddingValues(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        itemsIndexed(pages) { idx, bitmap ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White)
+                        if (!actionNotice.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
                             ) {
-                                Column {
-                                    Image(
-                                        bitmap = bitmap.asImageBitmap(),
-                                        contentDescription = strings.pdfViewerPageFormat.format(idx + 1, pages.size),
-                                        contentScale = ContentScale.FillWidth,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.End
-                                        ) {
-                                            Text(
-                                                text = strings.pdfViewerPageFormat.format(idx + 1, pages.size),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
+                                Text(
+                                    text = actionNotice.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
                             }
                         }
-                        item { Spacer(modifier = Modifier.height(16.dp)) }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White)
+                        ) {
+                            Image(
+                                bitmap = state.currentBitmap.asImageBitmap(),
+                                contentDescription = strings.pdfViewerPageFormat.format(currentPageIndex + 1, state.pageCount),
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
             }

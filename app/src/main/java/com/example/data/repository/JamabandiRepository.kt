@@ -14,23 +14,163 @@ import java.io.File
 class JamabandiRepository(private val dao: JamabandiDao) {
 
     val allRecords: Flow<List<SavedRecordEntity>> = dao.observeAllRecords()
+    val trashedRecords: Flow<List<SavedRecordEntity>> = dao.observeTrashedRecords()
     val allPresets: Flow<List<PlotPresetEntity>> = dao.observeAllPresets()
 
     suspend fun saveRecord(record: SavedRecordEntity): Long = dao.insertRecord(record)
 
-    suspend fun deleteRecord(record: SavedRecordEntity) {
+    suspend fun renameRecord(id: Long, newTitle: String): Boolean {
+        val trimmed = newTitle.trim().take(120)
+        if (trimmed.isBlank()) return false
+        dao.renameRecordById(id, trimmed, System.currentTimeMillis())
+        return true
+    }
+
+    suspend fun moveRecordToFolder(id: Long, folder: String) {
+        val safeFolder = sanitizeFolderName(folder)
+        dao.moveRecordToFolder(id, safeFolder, System.currentTimeMillis())
+    }
+
+    suspend fun moveRecordsToFolder(ids: List<Long>, folder: String) {
+        if (ids.isEmpty()) return
+        dao.moveRecordsToFolder(ids, sanitizeFolderName(folder), System.currentTimeMillis())
+    }
+
+    suspend fun toggleFavorite(record: SavedRecordEntity) {
+        dao.setRecordFavorite(record.id, !record.isFavorite, System.currentTimeMillis())
+    }
+
+    suspend fun updateNotesAndTags(id: Long, notes: String, tags: String) {
+        val cleanNotes = notes.trim().take(2000)
+        val cleanTags = tags.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(20)
+            .joinToString(", ")
+        dao.updateRecordNotesAndTags(id, cleanNotes, cleanTags, System.currentTimeMillis())
+    }
+
+    suspend fun moveRecordToTrash(id: Long) {
+        dao.trashRecordById(id, System.currentTimeMillis())
+    }
+
+    suspend fun moveRecordsToTrash(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        dao.trashRecordsByIds(ids, System.currentTimeMillis())
+    }
+
+    suspend fun restoreRecord(id: Long) {
+        dao.restoreRecordById(id, System.currentTimeMillis())
+    }
+
+    suspend fun restoreRecords(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        dao.restoreRecordsByIds(ids, System.currentTimeMillis())
+    }
+
+    /**
+     * Permanently removes the DB row and only deletes the physical file if NO other
+     * database row references it and the path resides safely inside [allowedDir].
+     */
+    suspend fun deleteRecord(record: SavedRecordEntity, allowedDir: File? = null) {
+        val path = record.localFilePath
         dao.deleteRecordById(record.id)
+        deleteFileIfUnreferenced(path, allowedDir)
+    }
+
+    suspend fun deleteRecordsPermanently(records: List<SavedRecordEntity>, allowedDir: File? = null) {
+        if (records.isEmpty()) return
+        val ids = records.map { it.id }
+        val uniquePaths = records.map { it.localFilePath }.distinct()
+        dao.deleteRecordsByIds(ids)
+        for (path in uniquePaths) {
+            deleteFileIfUnreferenced(path, allowedDir)
+        }
+    }
+
+    private suspend fun deleteFileIfUnreferenced(path: String, allowedDir: File?) {
+        if (path.isBlank()) return
+        val remainingRefs = dao.countReferencesToFile(path)
+        if (remainingRefs > 0) return
         withContext(Dispatchers.IO) {
-            val file = File(record.localFilePath)
-            if (file.exists()) {
+            val file = File(path)
+            if (allowedDir != null) {
+                val canonicalDir = runCatching { allowedDir.canonicalPath }.getOrNull() ?: return@withContext
+                val canonicalFile = runCatching { file.canonicalPath }.getOrNull() ?: return@withContext
+                if (!canonicalFile.startsWith(canonicalDir + File.separator)) return@withContext
+            }
+            if (file.exists() && file.isFile) {
                 file.delete()
             }
         }
     }
 
+    suspend fun auditVaultStorage(recordsDir: File): VaultStorageAudit = withContext(Dispatchers.IO) {
+        val allRecords = dao.getAllRecordsIncludingTrash()
+        val referencedCanonical = hashSetOf<String>()
+        val missing = mutableListOf<SavedRecordEntity>()
+        var referencedBytes = 0L
+
+        for (record in allRecords) {
+            val f = File(record.localFilePath)
+            val canon = runCatching { f.canonicalPath }.getOrNull()
+            val isNewReference = if (canon != null) referencedCanonical.add(canon) else true
+            if (!f.exists() || !f.isFile) {
+                missing.add(record)
+            } else if (isNewReference) {
+                referencedBytes += f.length()
+            }
+        }
+
+        val orphans = mutableListOf<File>()
+        var orphanBytes = 0L
+        val dirFiles = recordsDir.listFiles().orEmpty()
+        for (file in dirFiles) {
+            if (!file.isFile) continue
+            val canon = runCatching { file.canonicalPath }.getOrNull() ?: continue
+            if (canon !in referencedCanonical) {
+                orphans.add(file)
+                orphanBytes += file.length()
+            }
+        }
+
+        VaultStorageAudit(
+            missingRecords = missing,
+            orphanFiles = orphans,
+            totalReferencedBytes = referencedBytes,
+            totalOrphanBytes = orphanBytes
+        )
+    }
+
+    suspend fun removeOrphanFiles(recordsDir: File): Int = withContext(Dispatchers.IO) {
+        val audit = auditVaultStorage(recordsDir)
+        val canonicalDir = runCatching { recordsDir.canonicalPath }.getOrNull() ?: return@withContext 0
+        var deleted = 0
+        for (file in audit.orphanFiles) {
+            val canon = runCatching { file.canonicalPath }.getOrNull() ?: continue
+            if (canon.startsWith(canonicalDir + File.separator) && file.delete()) {
+                deleted++
+            }
+        }
+        deleted
+    }
+
+    private fun sanitizeFolderName(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[\\\\/]+"), " ").take(48)
+        return cleaned.ifBlank { "General" }
+    }
+
     suspend fun savePreset(preset: PlotPresetEntity): Long = dao.insertPreset(preset)
 
     suspend fun deletePreset(id: Long) = dao.deletePresetById(id)
+
+    data class VaultStorageAudit(
+        val missingRecords: List<SavedRecordEntity>,
+        val orphanFiles: List<File>,
+        val totalReferencedBytes: Long,
+        val totalOrphanBytes: Long
+    )
 
     suspend fun cachePageDropdowns(
         sectionId: String,
