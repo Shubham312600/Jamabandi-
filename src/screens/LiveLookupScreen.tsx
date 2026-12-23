@@ -261,15 +261,6 @@ export function LiveLookupScreen({
           ? 'border-[#F16B70]/45 bg-[#F16B70]/15 text-[#B3261E] dark:text-[#F16B70]'
           : 'border-[var(--color-outline)] bg-[var(--color-surface-variant)] text-[var(--color-on-surface-variant)]';
 
-  const toneDotClasses =
-    connStatus.tone === 'connected'
-      ? 'bg-[#157A52] dark:bg-[#35C98A]'
-      : connStatus.tone === 'pending'
-        ? 'bg-[#9A6500] dark:bg-[#F2B84B]'
-        : connStatus.tone === 'error'
-          ? 'bg-[#B3261E] dark:bg-[#F16B70]'
-          : 'bg-[var(--color-on-surface-variant)]';
-
   const getModuleIcon = (id: PortalSectionId) => {
     switch (id) {
       case 'nakal':
@@ -340,7 +331,7 @@ export function LiveLookupScreen({
               onClick={onReloadPage}
               disabled={isLoading}
               aria-label={strings.retryConnection}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/15 disabled:opacity-50"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-white/25 disabled:opacity-75"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
               <span>{strings.retryConnection}</span>
@@ -596,17 +587,17 @@ export function LiveLookupScreen({
                 type="button"
                 data-testid={`lookup-module-${mod.id}`}
                 onClick={() => onSelectModule(mod.id)}
-                className={`flex min-h-[82px] w-[96px] shrink-0 flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-2.5 text-center transition-colors ${
+                className={`flex min-h-[72px] w-auto min-w-[116px] shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-center transition-colors ${
                   active
                     ? 'border-[var(--color-primary)] bg-[var(--color-primary-container)]/80 text-[var(--color-on-surface)] shadow-sm'
                     : 'border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-on-surface-variant)] hover:bg-[var(--color-surface-variant)]'
                 }`}
               >
                 <ModIcon
-                  className={`h-5 w-5 shrink-0 ${active ? 'text-[var(--color-primary)]' : ''}`}
+                  className={`h-4 w-4 shrink-0 ${active ? 'text-[var(--color-primary)]' : ''}`}
                   aria-hidden="true"
                 />
-                <span className={`line-clamp-2 text-[11px] leading-tight ${active ? 'font-bold' : 'font-medium'}`}>
+                <span className={`whitespace-nowrap text-[11px] leading-tight ${active ? 'font-bold' : 'font-medium'}`}>
                   {label}
                 </span>
               </button>
@@ -653,9 +644,8 @@ export function LiveLookupScreen({
             </h2>
           </div>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${toneBadgeClasses}`}
+            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${toneBadgeClasses}`}
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${toneDotClasses}`} aria-hidden="true" />
             <span>{connStatus.badge}</span>
           </span>
         </div>
@@ -756,15 +746,12 @@ export function LiveLookupScreen({
         onCancelRetry={onCancelRetryQueue}
       />
 
-      {/* Loading / Postback Bar (Backend Fetch mode only) */}
-      {fetchMode === 'backend_integration' && (isLoading || isPostingBack) && (
-        <div className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-4">
+      {/* Postback progress only (initial page load is already shown in the unified status card above) */}
+      {fetchMode === 'backend_integration' && isPostingBack && (
+        <div className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-4 py-3">
           <p className="text-xs font-semibold text-[var(--color-primary)]">
-            {isLoading ? strings.lookupLoadingPage : strings.lookupPostBackProgress}
+            {strings.lookupPostBackProgress}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-variant)]">
-            <div className="h-full w-2/3 animate-pulse rounded-full bg-[var(--color-primary)]" />
-          </div>
         </div>
       )}
 

@@ -112,7 +112,7 @@ class AiRepository(
                     .post(payload.toString().toRequestBody(jsonMediaType))
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    parseChatReply(resp.body?.string().orEmpty())
+                    parseChatReply(resp.body?.string().orEmpty(), resp.code)
                 }
             }.getOrElse { err ->
                 AiChatReply(
@@ -153,7 +153,7 @@ class AiRepository(
                     .post(payload.toString().toRequestBody(jsonMediaType))
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    parseChatReply(resp.body?.string().orEmpty())
+                    parseChatReply(resp.body?.string().orEmpty(), resp.code)
                 }
             }.getOrElse { err ->
                 AiChatReply(
@@ -165,9 +165,13 @@ class AiRepository(
         }
     }
 
-    private fun parseChatReply(body: String): AiChatReply {
+    private fun parseChatReply(body: String, httpCode: Int = 200): AiChatReply {
         val json = runCatching { JSONObject(body) }.getOrNull()
-            ?: return AiChatReply(ok = false, errorCode = "PARSE_ERROR", errorMessage = "Invalid response from AI server.")
+            ?: return AiChatReply(
+                ok = false,
+                errorCode = "PARSE_ERROR",
+                errorMessage = "Invalid response from AI server (HTTP $httpCode)."
+            )
         val ok = json.optBoolean("ok", false)
         if (!ok) {
             return AiChatReply(

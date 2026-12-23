@@ -291,7 +291,12 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
                   placeholder={isHi ? 'जैसे 25,00,000' : 'e.g. 25,00,000'}
                   className="w-full rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-3 py-2 text-sm tabular-nums text-[var(--color-on-surface)]"
                 />
-                {stampEstimate.fieldErrors.propertyValue && (
+                {stampEstimate.fieldErrors.propertyValue &&
+                  (propertyValueInput.trim() ||
+                    areaInput.trim() ||
+                    collectorRateInput.trim() ||
+                    customDutyRateInput.trim() ||
+                    extraFeesInput.trim()) && (
                   <p className="text-[11px] font-medium text-[var(--color-error)]">
                     {localizeStampMessage(stampEstimate.fieldErrors.propertyValue, isHi)}
                   </p>
@@ -474,7 +479,15 @@ export function UtilitiesScreen({ language }: UtilitiesScreenProps) {
               </span>
             </div>
             <p className="text-[11px] leading-relaxed text-[var(--color-on-surface-variant)]">
-              {localizeStampMessage(stampEstimate.formulaExplanation, isHi)}
+              {!propertyValueInput.trim() &&
+              !areaInput.trim() &&
+              !collectorRateInput.trim() &&
+              !customDutyRateInput.trim() &&
+              !extraFeesInput.trim()
+                ? isHi
+                  ? 'अनुमान देखने के लिए संपत्ति मूल्य या (क्षेत्रफल × कलेक्टर रेट) दर्ज करें।'
+                  : 'Enter a declared property value or both area and collector rate to see the estimate.'
+                : localizeStampMessage(stampEstimate.formulaExplanation, isHi)}
             </p>
             <p className="text-[11px] leading-relaxed text-[var(--color-on-surface-variant)]">
               <strong>{isHi ? 'स्रोत:' : 'Source:'}</strong>{' '}

@@ -754,76 +754,59 @@ export function AiAssistantScreen({
 
   return (
     <div className="mx-auto max-w-6xl px-3 pb-24 pt-4 sm:px-6 md:pb-10">
-      {/* Header Banner (Royal Navy & Cyan aesthetic, no fake data / no Pro badge) */}
-      <div className="mb-4 overflow-hidden rounded-2xl border border-[#20C7C2]/30 bg-gradient-to-br from-[#071426] via-[#0B2344] to-[#0E3B63] p-4 text-white shadow-lg sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#20C7C2]/50 bg-[#20C7C2]/15 text-[#20C7C2]">
-              <Sparkles className="h-6 w-6" aria-hidden="true" />
+      {/* Header Banner */}
+      <div className="mb-3 overflow-hidden rounded-2xl border border-[#20C7C2]/25 bg-gradient-to-br from-[#071426] via-[#0B2344] to-[#0E3B63] px-4 py-3.5 text-white shadow-md sm:px-5 sm:py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#20C7C2]/40 bg-[#20C7C2]/15 text-[#20C7C2]">
+              <Sparkles className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight sm:text-xl">
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold tracking-tight sm:text-lg">
                 {language === 'hi' ? 'AI सहायक और नकल इंटेलिजेंस' : 'AI Assistant & Nakal Intelligence'}
               </h1>
-              <p className="text-xs text-slate-300">
-                {language === 'hi'
-                  ? 'सत्यापित टूल्स, दस्तावेज़ व्याख्या, शेयर गणना और सुरक्षित वर्कफ़्लो'
-                  : 'Allowlisted tools, Nakal reading, deterministic math & approval-gated actions'}
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-300">
+                <span
+                  data-testid="ai-status-badge"
+                  className={status?.available ? 'font-medium text-[#7AF0EB]' : 'font-medium text-amber-200'}
+                >
+                  {isCheckingStatus
+                    ? 'Checking AI status...'
+                    : status?.available
+                      ? `Ready · ${selectedModel}`
+                      : 'AI Key Not Set'}
+                </span>
+                {status?.accessMode === 'public_anonymous' && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-400">·</span>
+                    <span data-testid="ai-access-badge" className="text-[#BFF8F5]">
+                      {language === 'hi' ? 'सार्वजनिक एक्सेस' : 'Public Access'}
+                    </span>
+                  </>
+                )}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              data-testid="ai-status-badge"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                status?.available
-                  ? 'border-[#20C7C2]/50 bg-[#20C7C2]/15 text-[#7AF0EB]'
-                  : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${status?.available ? 'bg-[#20C7C2]' : 'bg-amber-400'}`}
-              />
-              {isCheckingStatus
-                ? 'Checking...'
-                : status?.available
-                  ? `Server AI Ready (${selectedModel})`
-                  : 'Server AI Key Not Set'}
-            </span>
-            {status?.accessMode === 'public_anonymous' && (
-              <span
-                data-testid="ai-access-badge"
-                className="inline-flex items-center rounded-full border border-[#20C7C2]/35 bg-[#20C7C2]/10 px-2.5 py-1 text-[11px] font-medium text-[#BFF8F5]"
-              >
-                {language === 'hi' ? 'सार्वजनिक एक्सेस' : 'Public Access'}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => void fetchStatus()}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-medium text-white hover:bg-white/20"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Refresh
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void fetchStatus()}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/20"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Refresh
+          </button>
         </div>
 
         {statusError && (
-          <div className="mt-3 rounded-lg border border-red-400/40 bg-red-500/15 px-3 py-2 text-xs text-red-100">
+          <p className="mt-2.5 text-xs text-red-200">
             Unable to reach `/api/ai/status`: {statusError}
-          </div>
+          </p>
         )}
-        {!status?.available && !statusError && status && (
-          <div className="mt-3 rounded-lg border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+        {!status?.available && !statusError && status?.note && (
+          <p className="mt-2 text-xs text-amber-100/90">
             {status.note}
-          </div>
-        )}
-        {status?.available && !statusError && status.limits && (
-          <div className="mt-3 rounded-lg border border-[#20C7C2]/25 bg-[#20C7C2]/10 px-3 py-2 text-[11px] text-[#D7FBF9]">
-            {status.note}
-          </div>
+          </p>
         )}
       </div>
 
@@ -860,14 +843,15 @@ export function AiAssistantScreen({
 
       {/* -------------------- CHAT TAB -------------------- */}
       {subTab === 'chat' && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-          {/* Sidebar: Model, Personas & Sessions */}
-          <aside className="space-y-3 lg:col-span-1">
-            <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-3">
-              <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)]">
-                Model
-              </h2>
-              <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="Gemini model">
+        <div className="space-y-3">
+          {/* Compact Single-Row Control Bar (Model, Persona, Sessions) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="inline-flex rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] p-0.5"
+                role="radiogroup"
+                aria-label="Gemini model"
+              >
                 {(status?.availableModels?.length ? status.availableModels : DEFAULT_MODELS).map((m) => (
                   <button
                     key={m.id}
@@ -875,98 +859,92 @@ export function AiAssistantScreen({
                     role="radio"
                     aria-checked={selectedModel === m.id}
                     data-testid={`ai-model-${m.id}`}
+                    title={m.description}
                     onClick={() => setSelectedModel(m.id)}
-                    className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                       selectedModel === m.id
-                        ? 'border-[#20C7C2] bg-[#0B2344] text-white'
-                        : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:border-[var(--color-primary)]'
+                        ? 'bg-[#0B2344] text-white shadow-sm'
+                        : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]'
                     }`}
                   >
-                    <div className="text-xs font-semibold">{m.label}</div>
-                    <div className={`text-[10px] ${selectedModel === m.id ? 'text-slate-300' : 'text-[var(--color-on-surface-variant)]'}`}>
-                      {m.description}
-                    </div>
+                    {m.label}
                   </button>
                 ))}
               </div>
-            </div>
 
-            <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-3">
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)]">
-                  Persona
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setShowSessions((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-primary)] lg:hidden"
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+                <span className="sr-only">Assistant persona</span>
+                <select
+                  aria-label="Assistant persona"
+                  value={persona}
+                  onChange={(e) => setPersona(e.target.value as typeof persona)}
+                  className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-on-surface)] focus:border-[#20C7C2] focus:outline-none"
                 >
-                  <History className="h-3.5 w-3.5" />
-                  Chats ({sessions.length})
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-1">
-                {PERSONAS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setPersona(p.id)}
-                    className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                      persona === p.id
-                        ? 'border-[#20C7C2] bg-[#0B2344] text-white'
-                        : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:border-[var(--color-primary)]'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">{p.label}</div>
-                    <div className={`text-[10px] ${persona === p.id ? 'text-slate-300' : 'text-[var(--color-on-surface-variant)]'}`}>
-                      {p.desc}
-                    </div>
-                  </button>
-                ))}
-              </div>
+                  {PERSONAS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
-            <div className={`${showSessions ? 'block' : 'hidden'} rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-3 lg:block`}>
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)]">
-                  Sessions
-                </h2>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    title="Export current chat"
-                    onClick={exportSessionJson}
-                    className="rounded-md border border-[var(--color-outline)] p-1 text-[var(--color-on-surface-variant)] hover:text-[var(--color-primary)]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="New conversation"
-                    onClick={() => {
-                      const next = createEmptySession(persona);
-                      setSessions((prev) => [next, ...prev]);
-                      setActiveSessionId(next.id);
-                    }}
-                    className="rounded-md border border-[#20C7C2]/50 bg-[#0B2344] p-1 text-[#20C7C2]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div className="max-h-56 space-y-1 overflow-y-auto">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-expanded={showSessions}
+                onClick={() => setShowSessions((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  showSessions
+                    ? 'border-[#20C7C2] bg-[#0B2344] text-[#20C7C2]'
+                    : 'border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface)] hover:border-[var(--color-primary)]'
+                }`}
+              >
+                <History className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Chats ({sessions.length})</span>
+              </button>
+              <button
+                type="button"
+                title="New conversation"
+                onClick={() => {
+                  const next = createEmptySession(persona);
+                  setSessions((prev) => [next, ...prev]);
+                  setActiveSessionId(next.id);
+                }}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#20C7C2]/50 bg-[#0B2344] text-[#20C7C2] hover:opacity-90"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                title="Export current chat"
+                onClick={exportSessionJson}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)] text-[var(--color-on-surface-variant)] hover:text-[var(--color-primary)]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible Sessions Drawer */}
+          {showSessions && (
+            <div className="rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-3">
+              <div className="grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
                 {sessions.map((s) => (
                   <div
                     key={s.id}
-                    className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-xs ${
+                    className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs ${
                       s.id === activeSession?.id
                         ? 'border-[#20C7C2] bg-[#20C7C2]/10 font-semibold text-[var(--color-on-surface)]'
-                        : 'border-transparent hover:bg-[var(--color-background)]'
+                        : 'border-[var(--color-outline-variant)] hover:bg-[var(--color-background)]'
                     }`}
                   >
                     <button
                       type="button"
-                      onClick={() => setActiveSessionId(s.id)}
+                      onClick={() => {
+                        setActiveSessionId(s.id);
+                        setShowSessions(false);
+                      }}
                       className="min-w-0 flex-1 truncate text-left"
                     >
                       {s.title}
@@ -974,6 +952,7 @@ export function AiAssistantScreen({
                     {sessions.length > 1 && (
                       <button
                         type="button"
+                        aria-label={`Delete ${s.title}`}
                         onClick={() => {
                           setSessions((prev) => prev.filter((item) => item.id !== s.id));
                           if (activeSessionId === s.id) {
@@ -981,19 +960,19 @@ export function AiAssistantScreen({
                             if (fallback) setActiveSessionId(fallback.id);
                           }
                         }}
-                        className="ml-1 text-[var(--color-on-surface-variant)] hover:text-red-500"
+                        className="ml-1.5 text-[var(--color-on-surface-variant)] hover:text-red-500"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
                       </button>
                     )}
                   </div>
                 ))}
               </div>
             </div>
-          </aside>
+          )}
 
           {/* Main Chat Column */}
-          <section className="flex min-h-[520px] flex-col rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] lg:col-span-3">
+          <section className="flex min-h-[420px] flex-col rounded-2xl border border-[var(--color-outline)] bg-[var(--color-surface)] sm:min-h-[500px]">
             {/* Message Stream */}
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
               {(!activeSession || activeSession.messages.length === 0) && (

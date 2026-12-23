@@ -1,7 +1,10 @@
+import { useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudOff,
   ExternalLink,
   FileUp,
@@ -112,6 +115,7 @@ export function SmartFetchErrorPanel({
   onRunDiagnostics,
   onImportDocument,
 }: SmartFetchErrorPanelProps) {
+  const [showDetails, setShowDetails] = useState(false);
   const effectiveCode = diagnosticsReport?.primaryErrorCode ?? errorCode;
   const effectiveStage = diagnosticsReport?.failingStage ?? errorStage;
   const effectiveExplanation =
@@ -169,89 +173,108 @@ export function SmartFetchErrorPanel({
         </div>
       </div>
 
-      {/* 7-Field Status Grid */}
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
-            {strings.statusConnectionLabel}
-          </p>
-          <p className="mt-0.5 text-xs font-bold text-[var(--color-error)]">{connectionLabel}</p>
-        </div>
-
-        <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
-            {strings.statusFetchModeLabel}
-          </p>
-          <p className="mt-0.5 text-xs font-bold text-[var(--color-primary)]">
-            {fetchModeLabel(fetchMode, strings)}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
-            {strings.statusBackendLabel}
-          </p>
-          <p
-            data-testid="status-backend-connectivity"
-            className={`mt-0.5 inline-flex items-center gap-1 text-xs font-bold ${
-              backendReachable === true
-                ? 'text-[var(--color-primary)]'
-                : backendReachable === false
-                  ? 'text-[var(--color-error)]'
-                  : 'text-[var(--color-on-surface-variant)]'
-            }`}
-          >
-            {backendReachable === true ? (
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{backendLabel}</span>
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
-            {strings.statusPortalLabel}
-          </p>
-          <p
-            data-testid="status-portal-connectivity"
-            className={`mt-0.5 text-xs font-bold ${
-              portalReachable ? 'text-[var(--color-primary)]' : 'text-[var(--color-error)]'
-            }`}
-          >
-            {portalLabel}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
-            {strings.statusSessionLabel}
-          </p>
-          <p
-            data-testid="status-session-state"
-            className="mt-0.5 text-xs font-bold text-[var(--color-on-surface)]"
-          >
-            {sessionStatusLabel(sessionStatus, strings)}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
-          <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
-            {strings.statusLastSuccessLabel}
-          </p>
-          <p className="tabular-nums mt-0.5 text-xs font-bold text-[var(--color-on-surface)]">
-            {formatTimestamp(lastLiveSuccessAtMillis, strings.statusNeverLabel)}
-          </p>
-        </div>
-      </div>
-
       {/* Actual Error Explanation */}
       <div className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-primary-container)]/35 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--color-on-surface)]">
         <span className="font-bold text-[var(--color-primary)]">
           {strings.statusErrorExplanationLabel}:{' '}
         </span>
         <span>{effectiveExplanation}</span>
+      </div>
+
+      {/* Expandable Technical Details */}
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          data-testid="error-panel-details-toggle"
+          aria-expanded={showDetails}
+          onClick={() => setShowDetails((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-on-surface-variant)] hover:text-[var(--color-primary)]"
+        >
+          {showDetails ? (
+            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span>{showDetails ? 'Hide technical details' : 'Technical details'}</span>
+        </button>
+
+        {showDetails && (
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+                {strings.statusConnectionLabel}
+              </p>
+              <p className="mt-0.5 text-xs font-bold text-[var(--color-error)]">{connectionLabel}</p>
+            </div>
+
+            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+                {strings.statusFetchModeLabel}
+              </p>
+              <p className="mt-0.5 text-xs font-bold text-[var(--color-primary)]">
+                {fetchModeLabel(fetchMode, strings)}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+                {strings.statusBackendLabel}
+              </p>
+              <p
+                data-testid="status-backend-connectivity"
+                className={`mt-0.5 inline-flex items-center gap-1 text-xs font-bold ${
+                  backendReachable === true
+                    ? 'text-[var(--color-primary)]'
+                    : backendReachable === false
+                      ? 'text-[var(--color-error)]'
+                      : 'text-[var(--color-on-surface-variant)]'
+                }`}
+              >
+                {backendReachable === true ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{backendLabel}</span>
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+                {strings.statusPortalLabel}
+              </p>
+              <p
+                data-testid="status-portal-connectivity"
+                className={`mt-0.5 text-xs font-bold ${
+                  portalReachable ? 'text-[var(--color-primary)]' : 'text-[var(--color-error)]'
+                }`}
+              >
+                {portalLabel}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+                {strings.statusSessionLabel}
+              </p>
+              <p
+                data-testid="status-session-state"
+                className="mt-0.5 text-xs font-bold text-[var(--color-on-surface)]"
+              >
+                {sessionStatusLabel(sessionStatus, strings)}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-background)] px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-[var(--color-on-surface-variant)]">
+                {strings.statusLastSuccessLabel}
+              </p>
+              <p className="tabular-nums mt-0.5 text-xs font-bold text-[var(--color-on-surface)]">
+                {formatTimestamp(lastLiveSuccessAtMillis, strings.statusNeverLabel)}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 5 Required Action Buttons */}

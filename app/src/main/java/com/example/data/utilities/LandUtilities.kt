@@ -200,8 +200,9 @@ object LandUtilities {
             errors["propertyValue"] = "Enter a declared property value OR both area and collector rate."
         }
 
-        val usedCustom = customRate.ok && customRate.value != null
-        val dutyPct = if (usedCustom) customRate.value!! else schedule.dutyRatePercent(locality, category)
+        val customRateVal = customRate.value?.takeIf { customRate.ok }
+        val usedCustom = customRateVal != null
+        val dutyPct = customRateVal ?: schedule.dutyRatePercent(locality, category)
         val status = if (usedCustom) RateVerificationStatus.USER_OVERRIDE else schedule.verificationStatus
         val valid = errors.isEmpty()
         val basis = if (valid) maxOf(declaredVal, collectorVal) else 0L
@@ -266,11 +267,13 @@ object LandUtilities {
         for (shape in shapes) {
             val len = parseLocalePositiveDecimal(shape.lengthInput, "${shape.label} length", required = true, max = 1_000_000.0)
             val wid = parseLocalePositiveDecimal(shape.widthInput, "${shape.label} width", required = true, max = 1_000_000.0)
+            val lenVal = len.value
+            val widVal = wid.value
             when {
-                !len.ok -> errors[shape.id] = len.error.orEmpty()
-                !wid.ok -> errors[shape.id] = wid.error.orEmpty()
+                !len.ok || lenVal == null -> errors[shape.id] = len.error.orEmpty()
+                !wid.ok || widVal == null -> errors[shape.id] = wid.error.orEmpty()
                 else -> {
-                    val areaSqM = (len.value!! * shape.unit.toMeters) * (wid.value!! * shape.unit.toMeters)
+                    val areaSqM = (lenVal * shape.unit.toMeters) * (widVal * shape.unit.toMeters)
                     totalSqM += if (shape.isSubtract) -areaSqM else areaSqM
                 }
             }

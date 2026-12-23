@@ -335,7 +335,7 @@ export function PortalScreen({
         <div
           role="navigation"
           aria-label="Portal sections"
-          className="no-print no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--color-outline-variant)] bg-[var(--color-background)]/75 px-2.5 py-1.5 md:flex-wrap"
+          className="no-print no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--color-outline-variant)] bg-[var(--color-background)]/75 px-2.5 py-1.5"
         >
           {quickSections.map((sec) => {
             const label =

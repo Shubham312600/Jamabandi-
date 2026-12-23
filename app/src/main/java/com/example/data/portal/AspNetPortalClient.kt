@@ -1549,18 +1549,45 @@ object AspNetPortalClient {
                 val refererUrl = if (PortalSection.isErrorPageUrl(page.currentUrl)) canonicalUrl else page.currentUrl
 
                 // Default path executes POST strictly once; read-only cascading dropdown/radio lookups may opt into 1 fresh-socket retry.
-                val (html, finalUrl) = executePostWithFallback(
+                val (initialHtml, initialFinalUrl) = executePostWithFallback(
                     postUrl = postUrl,
                     refererUrl = refererUrl,
                     formPairs = formPairs,
                     httpClient = httpClient,
                     allowSafeLookupRetry = allowSafeLookupRetry
                 )
-                val doc = Jsoup.parse(html, finalUrl)
+                var html = initialHtml
+                var finalUrl = initialFinalUrl
+                var doc = Jsoup.parse(html, finalUrl)
 
-                val droppedForm = doc.select("form").isEmpty() ||
-                    (page.hiddenFields.containsKey("__VIEWSTATE") &&
-                        doc.select("input[name=__VIEWSTATE]").isEmpty())
+                // Follow client-side JS/meta redirect when returned HTML has no table yet (e.g. Nakal popup/report handoff)
+                if (doc.select("table").isEmpty()) {
+                    val redirectUrl = extractJsRedirectUrl(html, finalUrl)
+                    if (redirectUrl != null) {
+                        val redirectRes = runCatching {
+                            fetchPage(redirectUrl, fetchCaptchaImage = false)
+                        }.getOrNull()
+                        if (redirectRes != null && redirectRes.rawHtml.isNotBlank()) {
+                            html = redirectRes.rawHtml
+                            finalUrl = redirectRes.currentUrl
+                            doc = Jsoup.parse(html, finalUrl)
+                        }
+                    }
+                }
+
+                // Exempt valid printable Nakal report HTML that omits <form> / __VIEWSTATE
+                val parsedReport = runCatching { NakalReportParser.parse(doc, finalUrl) }.getOrNull()
+                val looksLikePrintableNakal = (parsedReport != null && (parsedReport.owners.isNotEmpty() || parsedReport.khasraEntries.isNotEmpty())) ||
+                    doc.select("table").any { tbl ->
+                        val rows = tbl.select("tr")
+                        rows.size >= 2 && (rows.firstOrNull()?.select("th, td")?.size ?: 0) >= 5
+                    }
+
+                val droppedForm = !looksLikePrintableNakal && (
+                    doc.select("form").isEmpty() ||
+                        (page.hiddenFields.containsKey("__VIEWSTATE") &&
+                            doc.select("input[name=__VIEWSTATE]").isEmpty())
+                    )
                 if (isPortalErrorPage(doc, finalUrl) || droppedForm) {
                     val failureDetail = when {
                         isPortalErrorPage(doc, finalUrl) -> "Error page: ${doc.title().trim().ifBlank { PortalUrlPolicy.redactUrlForLog(finalUrl) }}"
@@ -2024,6 +2051,21 @@ object AspNetPortalClient {
                 tr.select("a").forEach { a ->
                     extractActionLink(a, currentUrl)?.let { rowLinks.add(it) }
                 }
+                tr.select("input[type=submit], input[type=button], button").forEach { btn ->
+                    val btnName = btn.attr("name").trim()
+                    val btnLabel = btn.attr("value").trim().ifBlank { btn.text().trim() }.ifBlank { "Open" }
+                    if (btnName.isNotBlank() && btnLabel.length in 2..60) {
+                        rowLinks.add(
+                            ParsedActionLink(
+                                label = btnLabel,
+                                url = currentUrl,
+                                isPostBack = true,
+                                postBackTarget = btnName,
+                                postBackArgument = ""
+                            )
+                        )
+                    }
+                }
             }
             if (dataRows.isNotEmpty()) {
                 val tableCaption = table.selectFirst("caption")?.text()?.trim()
@@ -2082,7 +2124,7 @@ object AspNetPortalClient {
             tables = parsedTables,
             actionLinks = actionLinks,
             serverNotice = notice,
-            rawHtml = if (parsedTables.isNotEmpty() && rawHtml.length <= 400_000) rawHtml else ""
+            rawHtml = if ((parsedTables.isNotEmpty() || rawHtml.contains("जमाबंदी") || rawHtml.contains("khewat", ignoreCase = true)) && rawHtml.length <= 500_000) rawHtml else ""
         )
     }
 
@@ -2274,7 +2316,7 @@ object AspNetPortalClient {
             )
         }
 
-        val winOpenMatch = Regex("window\\.open\\(\\s*['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
+        val winOpenMatch = Regex("(?:window\\.open\\(\\s*|window\\.location\\s*=\\s*|location\\.href\\s*=\\s*)['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
             .find("$rawHref $onclick")
         if (winOpenMatch != null) {
             val resolved = PortalUrlPolicy.resolveRelativeUrl(currentUrl, winOpenMatch.groupValues[1])
@@ -2389,6 +2431,17 @@ object AspNetPortalClient {
             .trim()
             .replaceFirstChar { it.uppercase() }
             .ifBlank { "Option" }
+    }
+
+    private fun extractJsRedirectUrl(html: String, baseUrl: String): String? {
+        val pattern = Regex(
+            "(?:window\\.open\\(\\s*|window\\.location(?:\\.href)?\\s*=\\s*|location\\.href\\s*=\\s*)['\"]([^'\"]+)['\"]",
+            RegexOption.IGNORE_CASE
+        )
+        val candidate = pattern.find(html)?.groupValues?.getOrNull(1)?.trim() ?: return null
+        if (candidate.isBlank() || candidate.startsWith("javascript:", ignoreCase = true)) return null
+        val resolved = PortalUrlPolicy.resolveRelativeUrl(baseUrl, candidate)
+        return PortalUrlPolicy.validatePortalUrl(resolved)
     }
 
     private fun extractOrigin(url: String): String {
