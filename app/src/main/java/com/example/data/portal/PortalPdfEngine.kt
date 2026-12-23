@@ -1,17 +1,22 @@
 package com.example.data.portal
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfDocument
+import android.media.MediaScannerConnection
+import android.os.Build
 import android.os.CancellationSignal
+import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.provider.MediaStore
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebView
@@ -62,6 +67,7 @@ object PortalPdfEngine {
     private const val MAX_DOWNLOAD_BYTES: Long = 50L * 1024L * 1024L
     private const val MAX_WEBVIEW_PDF_PAGES: Int = 20
     private const val MIN_FREE_SPACE_BYTES: Long = 2L * 1024L * 1024L
+    const val PUBLIC_DOWNLOAD_SUBDIR: String = "Jamabandi"
 
     data class WebViewPdfCaptureResult(
         val file: File,
@@ -437,7 +443,7 @@ object PortalPdfEngine {
         }.getOrDefault(false)
     }
 
-    private fun mimeTypeForFile(file: File): String = when {
+    fun mimeTypeForFile(file: File): String = when {
         file.extension.equals("pdf", ignoreCase = true) -> "application/pdf"
         file.extension.equals("png", ignoreCase = true) -> "image/png"
         file.extension.equals("jpg", ignoreCase = true) ||
@@ -513,6 +519,156 @@ object PortalPdfEngine {
             val outputFile = File(recordsDir(context), "${baseName}_${System.currentTimeMillis()}.pdf")
             val sizeBytes = NakalPdfRenderer.renderToPdf(report, outputFile)
             Triple(outputFile, sizeBytes, report)
+        }
+    }
+
+    /**
+     * Produces a safe, cross-platform Downloads filename preserving extension and removing
+     * path separators or control characters.
+     */
+    fun normalizeDownloadFileName(rawName: String, fallbackExt: String = "pdf"): String {
+        val cleanExt = fallbackExt.trim().lowercase().trimStart('.')
+            .replace(Regex("[^a-z0-9]"), "")
+            .ifBlank { "pdf" }
+        val baseOnly = rawName.substringAfterLast('/').substringAfterLast('\\').trim()
+        val rawDot = baseOnly.lastIndexOf('.')
+        val stem: String
+        val ext: String
+        if (rawDot > 0 && rawDot < baseOnly.length - 1) {
+            val candidateExt = baseOnly.substring(rawDot + 1).lowercase()
+                .replace(Regex("[^a-z0-9]"), "")
+            if (candidateExt.length in 1..6) {
+                stem = baseOnly.substring(0, rawDot)
+                ext = candidateExt
+            } else {
+                stem = baseOnly
+                ext = cleanExt
+            }
+        } else {
+            stem = baseOnly
+            ext = cleanExt
+        }
+        val safeStem = sanitizeFileName(stem)
+            .trim('_')
+            .take(64)
+            .ifBlank { "jamabandi_record" }
+        return "$safeStem.$ext"
+    }
+
+    /**
+     * Copies a Vault-saved PDF or downloaded portal file into the user-visible
+     * public `Downloads/Jamabandi` folder so it immediately appears in Files/Downloads apps.
+     *
+     * - Android 10+ (API 29+): Uses scoped `MediaStore.Downloads` with `IS_PENDING` atomic
+     *   publish (zero storage permission required).
+     * - Android 7–9 (API 24–28): Writes to `DIRECTORY_DOWNLOADS/Jamabandi` via temp file +
+     *   rename and notifies `MediaScannerConnection`.
+     *
+     * The app-private Vault copy is never modified or deleted if public export fails.
+     */
+    suspend fun exportFileToPublicDownloads(
+        context: Context,
+        sourceFile: File,
+        displayFileName: String,
+        mimeType: String = mimeTypeForFile(sourceFile)
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!sourceFile.exists() || !sourceFile.isFile || sourceFile.length() <= 0L) {
+                throw IllegalStateException("Source file is missing or empty")
+            }
+            val safeName = normalizeDownloadFileName(
+                rawName = displayFileName,
+                fallbackExt = sourceFile.extension.ifBlank { "pdf" }
+            )
+            val resolvedMime = mimeType.ifBlank { mimeTypeForFile(sourceFile) }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOAD_SUBDIR"
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Unable to create entry in MediaStore Downloads")
+                try {
+                    var copiedBytes = 0L
+                    resolver.openOutputStream(itemUri)?.use { out ->
+                        FileInputStream(sourceFile).use { input ->
+                            copiedBytes = input.copyTo(out)
+                        }
+                        out.flush()
+                    } ?: throw IllegalStateException("Unable to open output stream for Downloads entry")
+                    if (copiedBytes <= 0L) {
+                        throw IllegalStateException("No bytes written to Downloads")
+                    }
+                    val actualName = resolver.query(
+                        itemUri,
+                        arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }?.takeIf { it.isNotBlank() } ?: safeName
+                    val finalizeValues = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    resolver.update(itemUri, finalizeValues, null, null)
+                    "$relativePath/$actualName"
+                } catch (e: Throwable) {
+                    runCatching { resolver.delete(itemUri, null, null) }
+                    throw e
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val targetDir = File(downloadsRoot, PUBLIC_DOWNLOAD_SUBDIR)
+                if (!targetDir.exists() && !targetDir.mkdirs()) {
+                    throw IllegalStateException("Unable to create public Downloads directory")
+                }
+                var targetFile = File(targetDir, safeName)
+                if (targetFile.exists()) {
+                    val stem = safeName.substringBeforeLast('.')
+                    val ext = safeName.substringAfterLast('.', "pdf")
+                    var suffix = 1
+                    while (targetFile.exists() && suffix < 100) {
+                        targetFile = File(targetDir, "${stem}_$suffix.$ext")
+                        suffix++
+                    }
+                }
+                val tempFile = File(targetDir, ".${targetFile.name}.tmp")
+                try {
+                    var copiedBytes = 0L
+                    FileInputStream(sourceFile).use { input ->
+                        FileOutputStream(tempFile).use { out ->
+                            copiedBytes = input.copyTo(out)
+                            out.fd.sync()
+                        }
+                    }
+                    if (copiedBytes <= 0L) {
+                        throw IllegalStateException("No bytes written to Downloads")
+                    }
+                    if (!tempFile.renameTo(targetFile)) {
+                        tempFile.copyTo(targetFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                } catch (e: Throwable) {
+                    runCatching { tempFile.delete() }
+                    throw e
+                }
+                runCatching {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(targetFile.absolutePath),
+                        arrayOf(resolvedMime),
+                        null
+                    )
+                }
+                "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOAD_SUBDIR/${targetFile.name}"
+            }
         }
     }
 }

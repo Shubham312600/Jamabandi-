@@ -331,12 +331,53 @@ export function generatePdfDataUrlFromTables(params: {
   return { dataUrl, sizeBytes: approxBytes, hasDevanagariWarning };
 }
 
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) return null;
+    const header = dataUrl.slice(0, commaIdx);
+    const body = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = header.match(/^data:([^;,]+)/i);
+    const mimeType = mimeMatch?.[1] || 'application/pdf';
+    if (/;base64/i.test(header)) {
+      const binary = atob(body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mimeType });
+    }
+    return new Blob([decodeURIComponent(body)], { type: mimeType });
+  } catch {
+    return null;
+  }
+}
+
 export function downloadDataUrlAsPdf(dataUrl: string, filenameBase: string): boolean {
   try {
     const safeName = `${filenameBase.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'jamabandi_record'}.pdf`;
+    const blob = dataUrlToBlob(dataUrl);
     const link = document.createElement('a');
+    if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const objectUrl = URL.createObjectURL(blob);
+      link.href = objectUrl;
+      link.download = safeName;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // ignore revoke failures
+        }
+      }, 15_000);
+      return true;
+    }
     link.href = dataUrl;
     link.download = safeName;
+    link.rel = 'noopener';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

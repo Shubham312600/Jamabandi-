@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Home
@@ -1180,22 +1181,59 @@ fun NativeLookupScreen(
                                             // CAPTCHA Input Fields directly under Captcha Challenge
                                             captchaFields.forEach { textField ->
                                                 val currentVal = uiState.textValues[textField.name] ?: textField.value
-                                                OutlinedTextField(
-                                                    value = currentVal,
-                                                    onValueChange = { onTextValueChanged(textField.name, it) },
-                                                    label = { Text("${strings.lookupCaptchaInputHint} *") },
-                                                    placeholder = if (textField.placeholder.isNotBlank()) {
-                                                        { Text(textField.placeholder) }
-                                                    } else {
-                                                        null
-                                                    },
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    singleLine = true,
-                                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("lookup_captcha_input")
-                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    OutlinedTextField(
+                                                        value = currentVal,
+                                                        onValueChange = { onTextValueChanged(textField.name, it) },
+                                                        label = { Text("${strings.lookupCaptchaInputHint} *") },
+                                                        placeholder = if (textField.placeholder.isNotBlank()) {
+                                                            { Text(textField.placeholder) }
+                                                        } else {
+                                                            null
+                                                        },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        singleLine = true,
+                                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("lookup_captcha_input")
+                                                    )
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            val pasted = clipboard.getText()?.text
+                                                                ?.replace(Regex("\\s+"), "")
+                                                                ?.trim()
+                                                                .orEmpty()
+                                                            if (pasted.isNotEmpty()) {
+                                                                onTextValueChanged(textField.name, pasted)
+                                                            } else {
+                                                                onShowMessage(strings.lookupCaptchaPasteEmpty)
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                                        modifier = Modifier
+                                                            .heightIn(min = 52.dp)
+                                                            .testTag("lookup_captcha_paste_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.ContentPaste,
+                                                            contentDescription = strings.lookupCaptchaPaste,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = strings.lookupCaptchaPaste,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
                                             }
 
                                             if (captchaFields.isNotEmpty() && !captchaEntered) {

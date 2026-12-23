@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  ClipboardPaste,
   Copy,
   Download,
   ExternalLink,
@@ -165,6 +166,26 @@ export function LiveLookupScreen({
   const tableFilter = filterState.scope === filterScopeKey ? filterState.text : '';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [sessionDetailsOpen, setSessionDetailsOpen] = useState(false);
+  const [captchaPasteNote, setCaptchaPasteNote] = useState<string | null>(null);
+
+  const handlePasteCaptcha = async (fieldName: string) => {
+    setCaptchaPasteNote(null);
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+      setCaptchaPasteNote(strings.lookupCaptchaPasteDenied);
+      return;
+    }
+    try {
+      const raw = await navigator.clipboard.readText();
+      const cleaned = raw.replace(/\s+/g, '').trim();
+      if (!cleaned) {
+        setCaptchaPasteNote(strings.lookupCaptchaPasteEmpty);
+        return;
+      }
+      onTextChange(fieldName, cleaned);
+    } catch {
+      setCaptchaPasteNote(strings.lookupCaptchaPasteDenied);
+    }
+  };
 
   const isSnapshotMode =
     resilience?.source === 'stale_cache' || resilience?.source === 'browser_cache';
@@ -1121,22 +1142,44 @@ export function LiveLookupScreen({
                     {captchaFields.map((cf, idx) => {
                       const capDomId = `lookup-captcha-input-${idx}`;
                       return (
-                        <div key={cf.name} className="max-w-sm">
+                        <div key={cf.name} className="max-w-md">
                           <label
                             htmlFor={capDomId}
                             className="mb-1 block text-xs font-semibold text-[var(--color-on-surface-variant)]"
                           >
                             {strings.lookupCaptchaInputHint} *
                           </label>
-                          <input
-                            id={capDomId}
-                            data-testid={idx === 0 ? 'lookup-captcha-input' : `lookup-captcha-input-${idx}`}
-                            type="text"
-                            value={textValues[cf.name] ?? ''}
-                            onChange={(e) => onTextChange(cf.name, e.target.value)}
-                            placeholder={cf.placeholder}
-                            className="w-full rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-sm font-semibold tracking-widest text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
-                          />
+                          <div className="flex items-stretch gap-2">
+                            <input
+                              id={capDomId}
+                              data-testid={idx === 0 ? 'lookup-captcha-input' : `lookup-captcha-input-${idx}`}
+                              type="text"
+                              value={textValues[cf.name] ?? ''}
+                              onChange={(e) => {
+                                if (captchaPasteNote) setCaptchaPasteNote(null);
+                                onTextChange(cf.name, e.target.value);
+                              }}
+                              placeholder={cf.placeholder}
+                              className="min-w-0 flex-1 rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-sm font-semibold tracking-widest text-[var(--color-on-surface)] focus:border-[var(--color-primary)] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              data-testid={idx === 0 ? 'lookup-captcha-paste-btn' : `lookup-captcha-paste-btn-${idx}`}
+                              onClick={() => void handlePasteCaptcha(cf.name)}
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-variant)]"
+                            >
+                              <ClipboardPaste className="h-3.5 w-3.5" />
+                              <span>{strings.lookupCaptchaPaste}</span>
+                            </button>
+                          </div>
+                          {idx === 0 && captchaPasteNote && (
+                            <p
+                              data-testid="lookup-captcha-paste-note"
+                              className="mt-1 text-[11px] font-medium text-[var(--color-secondary)]"
+                            >
+                              {captchaPasteNote}
+                            </p>
+                          )}
                         </div>
                       );
                     })}

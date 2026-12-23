@@ -1003,7 +1003,9 @@ class JamabandiViewModel(
     fun exportNativeTablesToPdf(
         context: Context,
         successMessage: String,
-        errorMessage: String
+        errorMessage: String,
+        publicSavedMessageFormat: String? = null,
+        vaultOnlyMessageFormat: String? = null
     ) {
         val current = _nativeLookupState.value
         val page = current.page ?: return
@@ -1028,11 +1030,12 @@ class JamabandiViewModel(
                         } else {
                             "Jamabandi ${current.section.name}"
                         }
+                        val recordTitle = report.metadata.village.takeIf { it.isNotBlank() }?.let {
+                            "$sectionLabel - $it" + (report.primaryKhewat.takeIf { k -> k.isNotBlank() }?.let { k -> " ($k)" } ?: "")
+                        } ?: title
                         repository.saveRecord(
                             SavedRecordEntity(
-                                title = report.metadata.village.takeIf { it.isNotBlank() }?.let {
-                                    "$sectionLabel - $it" + (report.primaryKhewat.takeIf { k -> k.isNotBlank() }?.let { k -> " ($k)" } ?: "")
-                                } ?: title,
+                                title = recordTitle,
                                 recordType = current.section.recordType.name,
                                 district = report.metadata.district,
                                 tehsil = report.metadata.tehsil,
@@ -1045,7 +1048,29 @@ class JamabandiViewModel(
                                 fileSizeBytes = sizeBytes
                             )
                         )
-                        _events.emit(UiEvent.ShowMessage(successMessage, openVaultAction = true))
+                        val publicExport = PortalPdfEngine.exportFileToPublicDownloads(
+                            context = context,
+                            sourceFile = file,
+                            displayFileName = file.name,
+                            mimeType = "application/pdf"
+                        )
+                        val toastText = publicExport.fold(
+                            onSuccess = { publicPath ->
+                                if (!publicSavedMessageFormat.isNullOrBlank()) {
+                                    String.format(publicSavedMessageFormat, publicPath)
+                                } else {
+                                    successMessage
+                                }
+                            },
+                            onFailure = {
+                                if (!vaultOnlyMessageFormat.isNullOrBlank()) {
+                                    String.format(vaultOnlyMessageFormat, file.name)
+                                } else {
+                                    successMessage
+                                }
+                            }
+                        )
+                        _events.emit(UiEvent.ShowMessage(toastText, openVaultAction = true))
                     },
                     onFailure = {
                         _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
@@ -1376,7 +1401,9 @@ class JamabandiViewModel(
         owner: String,
         sourceUrl: String,
         successMessage: String,
-        errorMessage: String
+        errorMessage: String,
+        publicSavedMessageFormat: String? = null,
+        vaultOnlyMessageFormat: String? = null
     ) {
         if (_isCapturingPdf.value) return
         viewModelScope.launch {
@@ -1420,7 +1447,29 @@ class JamabandiViewModel(
                             fileSizeBytes = sizeBytes
                         )
                         repository.saveRecord(record)
-                        _events.emit(UiEvent.ShowMessage(successMessage, openVaultAction = true))
+                        val publicExport = PortalPdfEngine.exportFileToPublicDownloads(
+                            context = context,
+                            sourceFile = file,
+                            displayFileName = file.name,
+                            mimeType = "application/pdf"
+                        )
+                        val toastText = publicExport.fold(
+                            onSuccess = { publicPath ->
+                                if (!publicSavedMessageFormat.isNullOrBlank()) {
+                                    String.format(publicSavedMessageFormat, publicPath)
+                                } else {
+                                    successMessage
+                                }
+                            },
+                            onFailure = {
+                                if (!vaultOnlyMessageFormat.isNullOrBlank()) {
+                                    String.format(vaultOnlyMessageFormat, file.name)
+                                } else {
+                                    successMessage
+                                }
+                            }
+                        )
+                        _events.emit(UiEvent.ShowMessage(toastText, openVaultAction = true))
                     },
                     onFailure = {
                         _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
@@ -1440,7 +1489,9 @@ class JamabandiViewModel(
         mimeType: String?,
         section: PortalSection,
         toastPrefix: String,
-        errorToast: String
+        errorToast: String,
+        publicSavedMessageFormat: String? = null,
+        vaultOnlyMessageFormat: String? = null
     ) {
         viewModelScope.launch {
             val result = PortalPdfEngine.downloadPortalFile(
@@ -1460,7 +1511,29 @@ class JamabandiViewModel(
                         fileSizeBytes = sizeBytes
                     )
                     repository.saveRecord(record)
-                    _events.emit(UiEvent.ShowMessage("$toastPrefix $displayName", openVaultAction = true))
+                    val publicExport = PortalPdfEngine.exportFileToPublicDownloads(
+                        context = context,
+                        sourceFile = file,
+                        displayFileName = displayName,
+                        mimeType = mimeType ?: PortalPdfEngine.mimeTypeForFile(file)
+                    )
+                    val toastText = publicExport.fold(
+                        onSuccess = { publicPath ->
+                            if (!publicSavedMessageFormat.isNullOrBlank()) {
+                                String.format(publicSavedMessageFormat, publicPath)
+                            } else {
+                                "$toastPrefix $displayName"
+                            }
+                        },
+                        onFailure = {
+                            if (!vaultOnlyMessageFormat.isNullOrBlank()) {
+                                String.format(vaultOnlyMessageFormat, displayName)
+                            } else {
+                                "$toastPrefix $displayName"
+                            }
+                        }
+                    )
+                    _events.emit(UiEvent.ShowMessage(toastText, openVaultAction = true))
                 },
                 onFailure = {
                     _events.emit(UiEvent.ShowMessage(errorToast, openVaultAction = false))

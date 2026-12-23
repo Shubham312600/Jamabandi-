@@ -423,7 +423,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 mimeType = mimeType,
                                 section = section,
                                 toastPrefix = strings.downloadedFromPortalToast,
-                                errorToast = strings.saveErrorToast
+                                errorToast = strings.saveErrorToast,
+                                publicSavedMessageFormat = strings.downloadedToDownloadsFormat,
+                                vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
                             )
                         },
                         onOpenExternal = { url ->
@@ -462,7 +464,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 owner = "",
                                 sourceUrl = sourceUrl,
                                 successMessage = strings.savedSnapshotToast,
-                                errorMessage = strings.saveErrorToast
+                                errorMessage = strings.saveErrorToast,
+                                publicSavedMessageFormat = strings.savedToDownloadsFormat,
+                                vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
                             )
                         }
                     )
@@ -507,7 +511,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                     viewModel.exportNativeTablesToPdf(
                                         context = context,
                                         successMessage = strings.savedSnapshotToast,
-                                        errorMessage = strings.saveErrorToast
+                                        errorMessage = strings.saveErrorToast,
+                                        publicSavedMessageFormat = strings.savedToDownloadsFormat,
+                                        vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
                                     )
                                 },
                                 onOpenInWebView = { url, section ->
@@ -610,7 +616,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         owner = owner,
                         sourceUrl = browserState.currentUrl,
                         successMessage = strings.savedSnapshotToast,
-                        errorMessage = strings.saveErrorToast
+                        errorMessage = strings.saveErrorToast,
+                        publicSavedMessageFormat = strings.savedToDownloadsFormat,
+                        vaultOnlyMessageFormat = strings.savedToVaultOnlyFormat
                     )
                 }
             )

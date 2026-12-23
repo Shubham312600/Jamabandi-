@@ -57,6 +57,9 @@ export interface AppStrings {
   lookupSwitchServiceHint: string;
   lookupCaptchaTitle: string;
   lookupCaptchaRefresh: string;
+  lookupCaptchaPaste: string;
+  lookupCaptchaPasteEmpty: string;
+  lookupCaptchaPasteDenied: string;
   lookupCaptchaUnavailable: string;
   lookupCaptchaInputHint: string;
   captchaTokenLabel: string;
@@ -388,6 +391,9 @@ const ENGLISH_STRINGS: AppStrings = {
   lookupSwitchServiceHint: 'Select a module to fetch:',
   lookupCaptchaTitle: 'Live Security Captcha',
   lookupCaptchaRefresh: 'Refresh Captcha',
+  lookupCaptchaPaste: 'Paste',
+  lookupCaptchaPasteEmpty: 'Clipboard is empty.',
+  lookupCaptchaPasteDenied: 'Clipboard access blocked — long-press and paste manually.',
   lookupCaptchaUnavailable: 'Captcha image unavailable — tap Refresh Captcha or Refresh Session Token',
   lookupCaptchaInputHint: 'Enter Captcha text shown above',
   captchaTokenLabel: 'Captcha Token',
@@ -781,6 +787,9 @@ const HINDI_STRINGS: AppStrings = {
   lookupSwitchServiceHint: 'फ़ेच करने के लिए मॉड्यूल चुनें:',
   lookupCaptchaTitle: 'लाइव सुरक्षा कैप्चा',
   lookupCaptchaRefresh: 'कैप्चा बदलें',
+  lookupCaptchaPaste: 'पेस्ट',
+  lookupCaptchaPasteEmpty: 'क्लिपबोर्ड खाली है।',
+  lookupCaptchaPasteDenied: 'क्लिपबोर्ड अनुमति नहीं मिली — बॉक्स में लॉन्ग-प्रेस करके पेस्ट करें।',
   lookupCaptchaUnavailable: 'कैप्चा छवि अभी उपलब्ध नहीं है — कैप्चा बदलें या सत्र टोकन रीसेट दबाएं',
   lookupCaptchaInputHint: 'ऊपर दिख रहा कैप्चा कोड लिखें',
   captchaTokenLabel: 'कैप्चा टोकन',
