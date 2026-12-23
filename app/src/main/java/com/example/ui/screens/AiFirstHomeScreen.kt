@@ -244,9 +244,10 @@ fun AiFirstHomeScreen(
                 ) {
                     // 1. Jamabandi AI Assistant Card
                     item {
-                        SafeSafeVisibility(
+                        SafeVisibility(
                             visible = entered,
-                            enter = fadeIn(tween(260)) + slideInVertically(tween(300)) { it / 8 }
+                            enter = fadeIn(tween(260)) + slideInVertically(tween(300)) { it / 8 },
+                            exit = ExitTransition.None
                         ) {
                             val cardInteraction = remember { MutableInteractionSource() }
                             Surface(
@@ -338,10 +339,11 @@ fun AiFirstHomeScreen(
 
                     // 2. Recent Activity Card
                     item {
-                        SafeSafeVisibility(
+                        SafeVisibility(
                             visible = entered,
                             enter = fadeIn(tween(300, delayMillis = 70)) +
-                                slideInVertically(tween(340, delayMillis = 70)) { it / 6 }
+                                slideInVertically(tween(340, delayMillis = 70)) { it / 6 },
+                            exit = ExitTransition.None
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(24.dp),
@@ -613,9 +615,10 @@ fun AiFirstHomeScreen(
             Dialog(onDismissRequest = { showAllActivity = false }) {
                 var modalVisible by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { modalVisible = true }
-                SafeSafeVisibility(
+                SafeVisibility(
                     visible = modalVisible,
-                    enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.93f)
+                    enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.93f),
+                    exit = ExitTransition.None
                 ) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -847,23 +850,6 @@ private fun HomeActivityRow(
                 )
             }
         }
-    }
-}
-
-
-@Composable
-private fun SafeSafeVisibility(
-    visible: Boolean,
-    enter: EnterTransition,
-    exit: ExitTransition = ExitTransition.None,
-    content: @Composable () -> Unit
-) {
-    SafeVisibility(
-        visible = visible,
-        enter = enter,
-        exit = exit
-    ) {
-        content()
     }
 }
 

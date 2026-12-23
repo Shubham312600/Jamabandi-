@@ -2488,10 +2488,8 @@ private fun AssistantChatCard(
                     )
                 }
             }
-            return@AnimatedVisibility
-        }
-
-        Row(
+        } else {
+            Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("chat_assistant_card"),
@@ -2682,6 +2680,7 @@ private fun AssistantChatCard(
                     }
                 }
             }
+        }
         }
     }
 }
