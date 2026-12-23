@@ -201,13 +201,27 @@ jobs:
           echo "artifact_name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
           echo "Resolved build: event=${GITHUB_EVENT_NAME}, appId=${APP_ID}, tag=${TAG}, versionName=${VER}, versionCode=${CODE}, variant=${VARIANT}, hasSecrets=${HAS_RELEASE_SECRETS}, sha=${SHORT_SHA}"
 
-      - name: Run Android unit tests
+      - name: Run Android unit tests (retry transient dependency repository failures)
         run: |
-          ./gradlew :app:clean :app:testDebugUnitTest --no-daemon --console=plain
+          set +e
+          for attempt in 1 2 3; do
+            echo "Android unit-test attempt ${attempt}/3"
+            ./gradlew :app:clean :app:testDebugUnitTest --no-daemon --no-configuration-cache --console=plain
+            status=$?
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle test attempt failed (exit $status); waiting before retry."
+              sleep $((attempt * 20))
+            fi
+          done
+          echo "::error::Android unit tests failed after 3 attempts."
+          exit "$status"
 
       - name: Run Android lint
         run: |
-          ./gradlew :app:lintDebug --no-daemon --console=plain
+          ./gradlew :app:lintDebug --no-daemon --no-configuration-cache --console=plain
 
       - name: Prepare release signing keystore (fail closed for stable release)
         if: steps.meta.outputs.variant == 'release'
@@ -235,7 +249,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease --no-daemon --console=plain
+          ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --console=plain
 
       - name: Assemble debug APK (CI artifact only — never published to GitHub Releases)
         if: steps.meta.outputs.variant == 'debug'
@@ -251,7 +265,7 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          ./gradlew :app:assembleDebug --no-daemon --console=plain
+          ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --console=plain
 
       - name: Package & verify APK metadata, non-debuggable flag, and signature
         id: pkg
