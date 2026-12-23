@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.FolderOpen
@@ -46,19 +47,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.ai.AiConnectionMode
+import com.example.ai.AiRepository
+import com.example.ai.GeminiKeyStore
 import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.PortalSection
 import com.example.data.preferences.AppThemeMode
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
+import kotlinx.coroutines.launch
 
 @Composable
 fun GuideScreen(
@@ -77,9 +84,22 @@ fun GuideScreen(
     onResetSaveFolder: () -> Unit,
     onResetSessionToken: () -> Unit,
     onResetDefaults: () -> Unit,
+    geminiKeyStore: GeminiKeyStore,
+    aiRepository: AiRepository,
+    aiConnectionMode: AiConnectionMode,
+    aiBackendUrl: String,
+    onSelectAiConnectionMode: (AiConnectionMode) -> Unit,
+    onSaveAiBackendUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var geminiKeyDraft by remember { mutableStateOf("") }
+    var hasGeminiKey by remember { mutableStateOf(geminiKeyStore.hasKey()) }
+    var maskedGeminiKey by remember { mutableStateOf(geminiKeyStore.maskedPreview().orEmpty()) }
+    var aiUrlDraft by remember(aiBackendUrl) { mutableStateOf(aiBackendUrl) }
+    var aiTestBusy by remember { mutableStateOf(false) }
+    var aiStatusNote by remember { mutableStateOf<String?>(null) }
     var customTimerText by remember(syncTokenRefreshSeconds) {
         mutableStateOf(if (syncTokenRefreshSeconds > 0) syncTokenRefreshSeconds.toString() else "")
     }
@@ -414,6 +434,145 @@ fun GuideScreen(
                                 ) {
                                     Text(strings.syncTokenTimerApply)
                                 }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // AI Connection (Direct Gemini API Key or Custom Server URL)
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AI Connection (Gemini API)",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = if (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI) {
+                                            if (hasGeminiKey) "Direct Gemini connected ($maskedGeminiKey)" else "Paste your Gemini API key from Google AI Studio"
+                                        } else {
+                                            aiBackendUrl.ifBlank { "Custom HTTPS companion backend URL" }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AiConnectionMode.values().forEach { mode ->
+                                    FilterChip(
+                                        selected = aiConnectionMode == mode,
+                                        onClick = {
+                                            onSelectAiConnectionMode(mode)
+                                            aiStatusNote = null
+                                        },
+                                        label = { Text(mode.label) }
+                                    )
+                                }
+                            }
+                            if (aiConnectionMode == AiConnectionMode.DIRECT_GEMINI) {
+                                OutlinedTextField(
+                                    value = geminiKeyDraft,
+                                    onValueChange = { geminiKeyDraft = it },
+                                    label = { Text("Gemini API Key") },
+                                    placeholder = { Text(if (hasGeminiKey) "Saved: $maskedGeminiKey" else "AIza...") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        enabled = !aiTestBusy && (geminiKeyDraft.isNotBlank() || hasGeminiKey),
+                                        onClick = {
+                                            if (geminiKeyDraft.isNotBlank()) {
+                                                geminiKeyStore.saveKey(geminiKeyDraft)
+                                                hasGeminiKey = geminiKeyStore.hasKey()
+                                                maskedGeminiKey = geminiKeyStore.maskedPreview().orEmpty()
+                                                geminiKeyDraft = ""
+                                            }
+                                            aiTestBusy = true
+                                            aiStatusNote = "Testing Gemini key..."
+                                            scope.launch {
+                                                val res = aiRepository.fetchStatus()
+                                                aiTestBusy = false
+                                                aiStatusNote = res.fold(
+                                                    onSuccess = { it.note.ifBlank { "Gemini connected." } },
+                                                    onFailure = { it.message ?: "Key check failed." }
+                                                )
+                                            }
+                                        }
+                                    ) {
+                                        Text(if (aiTestBusy) "Testing..." else "Save & Test")
+                                    }
+                                    if (hasGeminiKey) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                geminiKeyStore.clearKey()
+                                                hasGeminiKey = false
+                                                maskedGeminiKey = ""
+                                                geminiKeyDraft = ""
+                                                aiStatusNote = "Gemini API key cleared."
+                                            }
+                                        ) {
+                                            Text("Clear")
+                                        }
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = aiUrlDraft,
+                                    onValueChange = { aiUrlDraft = it },
+                                    label = { Text("Custom HTTPS Server URL") },
+                                    placeholder = { Text("https://your-server.example.com") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    enabled = !aiTestBusy,
+                                    onClick = {
+                                        val cleaned = aiUrlDraft.trim().trimEnd('/')
+                                        if (cleaned.isNotEmpty() && !cleaned.startsWith("https://")) {
+                                            aiStatusNote = "URL must start with https://"
+                                            return@Button
+                                        }
+                                        onSaveAiBackendUrl(cleaned)
+                                        aiTestBusy = true
+                                        aiStatusNote = "Checking server..."
+                                        scope.launch {
+                                            val res = aiRepository.fetchStatus()
+                                            aiTestBusy = false
+                                            aiStatusNote = res.fold(
+                                                onSuccess = { it.note.ifBlank { "Server connected." } },
+                                                onFailure = { it.message ?: "Server unreachable." }
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Text(if (aiTestBusy) "Checking..." else "Save & Test")
+                                }
+                            }
+                            aiStatusNote?.let { note ->
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
 

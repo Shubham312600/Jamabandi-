@@ -62,7 +62,9 @@ data class ParsedActionLink(
     val url: String,
     val isPostBack: Boolean = false,
     val postBackTarget: String = "",
-    val postBackArgument: String = ""
+    val postBackArgument: String = "",
+    val isSubmitInput: Boolean = false,
+    val submitValue: String = ""
 )
 
 data class ParsedResultTable(

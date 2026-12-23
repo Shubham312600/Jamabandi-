@@ -38,6 +38,8 @@ class PreferencesRepository(private val context: Context) {
         val SAVE_FOLDER_URI = stringPreferencesKey("save_folder_uri")
         val SAVE_FOLDER_PATH = stringPreferencesKey("save_folder_path")
         val AI_BACKEND_URL = stringPreferencesKey("ai_backend_url")
+        val AI_CONNECTION_MODE = stringPreferencesKey("ai_connection_mode")
+        val AI_MODEL_ID = stringPreferencesKey("ai_model_id")
     }
 
     val languageFlow: Flow<AppLanguage> = context.jamabandiDataStore.data.map { prefs ->
@@ -76,7 +78,16 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val aiBackendUrlFlow: Flow<String> = context.jamabandiDataStore.data.map { prefs ->
-        prefs[Keys.AI_BACKEND_URL]?.takeIf { it.startsWith("https://") } ?: DEFAULT_AI_BACKEND_URL
+        prefs[Keys.AI_BACKEND_URL]?.takeIf { it.startsWith("https://") } ?: ""
+    }
+
+    val aiConnectionModeFlow: Flow<String> = context.jamabandiDataStore.data.map { prefs ->
+        prefs[Keys.AI_CONNECTION_MODE]?.takeIf { it == "companion_server" || it == "direct_gemini" }
+            ?: "direct_gemini"
+    }
+
+    val aiModelIdFlow: Flow<String> = context.jamabandiDataStore.data.map { prefs ->
+        prefs[Keys.AI_MODEL_ID]?.takeIf { it.isNotBlank() } ?: "gemini-2.5-flash"
     }
 
     suspend fun setLanguage(language: AppLanguage) {
@@ -133,6 +144,19 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setAiConnectionMode(mode: String) {
+        val normalized = if (mode == "companion_server") "companion_server" else "direct_gemini"
+        context.jamabandiDataStore.edit { prefs ->
+            prefs[Keys.AI_CONNECTION_MODE] = normalized
+        }
+    }
+
+    suspend fun setAiModelId(modelId: String) {
+        context.jamabandiDataStore.edit { prefs ->
+            prefs[Keys.AI_MODEL_ID] = modelId.trim().ifBlank { "gemini-2.5-flash" }
+        }
+    }
+
     suspend fun resetToDefaults() {
         context.jamabandiDataStore.edit { prefs ->
             prefs[Keys.LANGUAGE] = AppLanguage.ENGLISH.code
@@ -143,6 +167,8 @@ class PreferencesRepository(private val context: Context) {
             prefs.remove(Keys.SAVE_FOLDER_URI)
             prefs.remove(Keys.SAVE_FOLDER_PATH)
             prefs.remove(Keys.AI_BACKEND_URL)
+            prefs[Keys.AI_CONNECTION_MODE] = "direct_gemini"
+            prefs[Keys.AI_MODEL_ID] = "gemini-2.5-flash"
         }
     }
 }

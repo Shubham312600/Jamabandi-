@@ -64,16 +64,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AiAgentCoordinator
 import com.example.ai.AiAttachmentMeta
 import com.example.ai.AiChatMessage
+import com.example.ai.AiConnectionMode
 import com.example.ai.AiMemoryNote
 import com.example.ai.AiModelOption
 import com.example.ai.AiPersona
 import com.example.ai.AiRepository
 import com.example.ai.AiToolCategory
+import com.example.ai.GeminiKeyStore
 import com.example.ai.JamabandiToolRegistry
 import com.example.ai.NakalCalculator
 import com.example.ai.PendingToolCall
@@ -97,6 +100,13 @@ private enum class AiSubTab(val label: String) {
 @Composable
 fun AiAssistantScreen(
     aiRepository: AiRepository,
+    geminiKeyStore: GeminiKeyStore,
+    connectionMode: AiConnectionMode,
+    backendUrl: String,
+    selectedModelId: String,
+    onSelectConnectionMode: (AiConnectionMode) -> Unit,
+    onSaveBackendUrl: (String) -> Unit,
+    onSelectModel: (AiModelOption) -> Unit,
     languageCode: String,
     currentPageRevision: Long,
     onOpenSmartFetchNakal: () -> Unit,
@@ -108,13 +118,28 @@ fun AiAssistantScreen(
     val scope = rememberCoroutineScope()
     var subTab by remember { mutableStateOf(AiSubTab.CHAT) }
     var selectedPersona by remember { mutableStateOf(AiPersona.LAND_GUIDE) }
-    var selectedModel by remember { mutableStateOf(AiModelOption.HELIUM) }
+    val selectedModel = remember(selectedModelId) { AiModelOption.fromId(selectedModelId) }
     var draft by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
     var uploadConsent by remember { mutableStateOf(false) }
     var memoryEnabled by remember { mutableStateOf(false) }
     var newMemoryText by remember { mutableStateOf("") }
     var toolCategoryFilter by remember { mutableStateOf<AiToolCategory?>(null) }
+
+    // On-device Gemini API key & server setup state
+    var hasSavedKey by remember { mutableStateOf(geminiKeyStore.hasKey()) }
+    var maskedKey by remember { mutableStateOf(geminiKeyStore.maskedPreview().orEmpty()) }
+    var showSetupPanel by remember {
+        mutableStateOf(
+            if (connectionMode == AiConnectionMode.DIRECT_GEMINI) !geminiKeyStore.hasKey()
+            else backendUrl.isBlank()
+        )
+    }
+    var keyDraft by remember { mutableStateOf("") }
+    var urlDraft by remember(backendUrl) { mutableStateOf(backendUrl) }
+    var isTestingKey by remember { mutableStateOf(false) }
+    var setupStatusMessage by remember { mutableStateOf<String?>(null) }
+    var setupIsError by remember { mutableStateOf(false) }
 
     // Offline Nakal share calculator
     var shareAreaInput by remember { mutableStateOf("") }
@@ -318,8 +343,30 @@ fun AiAssistantScreen(
                             fontSize = 16.sp
                         )
                         Text(
-                            text = "Allowlisted tools • Approval-gated • Offline math ready",
-                            color = Color(0xFFB7C7DA),
+                            text = when {
+                                connectionMode == AiConnectionMode.DIRECT_GEMINI && hasSavedKey ->
+                                    "Connected · Direct Gemini ($maskedKey)"
+                                connectionMode == AiConnectionMode.DIRECT_GEMINI ->
+                                    "Not connected · Add your Gemini API key below"
+                                backendUrl.isNotBlank() ->
+                                    "Custom Server Mode"
+                                else ->
+                                    "Not connected · Enter server URL or Gemini key"
+                            },
+                            color = if (
+                                (connectionMode == AiConnectionMode.DIRECT_GEMINI && hasSavedKey) ||
+                                (connectionMode == AiConnectionMode.COMPANION_SERVER && backendUrl.isNotBlank())
+                            ) Color(0xFF7AF0EB) else Color(0xFFFCD34D),
+                            fontSize = 11.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showSetupPanel = !showSetupPanel },
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = if (showSetupPanel) "Hide" else "API Setup",
+                            color = CyanAccent,
                             fontSize = 11.sp
                         )
                     }
@@ -345,6 +392,165 @@ fun AiAssistantScreen(
 
         when (subTab) {
             AiSubTab.CHAT -> {
+                if (showSetupPanel) {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Connect Gemini AI",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "Paste your own Gemini API key from Google AI Studio to connect directly over HTTPS (stored encrypted on this phone only).",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AiConnectionMode.values().forEach { mode ->
+                                    FilterChip(
+                                        selected = connectionMode == mode,
+                                        onClick = {
+                                            onSelectConnectionMode(mode)
+                                            setupStatusMessage = null
+                                        },
+                                        label = { Text(mode.label, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            if (connectionMode == AiConnectionMode.DIRECT_GEMINI) {
+                                OutlinedTextField(
+                                    value = keyDraft,
+                                    onValueChange = { keyDraft = it },
+                                    label = { Text("Gemini API Key (AIza...)") },
+                                    placeholder = {
+                                        Text(if (hasSavedKey) "Saved: $maskedKey (paste to replace)" else "Paste your key here")
+                                    },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        enabled = !isTestingKey && (keyDraft.isNotBlank() || hasSavedKey),
+                                        onClick = {
+                                            if (keyDraft.isNotBlank()) {
+                                                geminiKeyStore.saveKey(keyDraft)
+                                                hasSavedKey = geminiKeyStore.hasKey()
+                                                maskedKey = geminiKeyStore.maskedPreview().orEmpty()
+                                                keyDraft = ""
+                                            }
+                                            isTestingKey = true
+                                            setupStatusMessage = "Testing Gemini connection..."
+                                            setupIsError = false
+                                            scope.launch {
+                                                val res = aiRepository.fetchStatus()
+                                                isTestingKey = false
+                                                res.fold(
+                                                    onSuccess = { info ->
+                                                        setupIsError = !info.available
+                                                        setupStatusMessage = info.note.ifBlank { "Connected to Gemini API." }
+                                                        if (info.available) {
+                                                            onShowMessage("Gemini connected successfully!")
+                                                            showSetupPanel = false
+                                                        }
+                                                    },
+                                                    onFailure = { err ->
+                                                        setupIsError = true
+                                                        setupStatusMessage = err.message ?: "Unable to verify Gemini API key."
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalNavyCard)
+                                    ) {
+                                        Text(if (isTestingKey) "Testing..." else "Save & Test", color = CyanAccent, fontSize = 12.sp)
+                                    }
+                                    if (hasSavedKey) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                geminiKeyStore.clearKey()
+                                                hasSavedKey = false
+                                                maskedKey = ""
+                                                keyDraft = ""
+                                                setupIsError = false
+                                                setupStatusMessage = "API key cleared from this device."
+                                            }
+                                        ) {
+                                            Text("Clear Key", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = urlDraft,
+                                    onValueChange = { urlDraft = it },
+                                    label = { Text("Custom HTTPS Backend URL") },
+                                    placeholder = { Text("https://your-server.example.com") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "Note: AI Studio preview URLs require browser cookies and will not work from mobile apps.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        enabled = !isTestingKey,
+                                        onClick = {
+                                            val cleaned = urlDraft.trim().trimEnd('/')
+                                            if (cleaned.isNotEmpty() && !cleaned.startsWith("https://")) {
+                                                setupIsError = true
+                                                setupStatusMessage = "Server URL must start with https://"
+                                                return@Button
+                                            }
+                                            onSaveBackendUrl(cleaned)
+                                            isTestingKey = true
+                                            setupStatusMessage = "Checking server..."
+                                            setupIsError = false
+                                            scope.launch {
+                                                val res = aiRepository.fetchStatus()
+                                                isTestingKey = false
+                                                res.fold(
+                                                    onSuccess = { info ->
+                                                        setupIsError = !info.available
+                                                        setupStatusMessage = info.note.ifBlank { "Server responded." }
+                                                        if (info.available) showSetupPanel = false
+                                                    },
+                                                    onFailure = { err ->
+                                                        setupIsError = true
+                                                        setupStatusMessage = err.message ?: "Unable to reach server."
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalNavyCard)
+                                    ) {
+                                        Text(if (isTestingKey) "Checking..." else "Save & Test", color = CyanAccent, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            setupStatusMessage?.let { statusMsg ->
+                                Text(
+                                    text = statusMsg,
+                                    fontSize = 11.sp,
+                                    color = if (setupIsError) Color(0xFFDC2626) else Color(0xFF0F766E)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -352,7 +558,7 @@ fun AiAssistantScreen(
                     AiModelOption.values().forEach { modelOpt ->
                         FilterChip(
                             selected = selectedModel == modelOpt,
-                            onClick = { selectedModel = modelOpt },
+                            onClick = { onSelectModel(modelOpt) },
                             label = { Text(modelOpt.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                         )
                     }

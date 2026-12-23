@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -77,7 +78,9 @@ import com.example.ui.components.JamabandiSwipeDrawerOverlay
 import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.RateAppUnavailableDialog
 import com.example.ui.components.drawerActionToPortalSection
+import com.example.ai.AiConnectionMode
 import com.example.ai.AiRepository
+import com.example.ai.GeminiKeyStore
 import com.example.ai.ToolExecutionResult
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.GuideScreen
@@ -110,13 +113,28 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     val syncTokenRefreshSeconds by viewModel.syncTokenRefreshSeconds.collectAsStateWithLifecycle()
     val saveFolderPath by viewModel.saveFolderPath.collectAsStateWithLifecycle()
     val aiBackendUrl by viewModel.aiBackendUrl.collectAsStateWithLifecycle()
+    val aiConnectionModeRaw by viewModel.aiConnectionMode.collectAsStateWithLifecycle()
+    val aiModelId by viewModel.aiModelId.collectAsStateWithLifecycle()
+    val aiConnectionMode = remember(aiConnectionModeRaw) {
+        if (aiConnectionModeRaw == "companion_server") AiConnectionMode.COMPANION_SERVER
+        else AiConnectionMode.DIRECT_GEMINI
+    }
     val syncTokenRemainingSeconds by viewModel.syncTokenRemainingSeconds.collectAsStateWithLifecycle()
     val showTokenRefreshPrompt by viewModel.showTokenRefreshPrompt.collectAsStateWithLifecycle()
     val nativeLookupState by viewModel.nativeLookupState.collectAsStateWithLifecycle()
     val plotPresets by viewModel.plotPresets.collectAsStateWithLifecycle()
 
     val strings = remember(language) { stringsFor(language) }
-    val aiRepository = remember { AiRepository(baseUrlProvider = { aiBackendUrl }) }
+    val geminiKeyStore = remember { GeminiKeyStore(context) }
+    val latestBackendUrl by rememberUpdatedState(aiBackendUrl)
+    val latestConnectionMode by rememberUpdatedState(aiConnectionMode)
+    val aiRepository = remember {
+        AiRepository(
+            baseUrlProvider = { latestBackendUrl },
+            connectionModeProvider = { latestConnectionMode },
+            apiKeyProvider = { geminiKeyStore.getKey() }
+        )
+    }
     var currentRoute by rememberSaveable { mutableStateOf(ROUTE_PORTAL) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var showSavePdfDialog by remember { mutableStateOf(false) }
@@ -220,13 +238,24 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is UiEvent.ShowMessage -> {
+                    val action = when {
+                        event.chooseFolderAction -> strings.saveFolderChooseAction
+                        event.openVaultAction -> "Open"
+                        else -> null
+                    }
                     val result = snackbarHostState.showSnackbar(
                         message = event.message,
-                        actionLabel = if (event.chooseFolderAction) strings.saveFolderChooseAction else null,
-                        duration = if (event.chooseFolderAction) SnackbarDuration.Long else SnackbarDuration.Short
+                        actionLabel = action,
+                        duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short
                     )
-                    if (event.chooseFolderAction && result == SnackbarResult.ActionPerformed) {
-                        launchSaveFolderPicker()
+                    if (result == SnackbarResult.ActionPerformed) {
+                        if (event.chooseFolderAction) {
+                            launchSaveFolderPicker()
+                        } else if (event.openVaultAction) {
+                            viewModel.allRecords.value.firstOrNull()?.let { latest ->
+                                activePdfRecord = latest
+                            }
+                        }
                     }
                 }
                 is UiEvent.OpenSavedRecord -> {
@@ -618,6 +647,19 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         ) {
                             AiAssistantScreen(
                                 aiRepository = aiRepository,
+                                geminiKeyStore = geminiKeyStore,
+                                connectionMode = aiConnectionMode,
+                                backendUrl = aiBackendUrl,
+                                selectedModelId = aiModelId,
+                                onSelectConnectionMode = { mode ->
+                                    viewModel.setAiConnectionMode(mode.id)
+                                },
+                                onSaveBackendUrl = { url ->
+                                    viewModel.setAiBackendUrl(url)
+                                },
+                                onSelectModel = { model ->
+                                    viewModel.setAiModelId(model.id)
+                                },
                                 languageCode = language.code,
                                 currentPageRevision = nativeLookupState.lastLiveSuccessAtMillis ?: 0L,
                                 onOpenSmartFetchNakal = {
@@ -682,6 +724,16 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                 onResetSessionToken = resetTokensEverywhere,
                                 onResetDefaults = {
                                     viewModel.resetSettingsToDefaults(strings.settingsResetDefaultsToast)
+                                },
+                                geminiKeyStore = geminiKeyStore,
+                                aiRepository = aiRepository,
+                                aiConnectionMode = aiConnectionMode,
+                                aiBackendUrl = aiBackendUrl,
+                                onSelectAiConnectionMode = { mode ->
+                                    viewModel.setAiConnectionMode(mode.id)
+                                },
+                                onSaveAiBackendUrl = { url ->
+                                    viewModel.setAiBackendUrl(url)
                                 }
                             )
                         }

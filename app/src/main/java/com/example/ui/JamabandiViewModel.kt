@@ -114,7 +114,13 @@ class JamabandiViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val aiBackendUrl: StateFlow<String> = preferences.aiBackendUrlFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, PreferencesRepository.DEFAULT_AI_BACKEND_URL)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    val aiConnectionMode: StateFlow<String> = preferences.aiConnectionModeFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "direct_gemini")
+
+    val aiModelId: StateFlow<String> = preferences.aiModelIdFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "gemini-2.5-flash")
 
     private var lastFallbackExport: Triple<File, String, String>? = null
 
@@ -284,6 +290,24 @@ class JamabandiViewModel(
         _showTokenRefreshPrompt.value = false
         viewModelScope.launch {
             preferences.setSyncTokenRefreshSeconds(seconds)
+        }
+    }
+
+    fun setAiBackendUrl(url: String) {
+        viewModelScope.launch {
+            preferences.setAiBackendUrl(url)
+        }
+    }
+
+    fun setAiConnectionMode(mode: String) {
+        viewModelScope.launch {
+            preferences.setAiConnectionMode(mode)
+        }
+    }
+
+    fun setAiModelId(modelId: String) {
+        viewModelScope.launch {
+            preferences.setAiModelId(modelId)
         }
     }
 
@@ -844,18 +868,36 @@ class JamabandiViewModel(
         activeLookupJob = viewModelScope.launch {
             _nativeLookupState.update { it.copy(isPostingBack = true, errorMessage = null) }
             try {
+                val submitBtn = if (link.isSubmitInput) {
+                    FormSubmitButton(
+                        name = link.postBackTarget,
+                        value = link.submitValue.ifBlank { link.label },
+                        label = link.label
+                    )
+                } else null
                 val result = AspNetPortalClient.submitPostBack(
                     page = page,
-                    eventTarget = link.postBackTarget,
-                    eventArgument = link.postBackArgument,
+                    eventTarget = if (link.isSubmitInput) "" else link.postBackTarget,
+                    eventArgument = if (link.isSubmitInput) "" else link.postBackArgument,
                     selectValues = current.selectValues,
                     radioValues = current.radioValues,
                     textValues = current.textValues,
-                    submitButton = null,
+                    submitButton = submitBtn,
                     fetchCaptchaImage = true,
                     sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                 )
-                applyPostBackResult(result, previousPage = page)
+                val loadedPage = result.getOrNull()
+                val loadedFullNakal = loadedPage != null && !isIndexOnlyNakalTable(
+                    loadedPage,
+                    buildLookupMetadataHints(loadedPage, current.selectValues)
+                ) && loadedPage.tables.isNotEmpty()
+                applyPostBackResult(
+                    result = result,
+                    previousPage = page,
+                    captchaRefreshedToast = if (loadedFullNakal && link.label.contains("nakal", ignoreCase = true)) {
+                        "Full Nakal loaded! Tap Save Result PDF to view and save."
+                    } else null
+                )
             } catch (ce: CancellationException) {
                 _nativeLookupState.update { it.copy(isPostingBack = false) }
                 throw ce
@@ -1091,14 +1133,21 @@ class JamabandiViewModel(
                     if (detailLink != null) {
                         attempts.add {
                             if (detailLink.isPostBack) {
+                                val detailSubmit = if (detailLink.isSubmitInput) {
+                                    FormSubmitButton(
+                                        name = detailLink.postBackTarget,
+                                        value = detailLink.submitValue.ifBlank { detailLink.label },
+                                        label = detailLink.label
+                                    )
+                                } else null
                                 AspNetPortalClient.submitPostBack(
                                     page = targetPage,
-                                    eventTarget = detailLink.postBackTarget,
-                                    eventArgument = detailLink.postBackArgument,
+                                    eventTarget = if (detailLink.isSubmitInput) "" else detailLink.postBackTarget,
+                                    eventArgument = if (detailLink.isSubmitInput) "" else detailLink.postBackArgument,
                                     selectValues = current.selectValues,
                                     radioValues = current.radioValues,
                                     textValues = current.textValues,
-                                    submitButton = null,
+                                    submitButton = detailSubmit,
                                     fetchCaptchaImage = false,
                                     sourceModuleUrl = sanitizeModuleUrl(current.section, current.targetUrl)
                                 )
@@ -1178,21 +1227,20 @@ class JamabandiViewModel(
                         val recordTitle = report.metadata.village.takeIf { it.isNotBlank() }?.let {
                             "$sectionLabel - $it" + (report.primaryKhewat.takeIf { k -> k.isNotBlank() }?.let { k -> " ($k)" } ?: "")
                         } ?: title
-                        repository.saveRecord(
-                            SavedRecordEntity(
-                                title = recordTitle,
-                                recordType = current.section.recordType.name,
-                                district = report.metadata.district,
-                                tehsil = report.metadata.tehsil,
-                                village = report.metadata.village,
-                                khewatNumber = report.primaryKhewat,
-                                khasraNumber = report.primaryKhasra,
-                                ownerName = report.primaryOwner,
-                                sourceUrl = targetPage.currentUrl,
-                                localFilePath = file.absolutePath,
-                                fileSizeBytes = sizeBytes
-                            )
+                        val savedEntity = SavedRecordEntity(
+                            title = recordTitle,
+                            recordType = current.section.recordType.name,
+                            district = report.metadata.district,
+                            tehsil = report.metadata.tehsil,
+                            village = report.metadata.village,
+                            khewatNumber = report.primaryKhewat,
+                            khasraNumber = report.primaryKhasra,
+                            ownerName = report.primaryOwner,
+                            sourceUrl = targetPage.currentUrl,
+                            localFilePath = file.absolutePath,
+                            fileSizeBytes = sizeBytes
                         )
+                        val insertedId = repository.saveRecord(savedEntity)
                         val publicExport = PortalPdfEngine.exportFileToPublicStorage(
                             context = context,
                             sourceFile = file,
@@ -1228,6 +1276,7 @@ class JamabandiViewModel(
                                 }
                             }
                         )
+                        _events.emit(UiEvent.OpenSavedRecord(savedEntity.copy(id = insertedId)))
                         _events.emit(
                             UiEvent.ShowMessage(
                                 message = toastText,

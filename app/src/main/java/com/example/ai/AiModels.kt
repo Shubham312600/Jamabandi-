@@ -11,9 +11,21 @@ enum class AiPersona(val id: String, val label: String, val subtitle: String) {
     HINGLISH_BILINGUAL("hinglish_bilingual", "Hinglish", "Simple mixed Hindi + English guidance")
 }
 
+enum class AiConnectionMode(val id: String, val label: String) {
+    DIRECT_GEMINI("direct_gemini", "Direct Gemini API"),
+    COMPANION_SERVER("companion_server", "Custom Server URL")
+}
+
 enum class AiModelOption(val id: String, val label: String, val subtitle: String) {
-    HELIUM("gemini-helium", "Gemini Helium", "Balanced reasoning & tool calling"),
-    FLASH_LITE("gemini-3.5-flash-lite", "3.5 Flash Lite", "Fastest lightweight responses")
+    FLASH_25("gemini-2.5-flash", "2.5 Flash", "Best direct Gemini speed & tool calling"),
+    FLASH_LITE_25("gemini-2.5-flash-lite", "2.5 Flash Lite", "Ultra-fast direct Gemini responses"),
+    HELIUM("gemini-helium", "Gemini Helium", "Balanced reasoning (auto-falls back on personal keys)"),
+    FLASH_LITE("gemini-3.5-flash-lite", "3.5 Flash Lite", "Fast lightweight model (auto-falls back on personal keys)");
+
+    companion object {
+        fun fromId(id: String?): AiModelOption =
+            values().firstOrNull { it.id == id } ?: FLASH_25
+    }
 }
 
 enum class ToolRiskTier(val level: Int, val label: String) {

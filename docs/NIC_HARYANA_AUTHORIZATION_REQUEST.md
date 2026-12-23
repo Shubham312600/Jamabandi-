@@ -7,7 +7,7 @@
 - **Application Name:** Jamabandi Haryana (Civic Land Records Companion)
 - **Android Application ID:** `com.aistudio.jamabandiharyana.mvrkpx`
 - **Repository:** `https://github.com/Shubham312600/Jamabandi-`
-- **Current Version:** `v2.0.0` (`versionCode 54`)
+- **Current Version:** `v2.0.1` (`versionCode 55`)
 - **Developer / Contact Name:** `[Full Legal Name / Organization]`
 - **Official Contact Email:** `[developer@example.com]`
 - **Phone Number:** `[+91-XXXXXXXXXX]`

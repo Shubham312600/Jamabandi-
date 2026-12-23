@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (e.g. v2.0.0). Leave empty to use app versionName.'
+        description: 'Release tag (e.g. v2.0.1). Leave empty to use app versionName.'
         required: false
         default: ''
       build_variant:

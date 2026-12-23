@@ -11,11 +11,15 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * HTTPS-only client calling the companion backend AI API endpoints.
- * NEVER embeds GEMINI_API_KEY in the Android APK.
+ * Dual-mode HTTPS AI client for Android:
+ * 1. Direct Gemini API mode (calls generativelanguage.googleapis.com with the user's own API key stored in Android Keystore).
+ * 2. Optional Custom Companion HTTPS Backend mode (calls a public companion server without browser cookie gates).
+ * NEVER embeds any API key in the APK.
  */
 class AiRepository(
     private val baseUrlProvider: () -> String,
+    private val connectionModeProvider: () -> AiConnectionMode = { AiConnectionMode.DIRECT_GEMINI },
+    private val apiKeyProvider: () -> String? = { null },
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(95, TimeUnit.SECONDS)
@@ -23,6 +27,10 @@ class AiRepository(
         .build()
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val geminiApiBase = "https://generativelanguage.googleapis.com/v1beta"
+
+    // Keeps short-lived direct Gemini conversation turns so functionResponse continuation works cleanly.
+    private val pendingDirectTurns = mutableMapOf<String, JSONArray>()
 
     private fun resolveEndpoint(path: String): String? {
         val rawBase = baseUrlProvider().trim().trimEnd('/')
@@ -31,19 +39,79 @@ class AiRepository(
         return "$rawBase$path"
     }
 
+    private fun shouldUseDirectGemini(): Boolean {
+        return connectionModeProvider() == AiConnectionMode.DIRECT_GEMINI
+    }
+
     suspend fun fetchStatus(): Result<AiStatusInfo> = withContext(Dispatchers.IO) {
+        if (shouldUseDirectGemini()) {
+            val apiKey = apiKeyProvider()?.trim().orEmpty()
+            if (apiKey.isBlank()) {
+                return@withContext Result.success(
+                    AiStatusInfo(
+                        available = false,
+                        keyConfigured = false,
+                        authRequired = false,
+                        model = "gemini-2.5-flash",
+                        toolCount = JamabandiToolRegistry.allTools.size,
+                        note = "Enter your Gemini API key above to connect directly to Gemini."
+                    )
+                )
+            }
+            return@withContext runCatching {
+                val req = Request.Builder()
+                    .url("$geminiApiBase/models")
+                    .header("x-goog-api-key", apiKey)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val errMsg = extractGeminiErrorMessage(body, resp.code)
+                        error("Gemini key check failed: $errMsg")
+                    }
+                    val json = JSONObject(body)
+                    val arr = json.optJSONArray("models") ?: JSONArray()
+                    var generateCount = 0
+                    for (i in 0 until arr.length()) {
+                        val m = arr.optJSONObject(i) ?: continue
+                        val methods = m.optJSONArray("supportedGenerationMethods")
+                        val supportsGen = if (methods == null) false else {
+                            (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                        }
+                        if (supportsGen) generateCount++
+                    }
+                    AiStatusInfo(
+                        available = true,
+                        keyConfigured = true,
+                        authRequired = false,
+                        model = "gemini-2.5-flash",
+                        toolCount = DIRECT_TOOLS.size,
+                        note = "Connected directly to Gemini API ($generateCount models available)."
+                    )
+                }
+            }
+        }
+
         val url = resolveEndpoint("/api/ai/status")
-            ?: return@withContext Result.failure(IllegalStateException("Configure an HTTPS companion backend URL to enable server-side AI."))
+            ?: return@withContext Result.failure(
+                IllegalStateException("Enter an HTTPS companion server URL or switch to Direct Gemini API mode.")
+            )
         runCatching {
             val req = Request.Builder().url(url).get().build()
             client.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                val contentType = resp.header("Content-Type").orEmpty()
                 val body = resp.body?.string().orEmpty()
+                if (looksLikeHtmlGate(finalUrl, contentType, body)) {
+                    error("This URL returned a web/sign-in page instead of JSON (AI Studio preview URLs cannot be called from mobile apps). Switch to Direct Gemini API mode and paste your Gemini key.")
+                }
                 val json = JSONObject(body)
                 AiStatusInfo(
                     available = json.optBoolean("available", false),
                     keyConfigured = json.optBoolean("keyConfigured", false),
                     authRequired = json.optBoolean("authRequired", false),
-                    model = json.optString("model", "gemini-helium"),
+                    model = json.optString("model", "gemini-2.5-flash"),
                     toolCount = json.optInt("toolCount", JamabandiToolRegistry.allTools.size),
                     note = json.optString("note", "")
                 )
@@ -58,13 +126,24 @@ class AiRepository(
         appContext: JSONObject,
         attachments: List<AiAttachmentMeta>,
         memoryNotes: List<AiMemoryNote>,
-        model: AiModelOption = AiModelOption.HELIUM
+        model: AiModelOption = AiModelOption.FLASH_25
     ): AiChatReply {
+        if (shouldUseDirectGemini()) {
+            return sendDirectGeminiChat(
+                message = message,
+                persona = persona,
+                history = history,
+                appContext = appContext,
+                attachments = attachments,
+                memoryNotes = memoryNotes,
+                model = model
+            )
+        }
         val url = resolveEndpoint("/api/ai/chat")
             ?: return AiChatReply(
                 ok = false,
                 errorCode = "AI_BACKEND_UNCONFIGURED",
-                errorMessage = "Server AI endpoint is not configured for this build. Use offline Calculators, Glossary, and Smart Fetch directly."
+                errorMessage = "Custom Server URL is blank. Switch to Direct Gemini API mode above and enter your Gemini API key."
             )
         return withContext(Dispatchers.IO) {
             runCatching {
@@ -112,7 +191,10 @@ class AiRepository(
                     .post(payload.toString().toRequestBody(jsonMediaType))
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    parseChatReply(resp.body?.string().orEmpty(), resp.code)
+                    val finalUrl = resp.request.url.toString()
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    val body = resp.body?.string().orEmpty()
+                    parseChatReply(body, resp.code, finalUrl, contentType)
                 }
             }.getOrElse { err ->
                 AiChatReply(
@@ -129,8 +211,17 @@ class AiRepository(
         results: List<ToolExecutionResult>,
         persona: AiPersona,
         appContext: JSONObject,
-        model: AiModelOption = AiModelOption.HELIUM
+        model: AiModelOption = AiModelOption.FLASH_25
     ): AiChatReply {
+        if (shouldUseDirectGemini() && turnStateToken.startsWith("direct_")) {
+            return continueDirectGeminiTurn(
+                turnStateToken = turnStateToken,
+                results = results,
+                persona = persona,
+                appContext = appContext,
+                model = model
+            )
+        }
         val url = resolveEndpoint("/api/ai/continue")
             ?: return AiChatReply(
                 ok = false,
@@ -153,7 +244,10 @@ class AiRepository(
                     .post(payload.toString().toRequestBody(jsonMediaType))
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    parseChatReply(resp.body?.string().orEmpty(), resp.code)
+                    val finalUrl = resp.request.url.toString()
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    val body = resp.body?.string().orEmpty()
+                    parseChatReply(body, resp.code, finalUrl, contentType)
                 }
             }.getOrElse { err ->
                 AiChatReply(
@@ -165,7 +259,354 @@ class AiRepository(
         }
     }
 
-    private fun parseChatReply(body: String, httpCode: Int = 200): AiChatReply {
+    private suspend fun sendDirectGeminiChat(
+        message: String,
+        persona: AiPersona,
+        history: List<AiChatMessage>,
+        appContext: JSONObject,
+        attachments: List<AiAttachmentMeta>,
+        memoryNotes: List<AiMemoryNote>,
+        model: AiModelOption
+    ): AiChatReply = withContext(Dispatchers.IO) {
+        val apiKey = apiKeyProvider()?.trim().orEmpty()
+        if (apiKey.isBlank()) {
+            return@withContext AiChatReply(
+                ok = false,
+                errorCode = "GEMINI_KEY_MISSING",
+                errorMessage = "No Gemini API key saved yet. Paste your key in the Gemini Setup card above (or in Settings) and tap Save & Test."
+            )
+        }
+
+        val contents = JSONArray()
+        // Include recent conversation excluding the message we are about to send (avoid duplicating if caller already appended it).
+        val priorHistory = history.filter { it.errorCode == null }.let { clean ->
+            if (clean.lastOrNull()?.isUser == true && clean.lastOrNull()?.text == message) {
+                clean.dropLast(1)
+            } else clean
+        }
+        priorHistory.takeLast(10).forEach { msg ->
+            contents.put(JSONObject().apply {
+                put("role", if (msg.isUser) "user" else "model")
+                put("parts", JSONArray().put(JSONObject().put("text", msg.text.take(2000))))
+            })
+        }
+
+        val userParts = JSONArray()
+        val promptText = message.trim().ifBlank { "Please inspect and explain the attached document clearly." }
+        userParts.put(JSONObject().put("text", promptText))
+        attachments.take(4).forEach { att ->
+            if (att.base64Data.isNotBlank() && att.mimeType.isNotBlank()) {
+                userParts.put(JSONObject().apply {
+                    put("inlineData", JSONObject().apply {
+                        put("mimeType", att.mimeType)
+                        put("data", att.base64Data)
+                    })
+                })
+            }
+        }
+        contents.put(JSONObject().apply {
+            put("role", "user")
+            put("parts", userParts)
+        })
+
+        executeDirectGeminiWithFallback(
+            apiKey = apiKey,
+            requestedModelId = model.id,
+            contents = contents,
+            systemPrompt = buildSystemInstruction(persona, appContext, memoryNotes)
+        )
+    }
+
+    private suspend fun continueDirectGeminiTurn(
+        turnStateToken: String,
+        results: List<ToolExecutionResult>,
+        persona: AiPersona,
+        appContext: JSONObject,
+        model: AiModelOption
+    ): AiChatReply = withContext(Dispatchers.IO) {
+        val apiKey = apiKeyProvider()?.trim().orEmpty()
+        if (apiKey.isBlank()) {
+            return@withContext AiChatReply(
+                ok = false,
+                errorCode = "GEMINI_KEY_MISSING",
+                errorMessage = "Gemini API key is missing."
+            )
+        }
+        val contents = pendingDirectTurns.remove(turnStateToken)
+            ?: return@withContext AiChatReply(
+                ok = false,
+                errorCode = "TURN_EXPIRED",
+                errorMessage = "Tool conversation expired. Please ask again."
+            )
+        val fnParts = JSONArray()
+        results.forEach { res ->
+            fnParts.put(JSONObject().apply {
+                put("functionResponse", JSONObject().apply {
+                    put("name", res.tool)
+                    put("response", JSONObject().apply {
+                        put("ok", res.ok)
+                        put("summary", res.summary)
+                        if (!res.dataJson.isNullOrBlank()) {
+                            put("data", runCatching { JSONObject(res.dataJson) }.getOrNull() ?: JSONObject.NULL)
+                        }
+                    })
+                })
+            })
+        }
+        contents.put(JSONObject().apply {
+            put("role", "user")
+            put("parts", fnParts)
+        })
+        executeDirectGeminiWithFallback(
+            apiKey = apiKey,
+            requestedModelId = model.id,
+            contents = contents,
+            systemPrompt = buildSystemInstruction(persona, appContext, emptyList())
+        )
+    }
+
+    private fun executeDirectGeminiWithFallback(
+        apiKey: String,
+        requestedModelId: String,
+        contents: JSONArray,
+        systemPrompt: String
+    ): AiChatReply {
+        val candidateModels = linkedSetOf(
+            requestedModelId,
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash"
+        ).toList()
+
+        var lastErrorMsg = "Unable to reach Gemini API."
+        var lastErrorCode = "GEMINI_ERROR"
+
+        for (modelId in candidateModels) {
+            val payload = JSONObject().apply {
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                })
+                put("contents", contents)
+                put("tools", JSONArray().put(JSONObject().put("functionDeclarations", buildDirectFunctionDeclarations())))
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.35)
+                })
+            }
+
+            val req = Request.Builder()
+                .url("$geminiApiBase/models/$modelId:generateContent")
+                .header("x-goog-api-key", apiKey)
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            val outcome = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    Triple(resp.isSuccessful, resp.code, body)
+                }
+            }.getOrElse { err ->
+                lastErrorCode = "NETWORK_ERROR"
+                lastErrorMsg = err.message ?: "Network error contacting Gemini."
+                break
+            }
+
+            val (isSuccessful, httpCode, body) = outcome
+            if (isSuccessful) {
+                return parseDirectGeminiResponse(
+                    body = body,
+                    modelId = modelId,
+                    requestedModelId = requestedModelId,
+                    previousContents = contents
+                )
+            }
+
+            lastErrorCode = "HTTP_$httpCode"
+            lastErrorMsg = extractGeminiErrorMessage(body, httpCode)
+
+            // Retry with fallback model only if the requested model alias isn't available on this API key (HTTP 404).
+            if (httpCode != 404) {
+                break
+            }
+        }
+
+        return AiChatReply(
+            ok = false,
+            errorCode = lastErrorCode,
+            errorMessage = lastErrorMsg
+        )
+    }
+
+    private fun parseDirectGeminiResponse(
+        body: String,
+        modelId: String,
+        requestedModelId: String,
+        previousContents: JSONArray
+    ): AiChatReply {
+        val json = runCatching { JSONObject(body) }.getOrNull()
+            ?: return AiChatReply(
+                ok = false,
+                errorCode = "PARSE_ERROR",
+                errorMessage = "Gemini returned an unreadable response."
+            )
+        val candidates = json.optJSONArray("candidates")
+        val firstCandidate = candidates?.optJSONObject(0)
+        val contentObj = firstCandidate?.optJSONObject("content")
+        val parts = contentObj?.optJSONArray("parts") ?: JSONArray()
+
+        val textParts = mutableListOf<String>()
+        val pendingCalls = mutableListOf<PendingToolCall>()
+
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val text = part.optString("text", "")
+            if (text.isNotBlank()) {
+                textParts.add(text)
+            }
+            val fnCall = part.optJSONObject("functionCall")
+            if (fnCall != null) {
+                val fnName = fnCall.optString("name").trim()
+                if (fnName.isNotBlank()) {
+                    val argsObj = fnCall.optJSONObject("args") ?: JSONObject()
+                    val regDef = JamabandiToolRegistry.find(fnName)
+                    val tier = regDef?.riskTier ?: ToolRiskTier.CONFIRM_ACTION
+                    pendingCalls.add(
+                        PendingToolCall(
+                            callId = "dc_${System.currentTimeMillis()}_$i",
+                            name = fnName,
+                            argumentsJson = argsObj.toString(),
+                            riskTier = tier,
+                            requiresConfirmation = regDef?.requiresConfirmation ?: true,
+                            requiresUserAction = regDef?.requiresUserAction ?: false,
+                            title = regDef?.title ?: fnName
+                        )
+                    )
+                }
+            }
+        }
+
+        var token: String? = null
+        if (pendingCalls.isNotEmpty() && contentObj != null) {
+            if (pendingDirectTurns.size > 20) pendingDirectTurns.clear()
+            val updatedContents = JSONArray(previousContents.toString())
+            updatedContents.put(contentObj)
+            token = "direct_${System.currentTimeMillis()}"
+            pendingDirectTurns[token] = updatedContents
+        }
+
+        val fallbackNote = if (modelId != requestedModelId) {
+            "\n\n(Answered via $modelId because $requestedModelId is not enabled on this API key.)"
+        } else ""
+        val combinedReply = buildString {
+            if (textParts.isNotEmpty()) append(textParts.joinToString("\n\n"))
+            else if (pendingCalls.isNotEmpty()) append("I prepared an action below. Review and tap Approve to run it.")
+            else append("I received an empty response from Gemini. Please rephrase your question.")
+            append(fallbackNote)
+        }
+
+        return AiChatReply(
+            ok = true,
+            model = modelId,
+            reply = combinedReply,
+            pendingToolCalls = pendingCalls,
+            turnStateToken = token
+        )
+    }
+
+    private fun buildSystemInstruction(
+        persona: AiPersona,
+        appContext: JSONObject,
+        memoryNotes: List<AiMemoryNote>
+    ): String {
+        val personaGuide = when (persona) {
+            AiPersona.SIMPLE_CITIZEN ->
+                "Explain every Haryana land record concept in short, plain, everyday language for a citizen with no legal background."
+            AiPersona.LAND_GUIDE ->
+                "Act as a careful Haryana revenue records guide covering Jamabandi Nakal, Khewat, Khatauni, Khasra, Mutation (Intkal), and Girdawari steps."
+            AiPersona.REGISTRY_ASSISTANT ->
+                "Focus on Stamp Duty, registration fee reference slabs, Collector Rate checklists, and document preparation reminders. Always clarify estimates are reference calculations."
+            AiPersona.DOC_EXPLAINER ->
+                "Help read and explain uploaded or selected Nakal/PDF rows accurately while marking unclear text as uncertain for manual review."
+            AiPersona.DEEP_ANALYSIS ->
+                "Give structured, row-by-row comparisons, discrepancies, area-total formulas, and verification checklists with explicit uncertainty warnings."
+            AiPersona.HINGLISH_BILINGUAL ->
+                "Reply naturally in clear Hinglish (mix of simple Hindi and English terms) preserving exact numbers, Khewat/Khasra IDs, and quoted field names."
+        }
+        val lang = appContext.optString("language", "en")
+        val memBlock = if (memoryNotes.isNotEmpty()) {
+            "\nUser notes:\n" + memoryNotes.take(10).joinToString("\n") { "- [${it.category}] ${it.text.take(200)}" }
+        } else ""
+        return """
+You are the Jamabandi Haryana Land Records Assistant inside an independent civic Android app.
+$personaGuide
+Rules:
+- Language preference: $lang (match Hindi/English/Hinglish with the user's message).
+- Official Jamabandi Nakal records always come from jamabandi.nic.in with manual user CAPTCHA entry — never claim to fetch or bypass CAPTCHA automatically.
+- Never fabricate owner names, Khewat/Khasra numbers, or official Collector Rates.
+- When the user asks to navigate or open Jamabandi Nakal Smart Fetch, call the appropriate function tool so the app can prompt approval.
+- Keep answers crisp, structured, and easy to read on a phone screen.$memBlock
+        """.trimIndent()
+    }
+
+    private fun buildDirectFunctionDeclarations(): JSONArray = JSONArray().apply {
+        put(JSONObject().apply {
+            put("name", "navigate_to_screen")
+            put("description", "Navigate the app to portal, lookup (Smart Fetch), ai, or settings.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("screen", JSONObject().apply {
+                        put("type", "STRING")
+                        put("enum", JSONArray(listOf("portal", "lookup", "ai", "settings")))
+                    })
+                })
+                put("required", JSONArray(listOf("screen")))
+            })
+        })
+        put(JSONObject().apply {
+            put("name", "fetch_jamabandi_nakal")
+            put("description", "Open Jamabandi Nakal Smart Fetch screen so the user can select district/tehsil/village and enter CAPTCHA manually.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject())
+            })
+        })
+    }
+
+    private fun extractGeminiErrorMessage(body: String, httpCode: Int): String {
+        val parsed = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrDefault("")
+        if (parsed.isNotBlank()) return "$parsed (HTTP $httpCode)"
+        return when (httpCode) {
+            400 -> "Invalid Gemini API request or key format (HTTP 400)."
+            401, 403 -> "Invalid or restricted Gemini API key. Check your key in Google AI Studio (HTTP $httpCode)."
+            404 -> "Selected Gemini model was not found for this API key (HTTP 404)."
+            429 -> "Gemini API quota/rate limit reached. Wait briefly and retry (HTTP 429)."
+            else -> "Gemini API error (HTTP $httpCode)."
+        }
+    }
+
+    private fun looksLikeHtmlGate(finalUrl: String, contentType: String, body: String): Boolean {
+        val trimmed = body.trimStart().lowercase()
+        return finalUrl.contains("__cookie_check.html", ignoreCase = true) ||
+            contentType.contains("text/html", ignoreCase = true) ||
+            trimmed.startsWith("<!doctype html") ||
+            trimmed.startsWith("<html")
+    }
+
+    private fun parseChatReply(
+        body: String,
+        httpCode: Int = 200,
+        finalUrl: String = "",
+        contentType: String = ""
+    ): AiChatReply {
+        if (looksLikeHtmlGate(finalUrl, contentType, body)) {
+            return AiChatReply(
+                ok = false,
+                errorCode = "HTML_AUTH_GATE",
+                errorMessage = "This server URL returned an HTML sign-in/cookie page instead of JSON (HTTP $httpCode). AI Studio preview links cannot be called from mobile apps — switch to Direct Gemini API mode and paste your Gemini API key."
+            )
+        }
         val json = runCatching { JSONObject(body) }.getOrNull()
             ?: return AiChatReply(
                 ok = false,
@@ -203,10 +644,14 @@ class AiRepository(
         }
         return AiChatReply(
             ok = true,
-            model = json.optString("model", "gemini-helium"),
+            model = json.optString("model", "gemini-2.5-flash"),
             reply = json.optString("reply", ""),
             pendingToolCalls = pendingList,
             turnStateToken = json.optString("turnStateToken").takeIf { it.isNotBlank() }
         )
+    }
+
+    companion object {
+        private val DIRECT_TOOLS = listOf("navigate_to_screen", "fetch_jamabandi_nakal")
     }
 }
