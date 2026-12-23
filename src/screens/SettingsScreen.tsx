@@ -17,6 +17,7 @@ import type { AppLanguage, CaptchaTokenState } from '../shared/types.ts';
 import type { AppTheme } from '../utils/storage.ts';
 import type { User } from 'firebase/auth';
 import type { DriveFileItem } from '../services/googleAuthDrive.ts';
+import type { PickedDriveFile } from '../utils/cloudValidation.ts';
 import { GoogleAccountDriveCard } from '../components/GoogleAccountDriveCard.tsx';
 import { PORTAL_HOME_URL } from '../data/catalog.ts';
 import { clampSyncTokenTimerSeconds } from '../utils/calculator.ts';
@@ -44,14 +45,22 @@ interface SettingsScreenProps {
   isSigningIn: boolean;
   authNotice: string | null;
   driveFiles: DriveFileItem[];
+  pickedDriveFiles: PickedDriveFile[];
   isLoadingDriveFiles: boolean;
   driveError: string | null;
   isUploadingToDrive: boolean;
+  isOpeningPicker: boolean;
+  isSyncingCloud: boolean;
+  cloudSyncStatus: string | null;
+  cloudSyncError: string | null;
   onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
   onRefreshDriveFiles: () => Promise<void>;
   onUploadFileToDrive: (file: File) => Promise<void>;
   onDeleteDriveFile: (fileId: string) => Promise<void>;
+  onOpenGooglePicker: () => Promise<void>;
+  onRemovePickedDriveFile: (linkId: string) => Promise<void>;
+  onSyncCloudNow: () => Promise<void>;
 }
 
 export function SettingsScreen({
@@ -77,14 +86,22 @@ export function SettingsScreen({
   isSigningIn,
   authNotice,
   driveFiles,
+  pickedDriveFiles,
   isLoadingDriveFiles,
   driveError,
   isUploadingToDrive,
+  isOpeningPicker,
+  isSyncingCloud,
+  cloudSyncStatus,
+  cloudSyncError,
   onGoogleSignIn,
   onGoogleSignOut,
   onRefreshDriveFiles,
   onUploadFileToDrive,
   onDeleteDriveFile,
+  onOpenGooglePicker,
+  onRemovePickedDriveFile,
+  onSyncCloudNow,
 }: SettingsScreenProps) {
   const [draftCustomSeconds, setDraftCustomSeconds] = useState<string | null>(null);
   const customSecondsInput =
@@ -192,14 +209,22 @@ export function SettingsScreen({
             isSigningIn={isSigningIn}
             authNotice={authNotice}
             driveFiles={driveFiles}
+            pickedDriveFiles={pickedDriveFiles}
             isLoadingFiles={isLoadingDriveFiles}
             driveError={driveError}
             isUploading={isUploadingToDrive}
+            isOpeningPicker={isOpeningPicker}
+            isSyncingCloud={isSyncingCloud}
+            cloudSyncStatus={cloudSyncStatus}
+            cloudSyncError={cloudSyncError}
             onSignIn={onGoogleSignIn}
             onSignOut={onGoogleSignOut}
             onRefreshFiles={onRefreshDriveFiles}
             onUploadFile={onUploadFileToDrive}
             onDeleteFile={onDeleteDriveFile}
+            onOpenPicker={onOpenGooglePicker}
+            onRemovePickedFile={onRemovePickedDriveFile}
+            onSyncCloudNow={onSyncCloudNow}
           />
           <section className="divide-y divide-[var(--color-outline-variant)] rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)]">
           {/* Language */}

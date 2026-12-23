@@ -2,9 +2,11 @@ import { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  Cloud,
   ExternalLink,
   FileText,
   FolderOpen,
+  FolderSearch,
   HardDrive,
   LogOut,
   RefreshCw,
@@ -12,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { AppLanguage } from '../shared/types.ts';
+import type { PickedDriveFile } from '../utils/cloudValidation.ts';
 import {
   DRIVE_FOLDER_NAME,
   formatDriveBytes,
@@ -25,14 +28,22 @@ interface GoogleAccountDriveCardProps {
   isSigningIn: boolean;
   authNotice: string | null;
   driveFiles: DriveFileItem[];
+  pickedDriveFiles: PickedDriveFile[];
   isLoadingFiles: boolean;
   driveError: string | null;
   isUploading: boolean;
+  isOpeningPicker: boolean;
+  isSyncingCloud: boolean;
+  cloudSyncStatus: string | null;
+  cloudSyncError: string | null;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onRefreshFiles: () => Promise<void>;
   onUploadFile: (file: File) => Promise<void>;
   onDeleteFile: (fileId: string) => Promise<void>;
+  onOpenPicker: () => Promise<void>;
+  onRemovePickedFile: (linkId: string) => Promise<void>;
+  onSyncCloudNow: () => Promise<void>;
 }
 
 function GoogleSignInButton({
@@ -89,18 +100,27 @@ export function GoogleAccountDriveCard({
   isSigningIn,
   authNotice,
   driveFiles,
+  pickedDriveFiles,
   isLoadingFiles,
   driveError,
   isUploading,
+  isOpeningPicker,
+  isSyncingCloud,
+  cloudSyncStatus,
+  cloudSyncError,
   onSignIn,
   onSignOut,
   onRefreshFiles,
   onUploadFile,
   onDeleteFile,
+  onOpenPicker,
+  onRemovePickedFile,
+  onSyncCloudNow,
 }: GoogleAccountDriveCardProps) {
   const isHi = language === 'hi';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DriveFileItem | null>(null);
+  const [confirmRemovePicked, setConfirmRemovePicked] = useState<PickedDriveFile | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const handleConfirmDelete = async () => {
@@ -114,9 +134,21 @@ export function GoogleAccountDriveCard({
     }
   };
 
+  const handleConfirmRemovePicked = async () => {
+    if (!confirmRemovePicked) return;
+    setIsDeleting(true);
+    try {
+      await onRemovePickedFile(confirmRemovePicked.id);
+      setConfirmRemovePicked(null);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <section
       id="account-drive"
+      data-testid="google-drive-card"
       className="rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -126,12 +158,14 @@ export function GoogleAccountDriveCard({
           </span>
           <div>
             <h2 className="font-display text-base font-semibold text-[var(--color-on-surface)]">
-              {isHi ? 'Google ईमेल खाता और ड्राइव बैकअप' : 'Google Account & Drive Backup'}
+              {isHi
+                ? 'Google खाता, क्लाउड सिंक और ड्राइव पिकर'
+                : 'Google Account, Cloud Sync & Drive Picker'}
             </h2>
             <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
               {isHi
-                ? `अपने ईमेल से साइन इन करें और जमाबंदी नकल PDF को सीधे Google Drive के "${DRIVE_FOLDER_NAME}" फ़ोल्डर में सहेजें।`
-                : `Sign in with your Google email ID to back up and browse your saved Jamabandi Nakal PDFs inside Google Drive ("${DRIVE_FOLDER_NAME}").`}
+                ? `अपने Google खाते से साइन इन करें ताकि जमाबंदी रिकॉर्ड मेटाडेटा Firebase में सिंक हो, PDF फ़ाइलें Google Drive के "${DRIVE_FOLDER_NAME}" फ़ोल्डर में सहेजी जाएं और Google Picker से मौजूदा फ़ाइलें चुनी जा सकें।`
+                : `Sign in with Google to sync saved land record metadata with Firebase, back up PDFs to "${DRIVE_FOLDER_NAME}" in Google Drive, and select existing files with Google Picker.`}
             </p>
           </div>
         </div>
@@ -143,8 +177,8 @@ export function GoogleAccountDriveCard({
         <div className="mt-4 rounded-lg border border-[var(--color-outline-variant)] bg-[var(--color-background)] p-4">
           <p className="mb-3 text-xs text-[var(--color-on-surface-variant)]">
             {isHi
-              ? 'यह ऐप केवल आपके द्वारा बनाई/अपलोड की गई PDF फ़ाइलों तक सीमित अनुमति मांगता है। साइन आउट करते ही टोकन मेमोरी से साफ़ हो जाता है।'
-              : 'Connecting requests access only to files created by this app inside your Google Drive. Tokens stay in memory only and clear immediately when you sign out.'}
+              ? 'साइन इन करने पर Google Drive फ़ाइलों, Google Picker चयन और आपके व्यक्तिगत Firebase क्लाउड सिंक की सुविधा मिलती है। टोकन केवल मेमोरी में रहता है और साइन आउट करते ही हट जाता है।'
+              : 'Signing in unlocks Google Drive backups, the Google Picker file selector, and your private Firebase cloud sync. Tokens stay in memory only and clear immediately when you sign out.'}
           </p>
           <GoogleSignInButton
             label={
@@ -187,20 +221,57 @@ export function GoogleAccountDriveCard({
                 <p className="truncate text-sm font-semibold text-[var(--color-on-surface)]">
                   {user.displayName || (isHi ? 'Google उपयोगकर्ता' : 'Google Account')}
                 </p>
-                <p className="truncate text-xs text-[var(--color-on-surface-variant)]" data-testid="signed-in-email">
+                <p
+                  className="truncate text-xs text-[var(--color-on-surface-variant)]"
+                  data-testid="signed-in-email"
+                >
                   {user.email}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 text-xs font-semibold text-[var(--color-on-surface)] hover:border-red-400 hover:text-red-600"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              {isHi ? 'साइन आउट' : 'Sign Out'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="firebase-sync-now-btn"
+                disabled={isSyncingCloud}
+                onClick={() => void onSyncCloudNow()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 text-xs font-semibold text-[var(--color-on-surface)] hover:border-[var(--color-primary)] disabled:opacity-60"
+              >
+                <Cloud
+                  className={`h-3.5 w-3.5 text-[var(--color-primary)] ${isSyncingCloud ? 'animate-pulse' : ''}`}
+                  aria-hidden="true"
+                />
+                {isSyncingCloud
+                  ? isHi
+                    ? 'सिंक हो रहा है...'
+                    : 'Syncing...'
+                  : isHi
+                    ? 'क्लाउड सिंक'
+                    : 'Sync Cloud'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 text-xs font-semibold text-[var(--color-on-surface)] hover:border-red-400 hover:text-red-600"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                {isHi ? 'साइन आउट' : 'Sign Out'}
+              </button>
+            </div>
           </div>
+
+          {(cloudSyncStatus || cloudSyncError) && (
+            <div
+              className={`rounded-lg border px-3 py-2 text-xs ${
+                cloudSyncError
+                  ? 'border-red-400/50 bg-red-500/10 text-red-700 dark:text-red-300'
+                  : 'border-[var(--color-outline-variant)] bg-[var(--color-background)] text-[var(--color-on-surface-variant)]'
+              }`}
+              data-testid="cloud-sync-feedback"
+            >
+              {cloudSyncError || cloudSyncStatus}
+            </div>
+          )}
 
           {/* Drive Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -220,6 +291,22 @@ export function GoogleAccountDriveCard({
                   if (file) void onUploadFile(file);
                 }}
               />
+              <button
+                type="button"
+                data-testid="google-picker-btn"
+                disabled={isOpeningPicker}
+                onClick={() => void onOpenPicker()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-primary)] bg-[var(--color-surface)] px-3 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary-container)] disabled:opacity-60"
+              >
+                <FolderSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                {isOpeningPicker
+                  ? isHi
+                    ? 'खुल रहा है...'
+                    : 'Opening Picker...'
+                  : isHi
+                    ? 'Drive से चुनें'
+                    : 'Pick from Drive'}
+              </button>
               <button
                 type="button"
                 disabled={isUploading}
@@ -266,6 +353,60 @@ export function GoogleAccountDriveCard({
             </div>
           )}
 
+          {/* Picked Files from Google Picker (stored in Firestore) */}
+          {pickedDriveFiles.length > 0 && (
+            <div className="space-y-2" data-testid="picked-drive-files-list">
+              <h3 className="text-xs font-semibold text-[var(--color-on-surface)]">
+                {isHi ? 'Google Picker से चुनी गई फ़ाइलें' : 'Selected via Google Picker'}
+              </h3>
+              <div className="divide-y divide-[var(--color-outline-variant)] rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)]">
+                {pickedDriveFiles.map((file) => (
+                  <div
+                    key={file.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <FolderSearch
+                        className="h-4 w-4 shrink-0 text-[var(--color-secondary)]"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[var(--color-on-surface)]">
+                          {file.name}
+                        </p>
+                        <p className="text-[11px] text-[var(--color-on-surface-variant)]">
+                          {formatDriveBytes(file.sizeBytes ?? null)} ·{' '}
+                          {new Date(file.pickedAtMillis).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {file.url && (
+                        <a
+                          href={file.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-outline)] bg-[var(--color-surface)] px-2 text-[11px] font-semibold text-[var(--color-on-surface)] hover:border-[var(--color-primary)]"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          {isHi ? 'खोलें' : 'Open'}
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemovePicked(file)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-outline)] bg-[var(--color-surface)] px-2 text-[11px] font-semibold text-red-600 hover:border-red-400"
+                        aria-label={`Remove linked file ${file.name}`}
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Real Drive File List */}
           {isLoadingFiles ? (
             <div className="space-y-2">
@@ -275,8 +416,8 @@ export function GoogleAccountDriveCard({
           ) : driveFiles.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--color-outline)] bg-[var(--color-background)] px-4 py-6 text-center text-xs text-[var(--color-on-surface-variant)]">
               {isHi
-                ? `"${DRIVE_FOLDER_NAME}" फ़ोल्डर में अभी कोई फ़ाइल सहेजी नहीं गई है। Smart Fetch या PDF अपलोड से शुरुआत करें।`
-                : `No files saved in "${DRIVE_FOLDER_NAME}" yet. Use Upload PDF to Drive or Save to Drive from Smart Fetch results.`}
+                ? `"${DRIVE_FOLDER_NAME}" फ़ोल्डर में अभी कोई फ़ाइल सहेजी नहीं गई है। Smart Fetch, PDF अपलोड या Google Picker से शुरुआत करें।`
+                : `No files saved in "${DRIVE_FOLDER_NAME}" yet. Use Upload PDF to Drive, Pick from Drive, or Save to Drive from Smart Fetch results.`}
             </div>
           ) : (
             <div className="divide-y divide-[var(--color-outline-variant)] rounded-lg border border-[var(--color-outline)] bg-[var(--color-background)]">
@@ -286,12 +427,19 @@ export function GoogleAccountDriveCard({
                   className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <FileText className="h-4 w-4 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+                    <FileText
+                      className="h-4 w-4 shrink-0 text-[var(--color-primary)]"
+                      aria-hidden="true"
+                    />
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-[var(--color-on-surface)]">{file.name}</p>
+                      <p className="truncate font-semibold text-[var(--color-on-surface)]">
+                        {file.name}
+                      </p>
                       <p className="text-[11px] text-[var(--color-on-surface-variant)]">
                         {formatDriveBytes(file.sizeBytes)}
-                        {file.modifiedTime ? ` · ${new Date(file.modifiedTime).toLocaleDateString()}` : ''}
+                        {file.modifiedTime
+                          ? ` · ${new Date(file.modifiedTime).toLocaleDateString()}`
+                          : ''}
                       </p>
                     </div>
                   </div>
@@ -361,6 +509,50 @@ export function GoogleAccountDriveCard({
                   : isHi
                     ? 'हटाएं'
                     : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mandatory Confirmation Modal before Removing Picked File Link from Cloud */}
+      {confirmRemovePicked && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[var(--color-outline)] bg-[var(--color-surface)] p-5 shadow-xl">
+            <h3 className="font-display text-base font-semibold text-[var(--color-on-surface)]">
+              {isHi ? 'लिंक की गई फ़ाइल हटाएं?' : 'Remove linked Drive file?'}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--color-on-surface-variant)]">
+              {isHi
+                ? `"${confirmRemovePicked.name}" का लिंक इस ऐप से हटाया जाएगा (मूल फ़ाइल Google Drive में सुरक्षित रहेगी)।`
+                : `This removes "${confirmRemovePicked.name}" from your saved Picker list in this app. Your original file in Google Drive will not be deleted.`}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setConfirmRemovePicked(null)}
+                className="h-8 rounded-lg border border-[var(--color-outline)] px-3 text-xs font-semibold text-[var(--color-on-surface)]"
+              >
+                {isHi ? 'रद्द करें' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => void handleConfirmRemovePicked()}
+                className="h-8 rounded-lg bg-red-600 px-3 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {isDeleting
+                  ? isHi
+                    ? 'हटाया जा रहा है...'
+                    : 'Removing...'
+                  : isHi
+                    ? 'हटाएं'
+                    : 'Remove'}
               </button>
             </div>
           </div>

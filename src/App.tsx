@@ -21,6 +21,18 @@ import {
   uploadFileToJamabandiDrive,
   type DriveFileItem,
 } from './services/googleAuthDrive.ts';
+import {
+  deleteCloudPickedDriveFile,
+  isQuotaExceededError,
+  listCloudPickedDriveFiles,
+  listCloudRecords,
+  loadCloudPreferences,
+  saveCloudPickedDriveFile,
+  saveCloudPreferences,
+  saveCloudRecordMeta,
+} from './services/firebase.ts';
+import { openGoogleDrivePicker } from './services/googlePicker.ts';
+import { mergeCloudAndLocalRecords, type PickedDriveFile } from './utils/cloudValidation.ts';
 import { isErrorPageUrl, PORTAL_HOME_URL, resolvePortalUrl } from './data/catalog.ts';
 import { stringsFor } from './i18n/strings.ts';
 import type {
@@ -140,10 +152,15 @@ export function App() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([]);
+  const [pickedDriveFiles, setPickedDriveFiles] = useState<PickedDriveFile[]>([]);
   const [isLoadingDriveFiles, setIsLoadingDriveFiles] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
   const [isUploadingToDrive, setIsUploadingToDrive] = useState(false);
   const [isSavingToDrive, setIsSavingToDrive] = useState(false);
+  const [isOpeningPicker, setIsOpeningPicker] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [notifications, setNotifications] = useState<WebNotificationItem[]>([]);
@@ -1261,6 +1278,73 @@ export function App() {
     }
   }, []);
 
+  const prefsRef = useRef(prefs);
+  const vaultRecordsRef = useRef(vaultRecords);
+  useEffect(() => {
+    prefsRef.current = prefs;
+  }, [prefs]);
+  useEffect(() => {
+    vaultRecordsRef.current = vaultRecords;
+  }, [vaultRecords]);
+
+  const syncWithCloud = useCallback(
+    async (userId: string, pushLocal = true) => {
+      setIsSyncingCloud(true);
+      setCloudSyncError(null);
+      try {
+        const currentPrefs = prefsRef.current;
+        const currentRecords = vaultRecordsRef.current;
+        const [cloudPrefs, cloudRecords, cloudPicked] = await Promise.all([
+          loadCloudPreferences(userId),
+          listCloudRecords(userId),
+          listCloudPickedDriveFiles(userId),
+        ]);
+
+        if (cloudPrefs) {
+          setPrefs((prev) => {
+            const next = { ...prev, ...cloudPrefs };
+            savePreferences(next);
+            return next;
+          });
+        } else if (pushLocal) {
+          await saveCloudPreferences(userId, currentPrefs);
+        }
+
+        const mergedRecords = mergeCloudAndLocalRecords(currentRecords, cloudRecords);
+        setVaultRecords(mergedRecords);
+        saveVaultRecords(mergedRecords);
+        setPickedDriveFiles(cloudPicked);
+
+        if (pushLocal) {
+          const cloudIds = new Set(cloudRecords.map((r) => r.id));
+          const toPush = currentRecords.filter((r) => !cloudIds.has(r.id)).slice(0, 20);
+          for (const rec of toPush) {
+            await saveCloudRecordMeta(userId, rec);
+          }
+          await saveCloudPreferences(userId, currentPrefs);
+        }
+
+        const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        setCloudSyncStatus(
+          `Synced ${mergedRecords.length} record(s) and ${cloudPicked.length} Picker link(s) at ${timeLabel}.`,
+        );
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          setCloudSyncError(
+            'Firestore daily quota exceeded. Quota resets at midnight Pacific time; offline Vault remains available.',
+          );
+        } else {
+          setCloudSyncError(
+            err instanceof Error ? 'Cloud sync could not complete right now. Please try again.' : 'Cloud sync error.',
+          );
+        }
+      } finally {
+        setIsSyncingCloud(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
       (user, accessToken) => {
@@ -1268,26 +1352,31 @@ export function App() {
         setIsCheckingAuth(false);
         setAuthNotice(null);
         void refreshDriveFiles(accessToken);
+        void syncWithCloud(user.uid, false);
       },
       () => {
         setAuthUser(null);
         setDriveFiles([]);
+        setPickedDriveFiles([]);
         setDriveError(null);
+        setCloudSyncStatus(null);
+        setCloudSyncError(null);
         setIsCheckingAuth(false);
       },
     );
     return unsubscribe;
-  }, [refreshDriveFiles]);
+  }, [refreshDriveFiles, syncWithCloud]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setIsSigningIn(true);
     setAuthNotice(null);
     setDriveError(null);
+    setCloudSyncError(null);
     try {
       const { user, accessToken } = await signInWithGoogleForDrive();
       setAuthUser(user);
       showToast(`Signed in as ${user.email ?? 'Google account'}`);
-      await refreshDriveFiles(accessToken);
+      await Promise.all([refreshDriveFiles(accessToken), syncWithCloud(user.uid, true)]);
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user') {
@@ -1300,14 +1389,17 @@ export function App() {
     } finally {
       setIsSigningIn(false);
     }
-  }, [refreshDriveFiles, showToast]);
+  }, [refreshDriveFiles, showToast, syncWithCloud]);
 
   const handleGoogleSignOut = useCallback(async () => {
     try {
       await signOutGoogleAccount();
       setAuthUser(null);
       setDriveFiles([]);
+      setPickedDriveFiles([]);
       setDriveError(null);
+      setCloudSyncStatus(null);
+      setCloudSyncError(null);
       setAuthNotice(null);
       showToast('Signed out of Google account');
     } catch (err) {
@@ -1376,6 +1468,76 @@ export function App() {
     },
     [showToast],
   );
+
+  const handleOpenGooglePicker = useCallback(async () => {
+    const token = getInMemoryDriveToken();
+    if (!authUser || !token) {
+      setAuthNotice('Please sign in with Google to open Google Picker.');
+      return;
+    }
+    setIsOpeningPicker(true);
+    setDriveError(null);
+    try {
+      await openGoogleDrivePicker({
+        accessToken: token,
+        title:
+          prefs.language === 'hi'
+            ? 'Google Drive से जमाबंदी फ़ाइल चुनें'
+            : 'Select Jamabandi file from Google Drive',
+        onPicked: (files) => {
+          void (async () => {
+            try {
+              const saved: PickedDriveFile[] = [];
+              for (const file of files) {
+                const stored = await saveCloudPickedDriveFile(authUser.uid, file);
+                saved.push(stored);
+              }
+              setPickedDriveFiles((prev) => {
+                const existingIds = new Set(saved.map((s) => s.id));
+                return [...saved, ...prev.filter((p) => !existingIds.has(p.id))];
+              });
+              showToast(`Selected ${saved.length} file(s) from Google Drive`);
+            } catch (err) {
+              if (isQuotaExceededError(err)) {
+                setCloudSyncError('Firestore daily quota exceeded. Unable to save picked file reference.');
+              } else {
+                setDriveError('Selected file could not be saved to your cloud list.');
+              }
+            }
+          })();
+        },
+      });
+    } catch (err) {
+      setDriveError(err instanceof Error ? err.message : 'Unable to open Google Picker.');
+    } finally {
+      setIsOpeningPicker(false);
+    }
+  }, [authUser, prefs.language, showToast]);
+
+  const handleRemovePickedDriveFile = useCallback(
+    async (linkId: string) => {
+      if (!authUser) return;
+      try {
+        await deleteCloudPickedDriveFile(authUser.uid, linkId);
+        setPickedDriveFiles((prev) => prev.filter((f) => f.id !== linkId));
+        showToast('Removed linked file from your Picker list');
+      } catch (err) {
+        setCloudSyncError(
+          err instanceof Error ? 'Unable to remove linked file right now.' : 'Remove failed.',
+        );
+      }
+    },
+    [authUser, showToast],
+  );
+
+  const handleSyncCloudNow = useCallback(async () => {
+    if (!authUser) {
+      setAuthNotice('Sign in with Google to sync with Firebase.');
+      return;
+    }
+    await syncWithCloud(authUser.uid, true);
+    showToast('Cloud sync completed');
+  }, [authUser, showToast, syncWithCloud]);
 
   const handleSaveLookupPdfToDrive = useCallback(async () => {
     if (!lookupPage || lookupPage.tables.length === 0) {
@@ -1668,14 +1830,22 @@ export function App() {
             isSigningIn={isSigningIn}
             authNotice={authNotice}
             driveFiles={driveFiles}
+            pickedDriveFiles={pickedDriveFiles}
             isLoadingDriveFiles={isLoadingDriveFiles}
             driveError={driveError}
             isUploadingToDrive={isUploadingToDrive}
+            isOpeningPicker={isOpeningPicker}
+            isSyncingCloud={isSyncingCloud}
+            cloudSyncStatus={cloudSyncStatus}
+            cloudSyncError={cloudSyncError}
             onGoogleSignIn={handleGoogleSignIn}
             onGoogleSignOut={handleGoogleSignOut}
             onRefreshDriveFiles={handleRefreshDriveFiles}
             onUploadFileToDrive={handleUploadFileToDrive}
             onDeleteDriveFile={handleDeleteDriveFile}
+            onOpenGooglePicker={handleOpenGooglePicker}
+            onRemovePickedDriveFile={handleRemovePickedDriveFile}
+            onSyncCloudNow={handleSyncCloudNow}
           />
         )}
       </main>

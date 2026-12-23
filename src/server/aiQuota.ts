@@ -70,8 +70,11 @@ export class AiQuotaGuard {
   private globalDay = '';
   private globalCount = 0;
   private activeConcurrent = 0;
+  private readonly getConfig: () => AiQuotaConfig;
 
-  constructor(private readonly getConfig: () => AiQuotaConfig = getAiQuotaConfigFromEnv) {}
+  constructor(getConfig: () => AiQuotaConfig = getAiQuotaConfigFromEnv) {
+    this.getConfig = getConfig;
+  }
 
   getLimitsSnapshot(): Omit<AiQuotaConfig, 'maxBuckets'> {
     const cfg = this.getConfig();

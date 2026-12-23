@@ -1,0 +1,323 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Synced app display and portal resilience preferences for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "hi"],
+          "maxLength": 8
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "maxLength": 8
+        },
+        "desktopViewport": {
+          "type": "boolean"
+        },
+        "webPortalEnabled": {
+          "type": "boolean"
+        },
+        "syncTokenTimerSeconds": {
+          "type": "number"
+        },
+        "autoFallbackSnapshot": {
+          "type": "boolean"
+        },
+        "autoQueueOnTraffic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "language",
+        "theme",
+        "desktopViewport",
+        "webPortalEnabled",
+        "syncTokenTimerSeconds",
+        "autoFallbackSnapshot",
+        "autoQueueOnTraffic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedRecordMeta": {
+      "title": "SavedRecordMeta",
+      "description": "Compact metadata for a user's saved Jamabandi land record (no base64 PDF blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "recordType": {
+          "type": "string",
+          "enum": ["NAKAL", "MUTATION", "MAP", "DEED", "OTHER"],
+          "maxLength": 16
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "tehsil": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "village": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "khewatNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "khasraNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "fileSizeBytes": {
+          "type": "number"
+        },
+        "savedAtMillis": {
+          "type": "number"
+        },
+        "folder": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isFavorite": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "tags": {
+          "type": "array"
+        },
+        "trashedAtMillis": {
+          "type": "number"
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "recordType",
+        "district",
+        "tehsil",
+        "village",
+        "khewatNumber",
+        "khasraNumber",
+        "ownerName",
+        "sourceUrl",
+        "fileSizeBytes",
+        "savedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlotPreset": {
+      "title": "PlotPreset",
+      "description": "Saved quick-lookup plot preset for Haryana Jamabandi forms.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "tehsil": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "village": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "khewatNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "khasraNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAtMillis": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "label",
+        "district",
+        "tehsil",
+        "village",
+        "khewatNumber",
+        "khasraNumber",
+        "ownerName",
+        "createdAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PickedDriveFile": {
+      "title": "PickedDriveFile",
+      "description": "Metadata reference for a Google Drive file selected via Google Picker.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "pickedAtMillis": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "mimeType",
+        "url",
+        "pickedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user synced app preferences (prefId is 'settings')."
+    },
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/SavedRecordMeta" },
+      "description": "Per-user saved Jamabandi record metadata."
+    },
+    "/users/{userId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/PlotPreset" },
+      "description": "Per-user quick-lookup plot presets."
+    },
+    "/users/{userId}/driveLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/PickedDriveFile" },
+      "description": "Per-user references to files selected via Google Picker."
+    }
+  }
+}

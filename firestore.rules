@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || data[key] == null || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isValidTags(data) {
+      return !('tags' in data) || data.tags == null || (
+        data.tags is list &&
+        data.tags.size() <= 10 &&
+        (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+      );
+    }
+
+    function isValidHttpUrlOrEmpty(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https://.*'));
+    }
+
+    // Validation Blueprints (verbatim synced with firebase-blueprint.json)
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'language', 'theme', 'desktopViewport', 'webPortalEnabled',
+          'syncTokenTimerSeconds', 'autoFallbackSnapshot', 'autoQueueOnTraffic',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'language', 'theme', 'desktopViewport', 'webPortalEnabled',
+          'syncTokenTimerSeconds', 'autoFallbackSnapshot', 'autoQueueOnTraffic',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.language is string && data.language in ['en', 'hi'] &&
+        data.theme is string && data.theme in ['light', 'dark'] &&
+        data.desktopViewport is bool &&
+        data.webPortalEnabled is bool &&
+        data.syncTokenTimerSeconds is number && data.syncTokenTimerSeconds >= 0 && data.syncTokenTimerSeconds <= 3600 &&
+        data.autoFallbackSnapshot is bool &&
+        data.autoQueueOnTraffic is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedRecordMeta(data, userId, recordId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'recordType', 'district', 'tehsil',
+          'village', 'khewatNumber', 'khasraNumber', 'ownerName', 'sourceUrl',
+          'fileSizeBytes', 'savedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'recordType', 'district', 'tehsil',
+          'village', 'khewatNumber', 'khasraNumber', 'ownerName', 'sourceUrl',
+          'fileSizeBytes', 'savedAtMillis', 'folder', 'isFavorite', 'notes',
+          'tags', 'trashedAtMillis', 'driveFileId', 'driveWebViewLink',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == recordId &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.recordType is string && data.recordType in ['NAKAL', 'MUTATION', 'MAP', 'DEED', 'OTHER'] &&
+        data.district is string && data.district.size() <= 100 &&
+        data.tehsil is string && data.tehsil.size() <= 100 &&
+        data.village is string && data.village.size() <= 120 &&
+        data.khewatNumber is string && data.khewatNumber.size() <= 64 &&
+        data.khasraNumber is string && data.khasraNumber.size() <= 64 &&
+        data.ownerName is string && data.ownerName.size() <= 200 &&
+        isValidHttpUrlOrEmpty(data.sourceUrl, 500) &&
+        data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 100000000 &&
+        data.savedAtMillis is number && data.savedAtMillis >= 0 &&
+        isValidOptionalString(data, 'folder', 80) &&
+        (!('isFavorite' in data) || data.isFavorite == null || data.isFavorite is bool) &&
+        isValidOptionalString(data, 'notes', 1000) &&
+        isValidTags(data) &&
+        isValidOptionalNumber(data, 'trashedAtMillis', 0, 9999999999999) &&
+        isValidOptionalString(data, 'driveFileId', 128) &&
+        (!('driveWebViewLink' in data) || data.driveWebViewLink == null || isValidHttpUrlOrEmpty(data.driveWebViewLink, 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlotPreset(data, userId, presetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'label', 'district', 'tehsil', 'village',
+          'khewatNumber', 'khasraNumber', 'ownerName', 'createdAtMillis',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'label', 'district', 'tehsil', 'village',
+          'khewatNumber', 'khasraNumber', 'ownerName', 'createdAtMillis',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == presetId &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.district is string && data.district.size() <= 100 &&
+        data.tehsil is string && data.tehsil.size() <= 100 &&
+        data.village is string && data.village.size() <= 120 &&
+        data.khewatNumber is string && data.khewatNumber.size() <= 64 &&
+        data.khasraNumber is string && data.khasraNumber.size() <= 64 &&
+        data.ownerName is string && data.ownerName.size() <= 200 &&
+        data.createdAtMillis is number && data.createdAtMillis >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPickedDriveFile(data, userId, linkId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'mimeType', 'url', 'pickedAtMillis',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'mimeType', 'url', 'sizeBytes',
+          'pickedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == linkId &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 255 &&
+        data.mimeType is string && data.mimeType.size() <= 150 &&
+        isValidHttpUrlOrEmpty(data.url, 600) &&
+        isValidOptionalNumber(data, 'sizeBytes', 0, 10000000000) &&
+        data.pickedAtMillis is number && data.pickedAtMillis >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Per-user preferences
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'settings';
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'settings' &&
+        isValidUserPreferences(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'settings' &&
+        isValidUserPreferences(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'language', 'theme', 'desktopViewport', 'webPortalEnabled',
+          'syncTokenTimerSeconds', 'autoFallbackSnapshot', 'autoQueueOnTraffic',
+          'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'settings';
+    }
+
+    // Per-user saved Jamabandi record metadata
+    match /users/{userId}/records/{recordId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(recordId);
+      allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(recordId) &&
+        isValidSavedRecordMeta(incoming(), userId, recordId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(recordId) &&
+        isValidSavedRecordMeta(incoming(), userId, recordId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'recordType', 'district', 'tehsil', 'village',
+            'khewatNumber', 'khasraNumber', 'ownerName', 'sourceUrl',
+            'fileSizeBytes', 'folder', 'isFavorite', 'notes', 'tags',
+            'trashedAtMillis', 'driveFileId', 'driveWebViewLink', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(recordId);
+    }
+
+    // Per-user quick-lookup plot presets
+    match /users/{userId}/presets/{presetId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(presetId);
+      allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(presetId) &&
+        isValidPlotPreset(incoming(), userId, presetId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(presetId) &&
+        isValidPlotPreset(incoming(), userId, presetId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'district', 'tehsil', 'village',
+          'khewatNumber', 'khasraNumber', 'ownerName', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(presetId);
+    }
+
+    // Per-user Google Picker selected Drive file references
+    match /users/{userId}/driveLinks/{linkId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(linkId);
+      allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(linkId) &&
+        isValidPickedDriveFile(incoming(), userId, linkId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(linkId) &&
+        isValidPickedDriveFile(incoming(), userId, linkId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'mimeType', 'url', 'sizeBytes', 'pickedAtMillis', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(linkId);
+    }
+  }
+}

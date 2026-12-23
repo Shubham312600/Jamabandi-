@@ -1,11 +1,12 @@
 {
-  "projectId": "enotes-cloud-backup",
-  "appId": "1:301791010194:web:9a23bab386390c9e16754b",
-  "apiKey": "AIzaSyADlRIzKVDpG9VVO6Zxjrnzt_X2xB5dFlQ",
-  "authDomain": "enotes-cloud-backup.firebaseapp.com",
-  "storageBucket": "enotes-cloud-backup.firebasestorage.app",
-  "messagingSenderId": "301791010194",
+  "projectId": "arched-axle-n6t0w",
+  "appId": "1:666101893791:web:bc986f903230767da8f0aa",
+  "apiKey": "AIzaSyDyG2Z6MT-en-lkpUVoAfvoYCTtg3wZhck",
+  "authDomain": "arched-axle-n6t0w.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-jamabandi-bea689b3-0f56-47c9-b7fe-20b9fcdf7b72",
+  "storageBucket": "arched-axle-n6t0w.firebasestorage.app",
+  "messagingSenderId": "666101893791",
   "measurementId": "",
-  "oAuthClientId": "301791010194-qu92o0pkegoia104ijjbqgbercjcbei1.apps.googleusercontent.com",
+  "oAuthClientId": "666101893791-42cd825j819gebhjhn0kgu4v6dpi5la4.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
