@@ -1751,6 +1751,7 @@ object AspNetPortalClient {
         fetchCaptchaImage: Boolean = true,
         fetchDurationMs: Long = 0L
     ): NativePortalPage {
+        val rawHtml = doc.outerHtml()
         if (isPortalErrorPage(doc, currentUrl)) {
             throw PortalErrorPageException("jamabandi.nic.in returned an Error Page — tap Resync API to reconnect.")
         }
@@ -2074,7 +2075,7 @@ object AspNetPortalClient {
             tables = parsedTables,
             actionLinks = actionLinks,
             serverNotice = notice,
-            rawHtml = if (parsedTables.isNotEmpty() && html.length <= 400_000) html else ""
+            rawHtml = if (parsedTables.isNotEmpty() && rawHtml.length <= 400_000) rawHtml else ""
         )
     }
 
