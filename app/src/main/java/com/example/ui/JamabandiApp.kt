@@ -13,6 +13,11 @@ import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +62,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,7 +85,9 @@ import com.example.ui.components.JamabandiNavRail
 import com.example.ui.components.JamabandiSwipeDrawerOverlay
 import com.example.ui.components.NotificationsDialog
 import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.components.FloatingPillToast
 import com.example.ui.components.RateAppUnavailableDialog
+import com.example.ui.components.SoftBlueTokens
 import com.example.ui.components.drawerActionToPortalSection
 import com.example.ai.AiConnectionMode
 import com.example.ai.AiPersona
@@ -153,6 +162,13 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var appNotifications by remember { mutableStateOf<List<AppNotificationItem>>(emptyList()) }
+    var headerEasterToast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(headerEasterToast) {
+        if (headerEasterToast != null) {
+            kotlinx.coroutines.delay(2400)
+            headerEasterToast = null
+        }
+    }
     var activePdfRecord by remember { mutableStateOf<SavedRecordEntity?>(null) }
     var lastLoadedRequestId by remember { mutableLongStateOf(0L) }
     var reloadNonce by remember { mutableLongStateOf(0L) }
@@ -449,12 +465,14 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
 
     val canHeaderNavigateBack = currentRoute != ROUTE_HOME || browserState.canGoBack || browserState.hasPopupOpen
 
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.4f
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = if (isDarkTheme) SoftBlueTokens.DarkSkyTop else SoftBlueTokens.SkyTop,
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -488,6 +506,9 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                     onNotificationsClick = {
                         appNotifications = appNotifications.map { it.copy(isRead = true) }
                         showNotificationsDialog = true
+                    },
+                    onShowEasterMessage = { msg ->
+                        headerEasterToast = msg
                     }
                 )
             },
@@ -592,15 +613,19 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     )
 
-                    if (currentRoute == ROUTE_HOME) {
+                    AnimatedVisibility(
+                        visible = currentRoute == ROUTE_HOME,
+                        enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
+                        exit = fadeOut(tween(150))
+                    ) {
                         val isHindi = language.code == "hi"
                         val aiKeyConfigured = geminiKeyStore.hasKey()
                         val aiStatusLabel = when {
                             aiConnectionMode == AiConnectionMode.DIRECT_GEMINI && aiKeyConfigured ->
-                                if (isHindi) "तैयार" else "Ready"
+                                if (isHindi) "ऑनलाइन" else "Online"
                             aiConnectionMode == AiConnectionMode.COMPANION_SERVER && aiBackendUrl.isNotBlank() ->
-                                if (isHindi) "सर्वर मोड" else "Server Mode"
-                            else -> if (isHindi) "AI सेटअप" else "Setup AI"
+                                if (isHindi) "सर्वर मोड" else "Server"
+                            else -> if (isHindi) "सेटअप करें" else "Setup AI"
                         }
                         val launchAi: (String, String, AiPersona?) -> Unit = { tab, prompt, persona ->
                             aiLaunchSubTab = tab
@@ -629,7 +654,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         )
                     }
 
-                    if (currentRoute == ROUTE_LOOKUP) {
+                    AnimatedVisibility(
+                        visible = currentRoute == ROUTE_LOOKUP,
+                        enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
+                        exit = fadeOut(tween(150))
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -714,11 +743,17 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     }
 
-                    if (currentRoute == ROUTE_AI) {
+                    AnimatedVisibility(
+                        visible = currentRoute == ROUTE_AI,
+                        enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
+                        exit = fadeOut(tween(150))
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background)
+                                .background(
+                                    if (isDarkTheme) SoftBlueTokens.DarkSkyTop else SoftBlueTokens.SkyTop
+                                )
                         ) {
                             AiAssistantScreen(
                                 aiRepository = aiRepository,
@@ -778,7 +813,11 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                         }
                     }
 
-                    if (currentRoute == ROUTE_GUIDE) {
+                    AnimatedVisibility(
+                        visible = currentRoute == ROUTE_GUIDE,
+                        enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 },
+                        exit = fadeOut(tween(150))
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -820,6 +859,15 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 }
             }
         }
+
+        FloatingPillToast(
+            message = headerEasterToast,
+            isDark = isDarkTheme,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(top = 72.dp)
+        )
 
         // Swipeable Left Navigation Drawer Overlay
         JamabandiSwipeDrawerOverlay(
