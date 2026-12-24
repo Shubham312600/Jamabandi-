@@ -332,7 +332,14 @@ export function PortalScreen({
                 disabled={isRefreshingToken}
                 onClick={() => {
                   onRefreshCaptchaToken();
-                  handleReloadFrame();
+                  if (embedMode === 'proxy' && iframeRef.current?.contentWindow) {
+                    iframeRef.current.contentWindow.postMessage(
+                      { type: 'jamabandi:refresh-captcha' },
+                      '*',
+                    );
+                  } else {
+                    handleReloadFrame();
+                  }
                 }}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-outline)] bg-[var(--color-surface)] px-2 text-[11px] font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
               >

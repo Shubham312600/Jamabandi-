@@ -84,8 +84,8 @@ export function TopNav({
       window.setTimeout(() => setEmblemCelebrate(true), 10);
       setEasterToast(
         strings.navHomeTab === 'होम'
-          ? 'जमाबंदी v2.1.3 • हरियाणा भूमि रिकॉर्ड सहायक'
-          : 'Jamabandi v2.1.3 • Independent Land Record Companion',
+          ? 'जमाबंदी v2.1.4 • हरियाणा भूमि रिकॉर्ड सहायक'
+          : 'Jamabandi v2.1.4 • Independent Land Record Companion',
       );
       if (easterTimerRef.current !== null) window.clearTimeout(easterTimerRef.current);
       easterTimerRef.current = window.setTimeout(() => {

@@ -1075,9 +1075,17 @@ export function LiveLookupScreen({
                       {page.captchaTextPrompt}
                     </div>
                   ) : (
-                    <div className="flex h-12 min-w-[116px] shrink-0 items-center justify-center rounded-xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-variant)]/60 px-3 text-[11px] font-medium text-[var(--color-on-surface-variant)]">
-                      No image yet
-                    </div>
+                    <button
+                      type="button"
+                      data-testid="lookup-captcha-placeholder-btn"
+                      disabled={isLoading || isPostingBack}
+                      onClick={() =>
+                        Object.keys(page.hiddenFields ?? {}).length > 0 ? onRefreshCaptcha() : onReloadPage()
+                      }
+                      className="flex h-12 min-w-[116px] shrink-0 items-center justify-center rounded-xl border border-dashed border-[var(--color-primary)]/50 bg-[var(--color-surface-variant)]/60 px-3 text-[11px] font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-surface-variant)] disabled:opacity-50"
+                    >
+                      {isLoading ? 'Loading…' : 'Tap to load'}
+                    </button>
                   )}
 
                   <button

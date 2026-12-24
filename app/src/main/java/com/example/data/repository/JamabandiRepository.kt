@@ -183,7 +183,9 @@ class JamabandiRepository(private val dao: JamabandiDao) {
 
         for (index in selectFields.indices) {
             val field = selectFields[index]
-            if (field.options.size <= 1) continue
+            // Avoid blowing past Android SQLite's 2MB CursorWindow limit on massive villages
+            // (e.g., Palwal with 13,806+ Khasra numbers and 6,000+ Khewat/Khatoni options).
+            if (field.options.size <= 1 || field.options.size > MAX_CACHED_OPTIONS) continue
 
             val parentSig = buildParentSignature(selectFields, index, selectedValues) ?: continue
             val key = DropdownCacheSerializer.buildCacheKey(sectionId, field.name, parentSig)
@@ -330,5 +332,6 @@ class JamabandiRepository(private val dao: JamabandiDao) {
 
     companion object {
         const val CACHE_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000L
+        const val MAX_CACHED_OPTIONS: Int = 2500
     }
 }

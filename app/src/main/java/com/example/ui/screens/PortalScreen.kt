@@ -536,6 +536,46 @@ internal val PORTAL_SELECT_PICKER_JS: String = """
       openPicker(sel);
     }
   },true);
+  var JB_HOSTS=['jamabandi.nic.in','www.jamabandi.nic.in','haris.jamabandi.nic.in','halris.jamabandi.nic.in'];
+  function upgradeOfficialImages(){
+    try{
+      var imgs=document.querySelectorAll('img,input[type="image"]');
+      for(var i=0;i<imgs.length;i++){
+        var img=imgs[i];
+        var cur=img.getAttribute('src')||'';
+        if(/^http:\/\//i.test(cur)){
+          try{
+            var u=new URL(cur);
+            var h=u.hostname.toLowerCase().replace(/\.$/,'');
+            if(!u.username&&!u.password&&(!u.port||u.port==='80')&&JB_HOSTS.indexOf(h)!==-1){
+              u.protocol='https:';u.port='';
+              img.setAttribute('src',u.toString());
+            }
+          }catch(e){}
+        }else if(img.tagName==='IMG'&&img.complete&&img.naturalWidth===0&&!img.__jbCapRetried){
+          var meta=((img.id||'')+' '+cur+' '+(img.alt||'')+' '+(img.className||'')).toLowerCase();
+          if(meta.indexOf('captcha')!==-1||meta.indexOf('cimage')!==-1||meta.indexOf('verify')!==-1||meta.indexOf('secimg')!==-1||meta.indexOf('capimg')!==-1||meta.indexOf('.ashx')!==-1||meta.indexOf('captchaimage')!==-1){
+            img.__jbCapRetried=true;
+            if(cur){
+              var sep=cur.indexOf('?')!==-1?'&':'?';
+              img.src=cur+sep+'_jbRetry='+Date.now();
+            }
+          }
+        }
+      }
+    }catch(e){}
+  }
+  upgradeOfficialImages();
+  window.addEventListener('load',upgradeOfficialImages);
+  try{
+    if(window.Sys&&Sys.WebForms&&Sys.WebForms.PageRequestManager){
+      var capPrm=Sys.WebForms.PageRequestManager.getInstance();
+      if(capPrm&&capPrm.add_endRequest&&!window.__jbCapPrmReady){
+        window.__jbCapPrmReady=true;
+        capPrm.add_endRequest(function(){setTimeout(upgradeOfficialImages,180);});
+      }
+    }
+  }catch(e){}
 })();
 """.trimIndent()
 

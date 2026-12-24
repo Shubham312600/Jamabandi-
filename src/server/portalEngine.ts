@@ -66,7 +66,7 @@ const WARM_NAKAL_TTL_MS = 45_000;
 const DESKTOP_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-const MAX_HTML_BYTES = 5 * 1024 * 1024;
+const MAX_HTML_BYTES = 12 * 1024 * 1024;
 
 export interface SessionRecord {
   id: string;
@@ -431,6 +431,30 @@ export function isOfficialMenuUrl(rawUrl: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Safely upgrades plain HTTP asset URLs to HTTPS strictly for the 4 allowlisted official
+ * Haryana Jamabandi hosts (default port 80/443 only, no credentials, no IP literals).
+ * Navigation and form-action URLs remain strictly HTTPS-only via validatePortalUrl.
+ */
+export function upgradeOfficialHttpToHttps(rawUrl: string): string | null {
+  if (!rawUrl || rawUrl.startsWith(INVALID_ACTION_SENTINEL)) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.protocol === 'http:' && parsed.port && parsed.port !== '80') return null;
+    if (parsed.protocol === 'https:' && parsed.port && parsed.port !== '443') return null;
+    const host = normalizeHostname(parsed.hostname);
+    if (!host || net.isIP(host) !== 0 || !ALLOWED_PORTAL_HOSTS.has(host)) return null;
+    parsed.protocol = 'https:';
+    parsed.port = '';
+    parsed.hostname = host;
+    return validatePortalUrl(parsed.toString());
+  } catch {
+    return null;
   }
 }
 
@@ -1181,7 +1205,7 @@ export async function submitLivePostBack(
         : params.sourceModuleUrl || (isPortalErrorUrlPath(page.currentUrl) ? PORTAL_NAKAL_URL : page.currentUrl),
     );
     const priorityNakal = isNakalPriorityUrl(canonicalUrl) || isNakalPriorityUrl(page.currentUrl);
-    const timeoutMs = priorityNakal ? 6500 : 8000;
+    const timeoutMs = priorityNakal ? 20000 : 18000;
 
     const executeSinglePost = async (basePage: NativePortalPage) => {
       if (basePage.formActionUrl === INVALID_ACTION_SENTINEL) {
@@ -1304,40 +1328,63 @@ export async function fetchCaptchaImageAsDataUrl(
   if (/^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=]+$/i.test(imageUrl.trim())) {
     return imageUrl.trim();
   }
+  const upgraded = upgradeOfficialHttpToHttps(imageUrl);
+  if (!upgraded) return null;
   try {
-    const pinnedUrl = pinSessionHost(session, imageUrl);
-    const urlObj = new URL(pinnedUrl);
+    const pinnedUrl = pinSessionHost(session, upgraded);
+    const baseUrlObj = new URL(pinnedUrl);
     if (options?.cacheBust) {
-      urlObj.searchParams.delete('_tok');
-      urlObj.searchParams.set('_t', String(Date.now()));
+      baseUrlObj.searchParams.delete('_tok');
+      baseUrlObj.searchParams.set('_t', String(Date.now()));
     }
     const safeReferer = pinSessionHost(session, refererUrl);
-    const { response: res } = await fetchPortalWithSafeRedirects(
-      session,
-      urlObj.toString(),
-      {
-        method: 'GET',
-        headers: {
-          Referer: safeReferer,
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        },
-      },
-      6000,
-    );
-    if (!res.ok) return null;
-    const rawType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length === 0 || buf.length > 512 * 1024) return null;
-    let resolvedMime: string | null = null;
-    if (SAFE_IMAGE_MIMES.has(rawType)) {
-      resolvedMime = rawType === 'image/jpg' ? 'image/jpeg' : rawType;
-    } else if (!rawType || rawType === 'application/octet-stream') {
-      resolvedMime = sniffImageMime(buf);
+    const candidates = buildFailoverUrls(baseUrlObj.toString(), validatePortalUrl);
+    for (const candidateUrl of candidates) {
+      try {
+        const candidateReferer = (() => {
+          try {
+            const refObj = new URL(safeReferer);
+            const candObj = new URL(candidateUrl);
+            if (APEX_PORTAL_PAIR.has(refObj.hostname.toLowerCase()) && APEX_PORTAL_PAIR.has(candObj.hostname.toLowerCase())) {
+              refObj.hostname = candObj.hostname;
+              return refObj.toString();
+            }
+          } catch {
+            // keep original safeReferer
+          }
+          return safeReferer;
+        })();
+        const { response: res } = await fetchPortalWithSafeRedirects(
+          session,
+          candidateUrl,
+          {
+            method: 'GET',
+            headers: {
+              Referer: candidateReferer,
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              Pragma: 'no-cache',
+              Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+            },
+          },
+          10000,
+        );
+        if (!res.ok) continue;
+        const rawType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length === 0 || buf.length > 512 * 1024) continue;
+        let resolvedMime: string | null = null;
+        if (SAFE_IMAGE_MIMES.has(rawType)) {
+          resolvedMime = rawType === 'image/jpg' ? 'image/jpeg' : rawType;
+        } else if (!rawType || rawType === 'application/octet-stream') {
+          resolvedMime = sniffImageMime(buf);
+        }
+        if (!resolvedMime) continue;
+        return `data:${resolvedMime};base64,${buf.toString('base64')}`;
+      } catch {
+        // try alternate apex host
+      }
     }
-    if (!resolvedMime) return null;
-    return `data:${resolvedMime};base64,${buf.toString('base64')}`;
+    return null;
   } catch {
     return null;
   }
@@ -1758,7 +1805,7 @@ export async function parseHtmlToPage(
   };
 
   // Never match bare "nic"/"gov" against full URLs because jamabandi.nic.in contains "nic"
-  const decorationTokens = [
+  const hardDecorationTokens = [
     'logo',
     'emblem',
     'ashoka',
@@ -1766,10 +1813,6 @@ export async function parseHtmlToPage(
     'footer',
     'banner',
     'calendar',
-    'refresh',
-    'reload',
-    'reset',
-    'arrow',
     'audio',
     'speaker',
     'sound',
@@ -1781,10 +1824,12 @@ export async function parseHtmlToPage(
     'gov_logo',
     '.svg',
   ];
+  const controlTokens = ['refresh', 'reload', 'reset', 'arrow'];
   const explicitCaptchaTokens = [
     'captcha',
     'cimage',
     'verify',
+    'verifyimage',
     'secimg',
     'random',
     'randimg',
@@ -1792,19 +1837,25 @@ export async function parseHtmlToPage(
     'turing',
     'generatecaptcha',
     'getcaptcha',
+    'getcap',
     'showcaptcha',
     'botdetect',
     'drawtext',
     'drawimage',
     'capimg',
+    'cap.aspx',
+    'captchacode',
+    'captchaimg',
     'codeimg',
     'codeimage',
+    'code.aspx',
     'jpegimage',
     'kaptcha',
     'imagehandler',
     'validate',
     'image.aspx',
     'img.aspx',
+    'img.ashx',
     '.ashx',
     'captchaimage.axd',
     '.axd',
@@ -1816,19 +1867,34 @@ export async function parseHtmlToPage(
     if (/^data:/i.test(trimmed)) return '';
     return trimmed.replace(/^https?:\/\/[^/]+/i, '').toLowerCase();
   };
+  const isExplicitCaptcha = (el: cheerio.Cheerio<any>) => {
+    const pathPart = urlPathLower(el.attr('src') || '');
+    const meta = `${el.attr('id') || ''} ${el.attr('name') || ''} ${pathPart} ${el.attr('class') || ''} ${el.attr('title') || ''}`.toLowerCase();
+    if (hardDecorationTokens.some((t) => meta.includes(t))) return false;
+    return explicitCaptchaTokens.some((t) => meta.includes(t));
+  };
   const isDecorationOrControl = (el: cheerio.Cheerio<any>) => {
     const pathPart = urlPathLower(el.attr('src') || '');
-    const meta = `${pathPart} ${el.attr('id') || ''} ${el.attr('name') || ''} ${el.attr('alt') || ''} ${el.attr('class') || ''}`.toLowerCase();
-    return decorationTokens.some((t) => meta.includes(t));
+    const idNamePathClass = `${pathPart} ${el.attr('id') || ''} ${el.attr('name') || ''} ${el.attr('class') || ''}`.toLowerCase();
+    const metaWithAlt = `${idNamePathClass} ${el.attr('alt') || ''}`.toLowerCase();
+    if (hardDecorationTokens.some((t) => metaWithAlt.includes(t))) return true;
+    // Allow explicit CAPTCHA images whose alt text says e.g. "Click to reload" / "Refresh code"
+    if (explicitCaptchaTokens.some((t) => idNamePathClass.includes(t)) && !controlTokens.some((t) => idNamePathClass.includes(t))) {
+      return false;
+    }
+    return controlTokens.some((t) => metaWithAlt.includes(t));
   };
 
   $('img, input[type="image"]').each((_, el) => {
     const img = $(el);
     if (isDecorationOrControl(img)) return;
-    const pathPart = urlPathLower(img.attr('src') || '');
-    const meta = `${img.attr('id') || ''} ${img.attr('name') || ''} ${pathPart} ${img.attr('alt') || ''} ${img.attr('class') || ''} ${img.attr('title') || ''}`.toLowerCase();
-    if (explicitCaptchaTokens.some((t) => meta.includes(t))) {
+    if (isExplicitCaptcha(img)) {
       pushCandidate(img.attr('src') || '');
+    } else {
+      const alt = (img.attr('alt') || '').toLowerCase();
+      if (explicitCaptchaTokens.some((t) => alt.includes(t))) {
+        pushCandidate(img.attr('src') || '');
+      }
     }
   });
 
@@ -1851,9 +1917,12 @@ export async function parseHtmlToPage(
 
   let captchaImageUrl: string | null = null;
   let captchaImageDataUrl: string | null = null;
-  for (const rawSrc of candidateSrcs.slice(0, 6)) {
-    const resolved = rawSrc.startsWith('data:image/') ? rawSrc : resolveAbsUrl(currentUrl, rawSrc);
-    if (!resolved) continue;
+  for (const rawSrc of candidateSrcs.slice(0, 12)) {
+    const rawResolved = rawSrc.startsWith('data:image/') ? rawSrc : resolveAbsUrl(currentUrl, rawSrc);
+    if (!rawResolved) continue;
+    const resolved = rawResolved.startsWith('data:image/')
+      ? rawResolved
+      : (upgradeOfficialHttpToHttps(rawResolved) ?? rawResolved);
     if (!captchaImageUrl) captchaImageUrl = resolved;
     if (fetchCaptchaImage) {
       const dataUrl = await fetchCaptchaImageAsDataUrl(session, resolved, currentUrl);
@@ -2076,7 +2145,7 @@ export function rewriteHtmlForEmbed(html: string, finalUrl: string, sessionId: s
     if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return null;
     const abs = resolveAbsUrl(finalUrl, trimmed);
     if (!abs) return null;
-    const safe = tryValidatePortalUrl(abs);
+    const safe = upgradeOfficialHttpToHttps(abs);
     if (!safe) return null;
     return `/api/portal/asset?sessionId=${encSession}&url=${encodeURIComponent(safe)}`;
   };
@@ -2170,11 +2239,14 @@ function toProxy(raw,forceFrame){
   if(!t||t.indexOf('/api/portal/')===0||t.indexOf(location.origin+'/api/portal/')===0||t.indexOf('data:')===0||t.indexOf('blob:')===0||t.indexOf('javascript:')===0)return raw;
   try{
     var u=new URL(t,BASE_URL);
-    if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443'))return raw;
     var nh=u.hostname.toLowerCase().replace(/\\.$/,'');
-    if(HOSTS.indexOf(nh)===-1)return raw;
     var p=u.pathname.toLowerCase();
     var isFrame=!!forceFrame||/\\.aspx?$/i.test(p)||p.indexOf('/land')!==-1&&p.indexOf('.ashx')===-1&&p.indexOf('.axd')===-1&&!/\\.(png|jpe?g|gif|webp|svg|css|js|woff2?|ttf|eot)$/i.test(p);
+    if(!isFrame&&u.protocol==='http:'&&!u.username&&!u.password&&(!u.port||u.port==='80')&&HOSTS.indexOf(nh)!==-1){
+      u.protocol='https:';u.port='';
+    }
+    if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443'))return raw;
+    if(HOSTS.indexOf(nh)===-1)return raw;
     var ep=isFrame?'/api/portal/frame':'/api/portal/asset';
     return ep+'?sessionId='+encodeURIComponent(SID)+'&url='+encodeURIComponent(u.toString());
   }catch(e){return raw;}
@@ -2239,9 +2311,50 @@ function hardenInputs(){
     }
   }catch(e){}
 }
-window.addEventListener('DOMContentLoaded',hardenInputs);
+function upgradeOfficialHttpImages(){
+  try{
+    var imgs=document.querySelectorAll('img,input[type="image"]');
+    for(var i=0;i<imgs.length;i++){
+      var img=imgs[i];
+      var cur=img.getAttribute('src')||'';
+      if(/^http:\\/\\//i.test(cur)){
+        var next=toProxy(cur,false);
+        if(next&&next!==cur)img.setAttribute('src',next);
+      }else if(img.tagName==='IMG'&&img.complete&&img.naturalWidth===0&&!img.__jbCapRetried){
+        var meta=((img.id||'')+' '+cur+' '+(img.alt||'')+' '+(img.className||'')).toLowerCase();
+        if(meta.indexOf('captcha')!==-1||meta.indexOf('cimage')!==-1||meta.indexOf('verify')!==-1||meta.indexOf('secimg')!==-1||meta.indexOf('capimg')!==-1||meta.indexOf('.ashx')!==-1||meta.indexOf('captchaimage')!==-1){
+          img.__jbCapRetried=true;
+          if(cur.indexOf('/api/portal/asset')===0){
+            var pu=new URL(cur,'https://proxy.local');
+            var inner=new URL(pu.searchParams.get('url')||BASE_URL);
+            inner.searchParams.set('_t',String(Date.now()));
+            pu.searchParams.set('url',inner.toString());
+            img.src=pu.pathname+pu.search;
+          }else if(cur){
+            img.src=toProxy(cur+(cur.indexOf('?')!==-1?'&':'?')+'_t='+Date.now(),false);
+          }
+        }
+      }
+    }
+  }catch(e){}
+}
+function onPortalDomReady(){
+  hardenInputs();
+  upgradeOfficialHttpImages();
+  try{
+    if(window.Sys&&Sys.WebForms&&Sys.WebForms.PageRequestManager){
+      var prm=Sys.WebForms.PageRequestManager.getInstance();
+      if(prm&&prm.add_endRequest&&!window.__jbCapPrmBound){
+        window.__jbCapPrmBound=true;
+        prm.add_endRequest(function(){setTimeout(function(){hardenInputs();upgradeOfficialHttpImages();},180);});
+      }
+    }
+  }catch(e){}
+}
+window.addEventListener('DOMContentLoaded',onPortalDomReady);
+window.addEventListener('load',upgradeOfficialHttpImages);
 window.addEventListener('message',function(ev){
-  if(ev.origin!==location.origin||!ev.data||ev.data.type!=='jamabandi:refresh-captcha')return;
+  if((ev.origin!==location.origin&&ev.source!==window.parent)||!ev.data||ev.data.type!=='jamabandi:refresh-captcha')return;
   var inputs=document.querySelectorAll("input[type='text'],input:not([type])");
   for(var j=0;j<inputs.length;j++){
     var inp=inputs[j];
@@ -2253,12 +2366,13 @@ window.addEventListener('message',function(ev){
   var imgs=document.querySelectorAll('img');
   for(var i=0;i<imgs.length;i++){
     var img=imgs[i];
-    var meta=((img.id||'')+' '+(img.getAttribute('src')||'')+' '+(img.alt||'')+' '+(img.className||'')).toLowerCase();
-    if(meta.indexOf('refresh')!==-1||meta.indexOf('reload')!==-1||meta.indexOf('logo')!==-1)continue;
-    if(meta.indexOf('captcha')!==-1||meta.indexOf('cimage')!==-1||meta.indexOf('verify')!==-1||meta.indexOf('secimg')!==-1||meta.indexOf('capimg')!==-1||meta.indexOf('.ashx')!==-1){
-      var cur=img.getAttribute('src')||'';
+    var cur=img.getAttribute('src')||'';
+    var idPathClass=((img.id||'')+' '+cur+' '+(img.className||'')).toLowerCase();
+    var meta=(idPathClass+' '+(img.alt||'')).toLowerCase();
+    if(idPathClass.indexOf('refresh')!==-1||idPathClass.indexOf('reload')!==-1||meta.indexOf('logo')!==-1)continue;
+    if(meta.indexOf('captcha')!==-1||meta.indexOf('cimage')!==-1||meta.indexOf('verify')!==-1||meta.indexOf('secimg')!==-1||meta.indexOf('capimg')!==-1||meta.indexOf('.ashx')!==-1||meta.indexOf('captchaimage')!==-1){
       if(cur.indexOf('/api/portal/asset')===0){
-        var pu=new URL(cur,location.origin);
+        var pu=new URL(cur,'https://proxy.local');
         var inner=new URL(pu.searchParams.get('url')||BASE_URL);
         inner.searchParams.set('_t',String(Date.now()));
         pu.searchParams.set('url',inner.toString());
@@ -2751,7 +2865,7 @@ export async function fetchLiveEmbedFrame(params: {
         },
         body: params.body,
       },
-      6500,
+      20000,
     );
     response = direct.response;
     finalUrl = direct.finalUrl;
@@ -2799,7 +2913,11 @@ export async function fetchLivePortalAsset(
   assetUrl: string,
   refererUrl?: string,
 ): Promise<{ contentType: string; buffer: Buffer; isDynamic: boolean }> {
-  const safeUrl = pinSessionHost(session, assetUrl);
+  const upgraded = upgradeOfficialHttpToHttps(assetUrl);
+  if (!upgraded) {
+    throw new Error('Blocked unsafe portal asset URL');
+  }
+  const safeUrl = pinSessionHost(session, upgraded);
   const isDynamic = isDynamicPortalAssetUrl(safeUrl);
   const safeReferer = refererUrl
     ? pinSessionHost(session, refererUrl)
@@ -2820,7 +2938,7 @@ export async function fetchLivePortalAsset(
           : {}),
       },
     },
-    6000,
+    12000,
   );
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);

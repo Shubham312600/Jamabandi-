@@ -708,6 +708,7 @@ class JamabandiViewModel(
                 tables = emptyList(),
                 actionLinks = emptyList(),
                 captchaImageBytes = if (clearedChild) null else page.captchaImageBytes,
+                captchaImageUrl = if (clearedChild) null else page.captchaImageUrl,
                 captchaTextPrompt = if (clearedChild) null else page.captchaTextPrompt
             )
         } else {
@@ -1561,7 +1562,18 @@ class JamabandiViewModel(
                     code != PortalErrorCode.REDIRECT_REJECTED &&
                     code != PortalErrorCode.SESSION_EXPIRED
                 ) {
-                    "Could not load options after selecting $lookupLabel. Tap Resync API or Retry, or continue in the Web Portal."
+                    val reason = when (code) {
+                        PortalErrorCode.REQUEST_TIMEOUT -> "timed out"
+                        PortalErrorCode.CONNECTION_RESET -> "connection reset"
+                        PortalErrorCode.HTTP_SERVER_ERROR -> "portal server error"
+                        PortalErrorCode.HTTP_ACCESS_DENIED -> "access denied"
+                        PortalErrorCode.HTTP_RATE_LIMITED -> "rate limited"
+                        PortalErrorCode.DNS_FAILURE -> "DNS failed"
+                        PortalErrorCode.TCP_CONNECTION_FAILED -> "connection failed"
+                        PortalErrorCode.TLS_HANDSHAKE_FAILED -> "TLS error"
+                        else -> code.name.lowercase().replace('_', ' ')
+                    }
+                    "Could not load options after selecting $lookupLabel ($reason). Tap Resync API or Retry, or continue in the Web Portal."
                 } else {
                     formatPortalError(err, code, "Server postback failed")
                 }

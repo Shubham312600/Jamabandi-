@@ -12,6 +12,7 @@ import {
   parseHtmlToPage,
   rewriteHtmlForEmbed,
   submitLivePostBack,
+  upgradeOfficialHttpToHttps,
   validatePortalUrl,
 } from './portalEngine.ts';
 
@@ -518,4 +519,89 @@ test('getOrCreateSession enforces per-user session ownership isolation', () => {
   const validOwner = getOrCreateSession('sess_iso_owner_01', owner.sessionToken);
   assert.equal(validOwner.forbidden, undefined);
   assert.equal(validOwner.session.id, owner.session.id);
+});
+
+test('upgradeOfficialHttpToHttps upgrades only allowlisted official hosts while keeping validatePortalUrl strict', () => {
+  assert.equal(
+    upgradeOfficialHttpToHttps('http://jamabandi.nic.in/CImage.aspx?id=1'),
+    'https://jamabandi.nic.in/CImage.aspx?id=1',
+  );
+  assert.equal(
+    upgradeOfficialHttpToHttps('http://www.jamabandi.nic.in:80/CaptchaImage.axd?guid=9'),
+    'https://www.jamabandi.nic.in/CaptchaImage.axd?guid=9',
+  );
+  assert.equal(upgradeOfficialHttpToHttps('http://attacker.example/CImage.aspx'), null);
+  assert.equal(upgradeOfficialHttpToHttps('http://jamabandi.nic.in:8080/CImage.aspx'), null);
+  assert.equal(upgradeOfficialHttpToHttps('http://user:pass@jamabandi.nic.in/CImage.aspx'), null);
+  assert.throws(() => validatePortalUrl('http://jamabandi.nic.in/CImage.aspx?id=1'));
+});
+
+test('parseHtmlToPage upgrades official HTTP captcha URLs and keeps explicit captcha images with reload alt text', async () => {
+  const { session } = getOrCreateSession('sess_sec_cap_alt_001');
+  const url = 'https://jamabandi.nic.in/land%20records/NakalRecord.aspx';
+  const html = `
+    <html>
+      <body>
+        <form method="post" action="NakalRecord.aspx">
+          <input type="hidden" name="__VIEWSTATE" value="VS1" />
+          <img id="imgCaptcha" src="http://jamabandi.nic.in/CImage.aspx?t=42" alt="Click to reload captcha" />
+          <img id="btnRefreshCap" src="https://jamabandi.nic.in/images/refresh.png" alt="Refresh" />
+          <input type="text" name="txtCaptcha" placeholder="Enter CAPTCHA" />
+        </form>
+      </body>
+    </html>
+  `;
+  const page = await parseHtmlToPage(session, html, url, 10, false);
+  assert.equal(page.captchaImageUrl, 'https://jamabandi.nic.in/CImage.aspx?t=42');
+});
+
+test('rewriteHtmlForEmbed upgrades HTTP official captcha img src and avoids location.origin base URL crash', () => {
+  const rewritten = rewriteHtmlForEmbed(
+    '<html><head><title>T</title></head><body><img id="imgCap" src="http://jamabandi.nic.in/CImage.aspx?x=1" /></body></html>',
+    'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+    'sess-cap-upgrade',
+  );
+  assert.ok(
+    rewritten.includes(
+      `/api/portal/asset?sessionId=sess-cap-upgrade&amp;url=${encodeURIComponent('https://jamabandi.nic.in/CImage.aspx?x=1')}`,
+    ),
+  );
+  const match = /<script data-jamabandi-shim="1">([\s\S]*?)<\/script>/.exec(rewritten);
+  assert.ok(match, 'Expected runtimeShim script');
+  const scriptBody = match[1];
+  assert.doesNotThrow(() => new Function(scriptBody));
+  assert.ok(!scriptBody.includes('new URL(cur,location.origin)'));
+  assert.ok(scriptBody.includes("new URL(cur,'https://proxy.local')"));
+  assert.ok(scriptBody.includes('upgradeOfficialHttpImages'));
+});
+
+test('fetchCaptchaImageAsDataUrl fails over between jamabandi.nic.in and www.jamabandi.nic.in', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    const session = getOrCreateSession('sess_sec_cap_failover_001').session;
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const triedUrls: string[] = [];
+    globalThis.fetch = async (input) => {
+      const u = String(input);
+      triedUrls.push(u);
+      if (u.startsWith('https://jamabandi.nic.in/')) {
+        return new Response('unavailable', { status: 503 });
+      }
+      return new Response(pngBytes, {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      });
+    };
+    const dataUrl = await fetchCaptchaImageAsDataUrl(
+      session,
+      'http://jamabandi.nic.in/CaptchaImage.axd?guid=7',
+      'https://jamabandi.nic.in/land%20records/NakalRecord.aspx',
+    );
+    assert.ok(dataUrl?.startsWith('data:image/png;base64,'));
+    assert.equal(triedUrls.length, 2);
+    assert.ok(triedUrls[0].startsWith('https://jamabandi.nic.in/'));
+    assert.ok(triedUrls[1].startsWith('https://www.jamabandi.nic.in/'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

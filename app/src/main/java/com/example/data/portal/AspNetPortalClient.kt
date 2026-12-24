@@ -791,10 +791,10 @@ object AspNetPortalClient {
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
             .retryOnConnectionFailure(false)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(35, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
@@ -1617,19 +1617,23 @@ object AspNetPortalClient {
                     }
                 }
 
-                // Exempt valid printable Nakal report HTML that omits <form> / __VIEWSTATE
-                val parsedReport = NakalReportParser.parseHtml(html, finalUrl)
-                val hasWideDataTable = doc.select("table").any { tbl ->
-                    val rows = tbl.select("tr")
-                    rows.size >= 2 && (rows.firstOrNull()?.select("th, td")?.size ?: 0) >= 5
+                // Only run full printable-report HTML parsing when the form is missing or dropped
+                // (avoids double-parsing multi-MB village dropdown pages like Palwal with 13,000+ Khasras).
+                val formMissingOrDropped = doc.select("form").isEmpty() ||
+                    (page.hiddenFields.containsKey("__VIEWSTATE") &&
+                        doc.select("input[name=__VIEWSTATE]").isEmpty())
+                val looksLikePrintableNakal = if (formMissingOrDropped) {
+                    val parsedReport = NakalReportParser.parseHtml(html, finalUrl)
+                    val hasWideDataTable = doc.select("table").any { tbl ->
+                        val rows = tbl.select("tr")
+                        rows.size >= 2 && (rows.firstOrNull()?.select("th, td")?.size ?: 0) >= 5
+                    }
+                    (parsedReport != null && parsedReport.hasDetails) || hasWideDataTable
+                } else {
+                    false
                 }
-                val looksLikePrintableNakal = (parsedReport != null && parsedReport.hasDetails) || hasWideDataTable
 
-                val droppedForm = !looksLikePrintableNakal && (
-                    doc.select("form").isEmpty() ||
-                        (page.hiddenFields.containsKey("__VIEWSTATE") &&
-                            doc.select("input[name=__VIEWSTATE]").isEmpty())
-                    )
+                val droppedForm = !looksLikePrintableNakal && formMissingOrDropped
                 if (isPortalErrorPage(doc, finalUrl) || droppedForm) {
                     val failureDetail = when {
                         isPortalErrorPage(doc, finalUrl) -> "Error page: ${doc.title().trim().ifBlank { PortalUrlPolicy.redactUrlForLog(finalUrl) }}"
@@ -1653,7 +1657,8 @@ object AspNetPortalClient {
                     doc = doc,
                     currentUrl = finalUrl,
                     fetchCaptchaImage = fetchCaptchaImage,
-                    fetchDurationMs = elapsed
+                    fetchDurationMs = elapsed,
+                    preloadedHtml = html
                 )
                 lastLiveSuccessAtMillis = System.currentTimeMillis()
                 lastErrorCode = null
@@ -1694,21 +1699,42 @@ object AspNetPortalClient {
         return "$cleaned${separator}_t=${System.currentTimeMillis()}"
     }
 
+    /**
+     * Upgrades http:// -> https:// strictly for exact allowlisted official Haryana Jamabandi
+     * hosts when loading CAPTCHA/image assets so proxy-generated HTTP image URLs are fetched
+     * securely over HTTPS instead of being silently dropped.
+     */
+    private fun validateOrUpgradeOfficialAssetUrl(rawUrl: String): String? {
+        PortalUrlPolicy.validatePortalUrl(rawUrl)?.let { return it }
+        val encoded = PortalUrlPolicy.encodeUrlSpaces(rawUrl)
+        val parsed = runCatching { encoded.toHttpUrlOrNull() }.getOrNull() ?: return null
+        if (parsed.scheme != "http") return null
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
+        if (parsed.port != 80) return null
+        val host = PortalUrlPolicy.normalizeHost(parsed.host)
+        if (!PortalUrlPolicy.isAllowedGovernmentHost(host)) return null
+        val upgraded = parsed.newBuilder().scheme("https").port(443).host(host).build().toString()
+        return PortalUrlPolicy.validatePortalUrl(upgraded)
+    }
+
     private fun fetchImageBytesRaw(imageUrl: String, refererUrl: String): ByteArray? {
         val pinnedRaw = pinUrlToPreferredHost(imageUrl)
-        val safeImageUrl = PortalUrlPolicy.validatePortalUrl(pinnedRaw)
-            ?: PortalUrlPolicy.validatePortalUrl(imageUrl)
+        val safeImageUrl = validateOrUpgradeOfficialAssetUrl(pinnedRaw)
+            ?: validateOrUpgradeOfficialAssetUrl(imageUrl)
             ?: return null
         val pinnedReferer = pinUrlToPreferredHost(refererUrl)
         val safeReferer = PortalUrlPolicy.validatePortalUrl(pinnedReferer)
             ?: PortalUrlPolicy.validatePortalUrl(refererUrl)
-        var okBytes: ByteArray? = null
-        for (attempt in 0..1) {
-            if (attempt > 0) {
-                runCatching { imageClient.connectionPool.evictAll() }
+        val candidateImageUrls = buildList {
+            add(safeImageUrl)
+            alternatePortalUrl(safeImageUrl)?.let { alt ->
+                PortalUrlPolicy.validatePortalUrl(alt)?.let { add(it) }
             }
+        }
+        var okBytes: ByteArray? = null
+        for (candidateUrl in candidateImageUrls) {
             okBytes = runCatching {
-                var hopUrl = safeImageUrl
+                var hopUrl = candidateUrl
                 val visited = hashSetOf<String>()
                 var redirects = 0
                 while (true) {
@@ -1737,7 +1763,7 @@ object AspNetPortalClient {
                     if (code in 300..399 && !loc.isNullOrBlank()) {
                         if (redirects >= 3) return@runCatching null
                         val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, loc)
-                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw) ?: return@runCatching null
+                        val nextSafe = validateOrUpgradeOfficialAssetUrl(nextRaw) ?: return@runCatching null
                         redirects++
                         hopUrl = nextSafe
                         continue
@@ -1751,57 +1777,61 @@ object AspNetPortalClient {
                 null
             }.getOrNull()
             if (okBytes != null) return okBytes
+            runCatching { imageClient.connectionPool.evictAll() }
         }
-        if (okBytes != null) return okBytes
 
         // Fallback to platform HttpURLConnection with redirects disabled and per-hop validation
-        return runCatching {
-            var hopUrl = safeImageUrl
-            val visited = hashSetOf<String>()
-            var redirects = 0
-            while (true) {
-                if (!visited.add(hopUrl)) return@runCatching null
-                var conn: HttpURLConnection? = null
-                try {
-                    conn = (URL(hopUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = false
-                        useCaches = false
-                        connectTimeout = 3_000
-                        readTimeout = 4_000
-                        requestMethod = "GET"
-                        setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
-                        if (!safeReferer.isNullOrBlank() && PortalUrlPolicy.isSameOrigin(hopUrl, safeReferer)) {
-                            setRequestProperty("Referer", safeReferer)
+        for (candidateUrl in candidateImageUrls) {
+            val fallbackBytes = runCatching {
+                var hopUrl = candidateUrl
+                val visited = hashSetOf<String>()
+                var redirects = 0
+                while (true) {
+                    if (!visited.add(hopUrl)) return@runCatching null
+                    var conn: HttpURLConnection? = null
+                    try {
+                        conn = (URL(hopUrl).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = false
+                            useCaches = false
+                            connectTimeout = 6_000
+                            readTimeout = 10_000
+                            requestMethod = "GET"
+                            setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+                            if (!safeReferer.isNullOrBlank() && PortalUrlPolicy.isSameOrigin(hopUrl, safeReferer)) {
+                                setRequestProperty("Referer", safeReferer)
+                            }
+                            setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
+                            setRequestProperty("Pragma", "no-cache")
+                            setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                            setRequestProperty("Connection", "close")
+                            val cookies = cookieJar.cookieHeaderFor(hopUrl)
+                            if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
                         }
-                        setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
-                        setRequestProperty("Pragma", "no-cache")
-                        setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                        setRequestProperty("Connection", "close")
-                        val cookies = cookieJar.cookieHeaderFor(hopUrl)
-                        if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+                        val code = conn.responseCode
+                        val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
+                        cookieJar.saveRawSetCookies(hopUrl, setCookies)
+                        if (code in 300..399) {
+                            val loc = conn.getHeaderField("Location") ?: return@runCatching null
+                            if (redirects >= 3) return@runCatching null
+                            val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, loc)
+                            val nextSafe = validateOrUpgradeOfficialAssetUrl(nextRaw) ?: return@runCatching null
+                            redirects++
+                            hopUrl = nextSafe
+                            continue
+                        }
+                        if (code !in 200..299) return@runCatching null
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        return@runCatching if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
+                    } finally {
+                        conn?.disconnect()
                     }
-                    val code = conn.responseCode
-                    val setCookies = conn.headerFields["Set-Cookie"].orEmpty()
-                    cookieJar.saveRawSetCookies(hopUrl, setCookies)
-                    if (code in 300..399) {
-                        val loc = conn.getHeaderField("Location") ?: return@runCatching null
-                        if (redirects >= 3) return@runCatching null
-                        val nextRaw = PortalUrlPolicy.resolveRelativeUrl(hopUrl, loc)
-                        val nextSafe = PortalUrlPolicy.validatePortalUrl(nextRaw) ?: return@runCatching null
-                        redirects++
-                        hopUrl = nextSafe
-                        continue
-                    }
-                    if (code !in 200..299) return@runCatching null
-                    val bytes = conn.inputStream.use { it.readBytes() }
-                    return@runCatching if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) bytes else null
-                } finally {
-                    conn?.disconnect()
                 }
-            }
-            @Suppress("UNREACHABLE_CODE")
-            null
-        }.getOrNull()
+                @Suppress("UNREACHABLE_CODE")
+                null
+            }.getOrNull()
+            if (fallbackBytes != null) return fallbackBytes
+        }
+        return null
     }
 
     private fun decodeDataUriImage(dataUri: String): ByteArray? {
@@ -1818,9 +1848,10 @@ object AspNetPortalClient {
         doc: Document,
         currentUrl: String,
         fetchCaptchaImage: Boolean = true,
-        fetchDurationMs: Long = 0L
+        fetchDurationMs: Long = 0L,
+        preloadedHtml: String? = null
     ): NativePortalPage {
-        val rawHtml = doc.outerHtml()
+        val rawHtml = preloadedHtml ?: doc.outerHtml()
         if (isPortalErrorPage(doc, currentUrl)) {
             throw PortalErrorPageException("jamabandi.nic.in returned an Error Page — tap Resync API to reconnect.")
         }
@@ -2177,7 +2208,7 @@ object AspNetPortalClient {
             tables = parsedTables,
             actionLinks = actionLinks,
             serverNotice = notice,
-            rawHtml = if ((parsedTables.isNotEmpty() || rawHtml.contains("जमाबंदी") || rawHtml.contains("khewat", ignoreCase = true)) && rawHtml.length <= 500_000) rawHtml else ""
+            rawHtml = if (rawHtml.length <= 500_000 && (parsedTables.isNotEmpty() || rawHtml.contains("जमाबंदी") || rawHtml.contains("khewat", ignoreCase = true))) rawHtml else ""
         )
     }
 
@@ -2234,15 +2265,20 @@ object AspNetPortalClient {
         val name = el.attr("name").lowercase()
         val alt = el.attr("alt").lowercase()
         val cls = el.attr("class").lowercase()
-        val meta = "$pathLower $id $name $alt $cls"
         // Never match bare "nic"/"gov" against full URLs because jamabandi.nic.in contains "nic"
-        val controlOrDecoration = listOf(
+        val hardDecorations = listOf(
             "logo", "emblem", "ashoka", "header", "footer", "banner",
-            "calendar", "refresh", "reload", "reset", "arrow", "audio",
-            "speaker", "sound", "webresource.axd", "scriptresource.axd",
-            "nic-logo", "nic_logo", "gov-logo", "gov_logo", ".svg"
+            "calendar", "audio", "speaker", "sound", "webresource.axd",
+            "scriptresource.axd", "nic-logo", "nic_logo", "gov-logo", "gov_logo", ".svg"
         )
-        return controlOrDecoration.any { token -> meta.contains(token) }
+        val srcIdNameMeta = "$pathLower $id $name $cls"
+        if (hardDecorations.any { token -> srcIdNameMeta.contains(token) || alt.contains(token) }) {
+            return true
+        }
+        // Only treat refresh/reload/reset/arrow as a control when the image source, id, or name
+        // indicates a button/icon (so a CAPTCHA image with alt="Click to reload" is kept).
+        val controlTokens = listOf("refresh", "reload", "reset", "arrow")
+        return controlTokens.any { token -> srcIdNameMeta.contains(token) }
     }
 
     private fun isExplicitCaptchaImage(el: Element): Boolean {
@@ -2251,11 +2287,12 @@ object AspNetPortalClient {
         val pathLower = urlPathForImageCheck(rawSrc)
         val meta = "${el.attr("id")} ${el.attr("name")} $pathLower ${el.attr("alt")} ${el.attr("class")} ${el.attr("title")}".lowercase()
         val explicitTokens = listOf(
-            "captcha", "cimage", "verify", "secimg", "random", "randimg",
-            "security", "turing", "generatecaptcha", "getcaptcha", "showcaptcha",
-            "botdetect", "drawtext", "drawimage", "capimg", "codeimg", "codeimage",
-            "jpegimage", "kaptcha", "imagehandler", "validate", "image.aspx",
-            "img.aspx", ".ashx", "captchaimage.axd", ".axd", "imgcode", "imgcap"
+            "captcha", "cimage", "verify", "verifyimage", "secimg", "random", "randimg",
+            "security", "turing", "generatecaptcha", "getcaptcha", "getcap", "showcaptcha",
+            "botdetect", "drawtext", "drawimage", "capimg", "cap.aspx", "captchacode",
+            "captchaimg", "codeimg", "codeimage", "code.aspx", "jpegimage", "kaptcha",
+            "imagehandler", "validate", "image.aspx", "img.aspx", "img.ashx", ".ashx",
+            "captchaimage.axd", ".axd", "imgcode", "imgcap"
         )
         return explicitTokens.any { token -> meta.contains(token) }
     }
@@ -2303,7 +2340,7 @@ object AspNetPortalClient {
             }
         }
 
-        for (img in candidateImgs.take(6)) {
+        for (img in candidateImgs.take(12)) {
             val rawSrc = img.attr("src").trim()
             if (rawSrc.isBlank()) continue
             if (rawSrc.startsWith("data:image", ignoreCase = true)) {
@@ -2315,7 +2352,7 @@ object AspNetPortalClient {
             }
             val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
             val pinnedUrl = pinUrlToPreferredHost(absUrl)
-            val safeAbsUrl = PortalUrlPolicy.validatePortalUrl(pinnedUrl) ?: PortalUrlPolicy.validatePortalUrl(absUrl)
+            val safeAbsUrl = validateOrUpgradeOfficialAssetUrl(pinnedUrl) ?: validateOrUpgradeOfficialAssetUrl(absUrl)
             if (safeAbsUrl != null && fetchImageOverNetwork) {
                 val bytes = fetchImageBytesRaw(safeAbsUrl, currentUrl)
                 if (bytes != null) {
@@ -2332,7 +2369,7 @@ object AspNetPortalClient {
             } else {
                 val absUrl = img.absUrl("src").trim().ifBlank { resolveRelativeUrl(currentUrl, rawSrc) }
                 val pinnedUrl = pinUrlToPreferredHost(absUrl)
-                PortalUrlPolicy.validatePortalUrl(pinnedUrl) ?: PortalUrlPolicy.validatePortalUrl(absUrl)
+                validateOrUpgradeOfficialAssetUrl(pinnedUrl) ?: validateOrUpgradeOfficialAssetUrl(absUrl)
             }
         }
 

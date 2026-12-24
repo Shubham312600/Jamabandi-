@@ -1114,12 +1114,17 @@ fun NativeLookupScreen(
                                                 modifier = Modifier
                                                     .weight(0.42f)
                                                     .height(48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable(enabled = !uiState.isLoading && !uiState.isPostingBack) {
+                                                        if (page.hiddenFields.isNotEmpty()) onRefreshCaptcha() else onReloadPage()
+                                                    }
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
-                                                        text = "No image yet",
+                                                        text = if (uiState.isPostingBack) "Loading…" else "Tap to load",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.SemiBold,
                                                         maxLines = 1
                                                     )
                                                 }

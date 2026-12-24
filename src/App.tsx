@@ -798,7 +798,7 @@ export function App() {
           selectValues: updatedSelects,
           radioValues,
           textValues,
-          fetchCaptchaImage: Boolean(lookupPage.captchaImageUrl),
+          fetchCaptchaImage: true,
           sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
         }),
       });
@@ -843,7 +843,7 @@ export function App() {
           selectValues: mergedSelects,
           radioValues: updatedRadios,
           textValues,
-          fetchCaptchaImage: Boolean(lookupPage.captchaImageUrl),
+          fetchCaptchaImage: true,
           sourceModuleUrl: resolvePortalUrl(lookupSection, discoveredMenu),
         }),
       });
