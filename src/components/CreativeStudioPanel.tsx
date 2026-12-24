@@ -22,8 +22,8 @@ import {
   sanitizeExportFileName,
   shareFileDirectly,
   XLSX_MIME,
-  type ExportTable,
 } from '../utils/documentExport.ts';
+import type { ParsedResultTable } from '../shared/types.ts';
 import { downloadDataUrlAsPdf, generatePdfDataUrlFromTables } from '../utils/storage.ts';
 import {
   DRIVE_FOLDER_NAME,
@@ -151,16 +151,12 @@ async function rasterizeSvgToPngBytes(
   });
 }
 
-function builtDocToExportTables(doc: AiBuiltDocument): ExportTable[] {
-  const tables: ExportTable[] = [];
-  for (const t of doc.tables) {
-    tables.push({
-      title: t.title || undefined,
-      headers: t.headers,
-      rows: t.rows,
-    });
-  }
-  return tables;
+function builtDocToExportTables(doc: AiBuiltDocument): ParsedResultTable[] {
+  return doc.tables.map((t) => ({
+    title: t.title || 'Data Table',
+    headers: t.headers,
+    rows: t.rows,
+  }));
 }
 
 function builtDocToBodyText(doc: AiBuiltDocument): string {
@@ -369,6 +365,7 @@ export function CreativeStudioPanel({
     if (format === 'pdf') {
       const { dataUrl } = generatePdfDataUrlFromTables({
         title: docResult.title,
+        sourceUrl: 'AI Builder Studio (Draft)',
         metadataLine: docResult.metadataLine,
         serverNotice: builtDocToBodyText(docResult).slice(0, 600),
         tables: builtDocToExportTables(docResult),
@@ -410,6 +407,7 @@ export function CreativeStudioPanel({
     if (!docResult) return;
     const { dataUrl } = generatePdfDataUrlFromTables({
       title: docResult.title,
+      sourceUrl: 'AI Builder Studio (Draft)',
       metadataLine: docResult.metadataLine,
       serverNotice: builtDocToBodyText(docResult).slice(0, 600),
       tables: builtDocToExportTables(docResult),
