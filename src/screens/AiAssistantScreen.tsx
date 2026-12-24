@@ -73,6 +73,14 @@ import {
   describeToolRiskTier,
 } from '../utils/nakalIntelligence.ts';
 import { executeJamabandiTool, type AiExecutorRuntime } from '../utils/aiExecutor.ts';
+import { RichMessageRenderer } from '../components/RichMessageRenderer.tsx';
+import {
+  CreativeStudioPanel,
+  type CharacterPersonaMode,
+} from '../components/CreativeStudioPanel.tsx';
+
+const AI_CHARACTER_MODE_KEY = 'jamabandi_character_mode_v1';
+const AI_REDUCED_MOTION_KEY = 'jamabandi_reduced_motion_v1';
 
 type AiSubTab = 'chat' | 'nakal' | 'tools' | 'activity' | 'memory';
 
@@ -292,88 +300,6 @@ async function parseJsonSafe<T>(res: Response): Promise<{ ok: true; data: T } | 
   }
 }
 
-function renderInlineFormatting(text: string): React.ReactNode[] {
-  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
-  return tokens.map((tok, i) => {
-    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
-      return (
-        <strong key={i} className="font-semibold">
-          {tok.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
-      return (
-        <em key={i} className="italic opacity-90">
-          {tok.slice(1, -1)}
-        </em>
-      );
-    }
-    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
-      return (
-        <code key={i} className="rounded bg-black/10 px-1 py-0.5 text-[11px] dark:bg-white/10">
-          {tok.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={i}>{tok}</React.Fragment>;
-  });
-}
-
-function renderFormattedMessage(text: string): React.ReactNode {
-  const lines = text.split('\n');
-  const blocks: React.ReactNode[] = [];
-  let listItems: React.ReactNode[] = [];
-
-  const flushList = (key: string) => {
-    if (listItems.length > 0) {
-      blocks.push(
-        <ul key={key} className="my-1 ml-4 list-disc space-y-0.5">
-          {listItems}
-        </ul>,
-      );
-      listItems = [];
-    }
-  };
-
-  lines.forEach((rawLine, idx) => {
-    const line = rawLine.trim();
-    if (!line) {
-      flushList(`ul_${idx}`);
-      return;
-    }
-    if (/^-{3,}$/.test(line)) {
-      flushList(`ul_${idx}`);
-      blocks.push(<hr key={`hr_${idx}`} className="my-1.5 border-[var(--color-outline)]" />);
-      return;
-    }
-    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
-    if (headingMatch) {
-      flushList(`ul_${idx}`);
-      blocks.push(
-        <p key={`h_${idx}`} className="mt-1 font-bold text-[var(--color-on-surface)]">
-          {renderInlineFormatting(headingMatch[1])}
-        </p>,
-      );
-      return;
-    }
-    const bulletMatch = line.match(/^(?:[-*•])\s+(.+)$/);
-    if (bulletMatch) {
-      listItems.push(<li key={`li_${idx}`}>{renderInlineFormatting(bulletMatch[1])}</li>);
-      return;
-    }
-    flushList(`ul_${idx}`);
-    blocks.push(
-      <p key={`p_${idx}`} className="whitespace-pre-wrap">
-        {renderInlineFormatting(rawLine)}
-      </p>,
-    );
-  });
-  flushList('ul_end');
-
-  return <div className="space-y-1">{blocks}</div>;
-}
-
 export function AiAssistantScreen({
   language,
   appContext,
@@ -431,6 +357,35 @@ export function AiAssistantScreen({
   const [sonarBurstId, setSonarBurstId] = useState(0);
   const [sendLaunchId, setSendLaunchId] = useState(0);
   const [namasteGlowId, setNamasteGlowId] = useState(0);
+  const [characterMode, setCharacterMode] = useState<CharacterPersonaMode>(() => {
+    const stored = loadJson<string>(AI_CHARACTER_MODE_KEY, 'friendly');
+    return stored === 'friendly' ||
+      stored === 'professional' ||
+      stored === 'tutor' ||
+      stored === 'creative' ||
+      stored === 'concise'
+      ? stored
+      : 'friendly';
+  });
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() =>
+    loadJson<boolean>(AI_REDUCED_MOTION_KEY, false),
+  );
+  const handleChangeCharacterMode = useCallback((mode: CharacterPersonaMode) => {
+    setCharacterMode(mode);
+    try {
+      localStorage.setItem(AI_CHARACTER_MODE_KEY, JSON.stringify(mode));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+  const handleToggleReducedMotion = useCallback((next: boolean) => {
+    setReducedMotion(next);
+    try {
+      localStorage.setItem(AI_REDUCED_MOTION_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
   const robotTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
   const celebrateTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -1669,18 +1624,23 @@ export function AiAssistantScreen({
                 const structuredRows = extractStructuredRows(msg);
                 const noteText = getCardNoteText(msg, isHindi);
                 const isCopied = copiedMsgId === msg.id;
+                const looksLikeStructuredBlock =
+                  /^(?:#{1,3}\s|\|.*\|)|```|(?:^|\n)(?:Note|Warning|Tip|Important|Caution):|\s(?:->|→)\s/m.test(
+                    msg.text,
+                  ) || msg.text.trimStart().startsWith('{');
                 const isRichReply =
                   Boolean(msg.error) ||
                   structuredRows.length > 0 ||
                   Boolean(msg.pendingToolCalls?.length) ||
-                  Boolean(msg.toolResults?.length);
+                  Boolean(msg.toolResults?.length) ||
+                  looksLikeStructuredBlock;
 
                 if (!isRichReply) {
                   return (
                     <div
                       key={msg.id}
                       data-testid="chat-assistant-card"
-                      className="animate-msg-ai flex items-end gap-2"
+                      className={`${reducedMotion ? '' : 'animate-msg-ai'} flex items-end gap-2`}
                     >
                       <button
                         type="button"
@@ -1691,7 +1651,11 @@ export function AiAssistantScreen({
                         <AiRobotAvatar className="h-10 w-10" />
                       </button>
                       <div className="max-w-[72%] rounded-[18px] rounded-tl-[6px] bg-[#CBE6FB] px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-[#003C71] shadow-[0_2px_8px_rgba(14,82,135,0.06)] dark:bg-[#15365E] dark:text-white sm:text-[13.5px]">
-                        {renderFormattedMessage(msg.text)}
+                        <RichMessageRenderer
+                          rawText={msg.text}
+                          isHindi={isHindi}
+                          onCopyFeedback={onNotify}
+                        />
                       </div>
                       <span className="mb-0.5 shrink-0 text-[10.5px] font-medium text-[#3C6687] dark:text-[#8FB0CE]">
                         {formatChatTimestamp(msg.createdAtMillis)}
@@ -1704,7 +1668,7 @@ export function AiAssistantScreen({
                   <div
                     key={msg.id}
                     data-testid="chat-assistant-card"
-                    className="animate-msg-ai flex items-start gap-2"
+                    className={`${reducedMotion ? '' : 'animate-msg-ai'} flex items-start gap-2`}
                   >
                     <button
                       type="button"
@@ -1724,7 +1688,11 @@ export function AiAssistantScreen({
                         }`}
                       >
                         <div className="text-[13px] font-medium leading-relaxed text-[#003C71] dark:text-white">
-                          {renderFormattedMessage(msg.text)}
+                          <RichMessageRenderer
+                            rawText={msg.text}
+                            isHindi={isHindi}
+                            onCopyFeedback={onNotify}
+                          />
                         </div>
 
                         {structuredRows.length > 0 && (
@@ -2441,6 +2409,13 @@ export function AiAssistantScreen({
       {/* -------------------- AI TOOLS TAB -------------------- */}
       {subTab === 'tools' && (
         <div className="space-y-3">
+          <CreativeStudioPanel
+            isHindi={isHindi}
+            characterMode={characterMode}
+            reducedMotion={reducedMotion}
+            onChangeCharacterMode={handleChangeCharacterMode}
+            onToggleReducedMotion={handleToggleReducedMotion}
+          />
           <div className="flex flex-wrap gap-1.5">
             {(['all', 'navigation', 'portal', 'nakal', 'vault', 'calculator', 'guide', 'preferences'] as const).map(
               (cat) => (
@@ -2769,7 +2744,11 @@ export function AiAssistantScreen({
 
               <div className="flex-1 space-y-3 overflow-y-auto p-4 text-[13px] text-[#245778] dark:text-[#DCEEFF]">
                 <div className="rounded-[16px] border border-[#DCEEF9] bg-[#F7FCFF] p-3 text-[#003C71] dark:border-[#1E3B63] dark:bg-[#102747] dark:text-white">
-                  {renderFormattedMessage(detailModalMsg.text)}
+                  <RichMessageRenderer
+                    rawText={detailModalMsg.text}
+                    isHindi={isHindi}
+                    onCopyFeedback={onNotify}
+                  />
                 </div>
 
                 {rows.length > 0 && (

@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -147,6 +148,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import com.example.ai.AiAgentCoordinator
 import com.example.ai.AiAttachmentMeta
+import com.example.ai.AiCharacterExpression
+import com.example.ai.AiCharacterMode
+import com.example.ai.AiCharacterPrefsStore
 import com.example.ai.AiChatMessage
 import com.example.ai.AiConnectionMode
 import com.example.ai.AiMemoryNote
@@ -154,10 +158,13 @@ import com.example.ai.AiModelOption
 import com.example.ai.AiPersona
 import com.example.ai.AiRepository
 import com.example.ai.AiToolCategory
+import com.example.ai.ChatHistoryStore
 import com.example.ai.GeminiKeyStore
 import com.example.ai.JamabandiToolRegistry
 import com.example.ai.NakalCalculator
 import com.example.ai.PendingToolCall
+import com.example.ai.PersistedChatSession
+import com.example.ai.RichResponseParser
 import com.example.ai.ToolApprovalPolicy
 import com.example.ai.ToolExecutionResult
 import com.example.data.local.SavedRecordEntity
@@ -166,6 +173,7 @@ import com.example.ui.components.FloatingPillToast
 import com.example.ui.components.GoogleGMark
 import com.example.ui.components.NamasteShimmerSweep
 import com.example.ui.components.OnlineStatusPill
+import com.example.ui.components.RichMessageContent
 import com.example.ui.components.SoftBlueBackgroundCurve
 import com.example.ui.components.SoftBlueTokens
 import com.example.ui.components.TypingDotsBubble
@@ -289,10 +297,11 @@ private fun exportMessageToInformationalPdf(
             textSize = 11.5f
             isAntiAlias = true
         }
+        val cleanBody = RichResponseParser.toPlainExportText(message.text).ifBlank { message.text }
         val bodyLayout = StaticLayout.Builder.obtain(
-            message.text,
+            cleanBody,
             0,
-            message.text.length,
+            cleanBody.length,
             bodyPaint,
             pageWidth - 72
         )
@@ -456,9 +465,28 @@ fun AiAssistantScreen(
     var shareUnit by remember { mutableStateOf("kanal") }
     var shareFractionInput by remember { mutableStateOf("") }
 
-    // Chat UI, multi-session history & Easter egg state
+    // Persistent on-device chat history & AI character preferences
+    val historyStore = remember(context) { ChatHistoryStore(context) }
+    val characterPrefsStore = remember(context) { AiCharacterPrefsStore(context) }
+    var characterMode by remember { mutableStateOf(characterPrefsStore.loadMode()) }
+    var reducedMotion by remember { mutableStateOf(characterPrefsStore.loadReducedMotion()) }
+    var characterExpression by remember { mutableStateOf(AiCharacterExpression.IDLE) }
+
     val messages = remember { mutableStateListOf<AiChatMessage>() }
-    val chatSessions = remember { mutableStateListOf<ChatSessionRecord>() }
+    val chatSessions = remember {
+        mutableStateListOf<ChatSessionRecord>().apply {
+            historyStore.loadSessions().forEach { saved ->
+                add(
+                    ChatSessionRecord(
+                        id = saved.id,
+                        title = saved.title,
+                        updatedAtMillis = saved.updatedAtMillis,
+                        messages = saved.messages
+                    )
+                )
+            }
+        }
+    }
     var activeSessionId by remember { mutableStateOf("sess_${System.currentTimeMillis()}") }
     val attachments = remember { mutableStateListOf<AiAttachmentMeta>() }
     val memoryNotes = remember { mutableStateListOf<AiMemoryNote>() }
@@ -580,6 +608,19 @@ fun AiAssistantScreen(
         }
     }
 
+    fun flushSessionsToDisk() {
+        historyStore.saveSessions(
+            chatSessions.map { sess ->
+                PersistedChatSession(
+                    id = sess.id,
+                    title = sess.title,
+                    updatedAtMillis = sess.updatedAtMillis,
+                    messages = sess.messages
+                )
+            }
+        )
+    }
+
     fun persistCurrentSessionIfNeeded() {
         if (messages.isEmpty()) return
         val firstUser = messages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
@@ -593,9 +634,14 @@ fun AiAssistantScreen(
         val idx = chatSessions.indexOfFirst { it.id == activeSessionId }
         if (idx >= 0) {
             chatSessions[idx] = updated
+            if (idx > 0) {
+                chatSessions.removeAt(idx)
+                chatSessions.add(0, updated)
+            }
         } else {
             chatSessions.add(0, updated)
         }
+        flushSessionsToDisk()
     }
 
     fun startNewChatSession() {
@@ -638,6 +684,8 @@ fun AiAssistantScreen(
                 text = text.ifBlank { "Inspect attached document(s)." }
             )
         )
+        persistCurrentSessionIfNeeded()
+        characterExpression = AiCharacterExpression.THINKING
         scope.launch {
             runCatching { listState.animateScrollToItem((messages.size).coerceAtLeast(0)) }
         }
@@ -651,6 +699,7 @@ fun AiAssistantScreen(
             put("currentScreen", "ai")
             put("language", languageCode)
             put("pageRevision", currentPageRevision)
+            put("characterMode", characterMode.id)
         }
 
         scope.launch {
@@ -665,6 +714,7 @@ fun AiAssistantScreen(
             )
             isSending = false
             if (!reply.ok) {
+                characterExpression = AiCharacterExpression.ERROR
                 messages.add(
                     AiChatMessage(
                         id = "e_${System.currentTimeMillis()}",
@@ -673,9 +723,11 @@ fun AiAssistantScreen(
                         errorCode = reply.errorCode
                     )
                 )
+                persistCurrentSessionIfNeeded()
                 return@launch
             }
             activeTurnToken = reply.turnStateToken
+            characterExpression = AiCharacterExpression.EXPLAINING
             messages.add(
                 AiChatMessage(
                     id = "a_${System.currentTimeMillis()}",
@@ -689,6 +741,7 @@ fun AiAssistantScreen(
                     }
                 )
             )
+            persistCurrentSessionIfNeeded()
         }
     }
 
@@ -702,9 +755,11 @@ fun AiAssistantScreen(
                 toolResults = listOf(res)
             )
         )
+        persistCurrentSessionIfNeeded()
         val token = activeTurnToken ?: return
         scope.launch {
             isSending = true
+            characterExpression = AiCharacterExpression.THINKING
             val cont = aiRepository.continueTurn(
                 turnStateToken = token,
                 results = listOf(res),
@@ -713,12 +768,14 @@ fun AiAssistantScreen(
                     put("currentScreen", "ai")
                     put("language", languageCode)
                     put("pageRevision", currentPageRevision)
+                    put("characterMode", characterMode.id)
                 },
                 model = selectedModel
             )
             isSending = false
             if (cont.ok && !cont.reply.isNullOrBlank()) {
                 activeTurnToken = cont.turnStateToken
+                characterExpression = AiCharacterExpression.SUCCESS
                 messages.add(
                     AiChatMessage(
                         id = "ac_${System.currentTimeMillis()}",
@@ -727,6 +784,7 @@ fun AiAssistantScreen(
                         pendingToolCalls = cont.pendingToolCalls
                     )
                 )
+                persistCurrentSessionIfNeeded()
             }
         }
     }
@@ -1425,7 +1483,8 @@ fun AiAssistantScreen(
                                             isCopied = copiedMsgId == msg.id,
                                             onRobotTap = { handleRobotTap() },
                                             onCopy = {
-                                                clipboard.setText(AnnotatedString(msg.text))
+                                                val clean = RichResponseParser.toPlainExportText(msg.text).ifBlank { msg.text }
+                                                clipboard.setText(AnnotatedString(clean))
                                                 copiedMsgId = msg.id
                                                 onShowMessage(if (isHindi) "कॉपी किया गया" else "Copied to clipboard")
                                             },
@@ -1794,6 +1853,95 @@ fun AiAssistantScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            item(key = "tools_character_studio") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = cardBg,
+                                    border = BorderStroke(1.dp, cardBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(13.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Filled.Palette, contentDescription = null, tint = accentInk, modifier = Modifier.size(18.dp))
+                                                Column {
+                                                    Text(
+                                                        text = if (isHindi) "जमाबंदी मित्र एवं क्रिएटिव स्टूडियो" else "Jamabandi Mitra & Creative Studio",
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 12.5.sp,
+                                                        color = primaryInk
+                                                    )
+                                                    Text(
+                                                        text = if (isHindi) "स्थिति: ${characterExpression.labelHi}" else "Status: ${characterExpression.label} • Persona & media studio",
+                                                        fontSize = 10.5.sp,
+                                                        color = mutedInk
+                                                    )
+                                                }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(if (isHindi) "कम मोशन" else "Calm", fontSize = 10.sp, color = mutedInk)
+                                                Switch(
+                                                    checked = reducedMotion,
+                                                    onCheckedChange = {
+                                                        reducedMotion = it
+                                                        characterPrefsStore.saveReducedMotion(it)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            AiCharacterMode.values().forEach { mode ->
+                                                FilterChip(
+                                                    selected = characterMode == mode,
+                                                    onClick = {
+                                                        characterMode = mode
+                                                        characterPrefsStore.saveMode(mode)
+                                                    },
+                                                    label = { Text(if (isHindi) mode.labelHi else mode.label, fontSize = 11.sp) }
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isDark) Color(0xFF33260F) else Color(0xFFFFFBEB),
+                                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Icon(Icons.Filled.Info, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(15.dp))
+                                                Text(
+                                                    text = if (isHindi) {
+                                                        "इमेज/वीडियो जनरेशन के लिए बिलिंग-सक्षम प्रोवाइडर API कुंजी सर्वर पर आवश्यक है। कोई नकली मीडिया नहीं दिखाया जाता।"
+                                                    } else {
+                                                        "Image & video generation require a billing-enabled media provider configured on the backend. No simulated media is displayed."
+                                                    },
+                                                    fontSize = 10.5.sp,
+                                                    lineHeight = 14.5.sp,
+                                                    color = if (isDark) Color(0xFFFDE68A) else Color(0xFF78350F)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item(key = "tools_memory_shortcut") {
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),
@@ -2350,6 +2498,7 @@ fun AiAssistantScreen(
                                                             messages.clear()
                                                             activeSessionId = "sess_${System.currentTimeMillis()}"
                                                         }
+                                                        flushSessionsToDisk()
                                                     },
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -2484,7 +2633,8 @@ private fun AssistantChatCard(
     onDenyTool: (PendingToolCall) -> Unit
 ) {
     val structuredRows = remember(msg.id, msg.toolResults) { extractStructuredRows(msg) }
-    val isRichCard = structuredRows.isNotEmpty() || msg.pendingToolCalls.isNotEmpty() || msg.errorCode != null
+    val parsedRich = remember(msg.id, msg.text) { RichResponseParser.parse(msg.text) }
+    val isRichCard = parsedRich.isRichLayout || structuredRows.isNotEmpty() || msg.pendingToolCalls.isNotEmpty() || msg.errorCode != null
     var visible by remember(msg.id) { mutableStateOf(false) }
     LaunchedEffect(msg.id) { visible = true }
 
@@ -2537,12 +2687,11 @@ private fun AssistantChatCard(
                             .clickable(onClick = onViewDetails)
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text(
-                            text = msg.text,
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = primaryInk
+                        RichMessageContent(
+                            rawText = msg.text,
+                            isDark = isDark,
+                            isHindi = isHindi,
+                            parsedOverride = parsedRich
                         )
                     }
                     Text(
@@ -2626,12 +2775,11 @@ private fun AssistantChatCard(
                     modifier = Modifier.padding(13.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = msg.text,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = primaryInk
+                    RichMessageContent(
+                        rawText = msg.text,
+                        isDark = isDark,
+                        isHindi = isHindi,
+                        parsedOverride = parsedRich
                     )
 
                     if (structuredRows.isNotEmpty()) {

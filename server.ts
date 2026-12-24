@@ -913,6 +913,41 @@ app.get('/api/ai/status', aiStatusRateLimiter, (_req, res) => {
   res.json(getAiStatus());
 });
 
+app.get('/api/ai/capabilities', aiStatusRateLimiter, (_req, res) => {
+  const aiStatus = getAiStatus();
+  const unconfiguredReason =
+    'A paid Gemini media API key has not been enabled for this deployment yet. Text assistance remains available.';
+  res.json({
+    ok: true,
+    text: {
+      available: aiStatus.configured,
+      models: aiStatus.models.map((m) => ({ id: m.id, label: m.label })),
+    },
+    imageGeneration: {
+      configured: false,
+      provider: 'gemini-image',
+      aspectRatios: ['1:1', '3:4', '4:3', '16:9'],
+      reason: unconfiguredReason,
+    },
+    imageEditing: {
+      configured: false,
+      provider: 'gemini-image',
+      reason: unconfiguredReason,
+    },
+    videoGeneration: {
+      configured: false,
+      provider: 'gemini-video',
+      reason: unconfiguredReason,
+    },
+    imageToVideo: {
+      configured: false,
+      provider: 'gemini-video',
+      reason: unconfiguredReason,
+    },
+    limits: aiStatus.limits,
+  });
+});
+
 // Abuse-protection quota gate for all state-changing AI model endpoints
 app.use('/api/ai', (req, res, next) => {
   if (req.method !== 'POST') {

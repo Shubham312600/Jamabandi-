@@ -29,12 +29,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Home
@@ -477,6 +480,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
+        val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -521,7 +525,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 )
             },
             bottomBar = {
-                if (!useNavigationRail) {
+                if (!useNavigationRail && !isImeVisible) {
                     JamabandiBottomNav(
                         destinations = destinations,
                         currentRoute = currentRoute,
@@ -534,6 +538,7 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (useNavigationRail) {
                     JamabandiNavRail(
