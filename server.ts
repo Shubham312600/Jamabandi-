@@ -43,8 +43,10 @@ import {
   extractNakalDocument,
   getAiStatus,
   isAiKeyConfigured,
+  runAiBuildDocument,
   runAiChatTurn,
   runAiDraft,
+  runAiGenerateVisual,
   verifyAiAuthHeader,
 } from './src/server/aiAgent.ts';
 import { AiQuotaGuard } from './src/server/aiQuota.ts';
@@ -916,7 +918,7 @@ app.get('/api/ai/status', aiStatusRateLimiter, (_req, res) => {
 app.get('/api/ai/capabilities', aiStatusRateLimiter, (_req, res) => {
   const aiStatus = getAiStatus();
   const unconfiguredReason =
-    'A paid Gemini media API key has not been enabled for this deployment yet. Text assistance remains available.';
+    'Photorealistic raster image/video generation requires a paid Gemini media API key (not enabled). Free Vector / Diagram SVG Designer and PDF/DOCX/Excel Document Builder are active!';
   res.json({
     ok: true,
     text: {
@@ -925,6 +927,18 @@ app.get('/api/ai/capabilities', aiStatusRateLimiter, (_req, res) => {
         id: m.id,
         label: m.label,
       })),
+    },
+    vectorDesigner: {
+      configured: aiStatus.available,
+      provider: 'gemini-helium-svg',
+      aspectRatios: ['1:1', '4:3', '16:9', '3:4'],
+      exports: ['svg', 'png'],
+    },
+    documentBuilder: {
+      configured: aiStatus.available,
+      provider: 'gemini-helium-docs',
+      docTypes: ['report', 'application', 'table', 'checklist', 'summary', 'letter'],
+      formats: ['pdf', 'docx', 'xlsx'],
     },
     imageGeneration: {
       configured: false,
@@ -1061,6 +1075,42 @@ app.post('/api/ai/draft', async (req, res) => {
   const result = await runAiDraft({
     kind: body.kind,
     details: body.details,
+    language: body.language,
+    model: body.model,
+  });
+  const status = result.ok
+    ? 200
+    : result.errorCode === 'INVALID_INPUT'
+      ? 400
+      : result.errorCode === 'AI_KEY_MISSING'
+        ? 503
+        : 502;
+  res.status(status).json(result);
+});
+
+app.post('/api/ai/generate-visual', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const result = await runAiGenerateVisual({
+    prompt: body.prompt,
+    aspectRatio: body.aspectRatio,
+    style: body.style,
+    model: body.model,
+  });
+  const status = result.ok
+    ? 200
+    : result.errorCode === 'INVALID_INPUT'
+      ? 400
+      : result.errorCode === 'AI_KEY_MISSING'
+        ? 503
+        : 502;
+  res.status(status).json(result);
+});
+
+app.post('/api/ai/build-document', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const result = await runAiBuildDocument({
+    prompt: body.prompt,
+    docType: body.docType,
     language: body.language,
     model: body.model,
   });

@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -28,8 +34,12 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
@@ -45,6 +55,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -55,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,8 +88,11 @@ import com.example.BuildConfig
 import com.example.ai.AiConnectionMode
 import com.example.ai.AiRepository
 import com.example.ai.GeminiKeyStore
+import com.example.auth.DriveAuthOutcome
+import com.example.auth.DriveFileItem
 import com.example.auth.GoogleAccountUser
 import com.example.auth.GoogleAuthManager
+import com.example.auth.GoogleDriveManager
 import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.PortalSection
 import com.example.data.preferences.AppThemeMode
@@ -85,6 +100,12 @@ import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
 import com.example.ui.components.GoogleGMark
 import kotlinx.coroutines.launch
+
+private tailrec fun Context.findGuideActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findGuideActivity()
+    else -> null
+}
 
 @Composable
 fun GuideScreen(
@@ -119,6 +140,95 @@ fun GuideScreen(
     var authMessage by remember { mutableStateOf<String?>(null) }
     var authIsError by remember { mutableStateOf(false) }
     val isSignInConfigured = remember(context) { GoogleAuthManager.isGoogleSignInReady(context) }
+    val isDriveConnected by GoogleDriveManager.connectedFlow.collectAsState()
+    val driveFiles by GoogleDriveManager.filesFlow.collectAsState()
+    var driveBusy by remember { mutableStateOf(false) }
+    var driveMessage by remember { mutableStateOf<String?>(null) }
+    var driveIsError by remember { mutableStateOf(false) }
+    var pendingDeleteDriveFile by remember { mutableStateOf<DriveFileItem?>(null) }
+
+    fun refreshDriveList() {
+        driveBusy = true
+        driveMessage = null
+        driveIsError = false
+        scope.launch {
+            val res = GoogleDriveManager.listFiles()
+            driveBusy = false
+            res.onSuccess { list ->
+                driveIsError = false
+                driveMessage = if (isHindi) {
+                    "\"${GoogleDriveManager.DRIVE_FOLDER_NAME}\" में ${list.size} फ़ाइलें।"
+                } else {
+                    "Synced ${list.size} file(s) from \"${GoogleDriveManager.DRIVE_FOLDER_NAME}\"."
+                }
+            }.onFailure { err ->
+                driveIsError = true
+                driveMessage = err.message ?: "Unable to load Google Drive files."
+            }
+        }
+    }
+
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val act = context.findGuideActivity() ?: return@rememberLauncherForActivityResult
+        when (val outcome = GoogleDriveManager.handleAuthorizationResult(act, result.data)) {
+            is DriveAuthOutcome.Authorized -> {
+                driveIsError = false
+                driveMessage = if (isHindi) "Google Drive कनेक्ट हो गया!" else "Google Drive connected!"
+                refreshDriveList()
+            }
+            is DriveAuthOutcome.Error -> {
+                driveBusy = false
+                driveIsError = true
+                driveMessage = outcome.message
+            }
+            is DriveAuthOutcome.NeedsResolution -> {
+                driveBusy = false
+            }
+        }
+    }
+
+    val driveUploadPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        driveBusy = true
+        driveMessage = null
+        driveIsError = false
+        scope.launch {
+            val uploadRes = runCatching {
+                val resolver = context.contentResolver
+                val mime = resolver.getType(uri) ?: "application/octet-stream"
+                var fileName = "Jamabandi_Upload"
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) fileName = c.getString(idx) ?: fileName
+                    }
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read selected file.")
+                if (bytes.size > 20 * 1024 * 1024) {
+                    error("File is larger than 20 MB limit.")
+                }
+                GoogleDriveManager.uploadBytes(bytes, fileName, mime).getOrThrow()
+            }
+            driveBusy = false
+            uploadRes.onSuccess { item ->
+                driveIsError = false
+                driveMessage = if (isHindi) {
+                    "\"${item.name}\" Google Drive में अपलोड हुई।"
+                } else {
+                    "Uploaded \"${item.name}\" to ${GoogleDriveManager.DRIVE_FOLDER_NAME}."
+                }
+            }.onFailure { err ->
+                driveIsError = true
+                driveMessage = err.message ?: "Drive upload failed."
+            }
+        }
+    }
+
     var geminiKeyDraft by remember { mutableStateOf("") }
     var hasGeminiKey by remember { mutableStateOf(geminiKeyStore.hasKey()) }
     var maskedGeminiKey by remember { mutableStateOf(geminiKeyStore.maskedPreview().orEmpty()) }
@@ -132,6 +242,49 @@ fun GuideScreen(
     }
     LaunchedEffect(syncTokenRefreshSeconds) {
         customTimerText = if (syncTokenRefreshSeconds > 0) syncTokenRefreshSeconds.toString() else ""
+    }
+
+    pendingDeleteDriveFile?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!driveBusy) pendingDeleteDriveFile = null },
+            title = { Text(if (isHindi) "Google Drive से फ़ाइल हटाएं?" else "Delete file from Google Drive?") },
+            text = {
+                Text(
+                    if (isHindi) {
+                        "क्या आप वाकई \"${target.name}\" को Google Drive से स्थायी रूप से हटाना चाहते हैं?"
+                    } else {
+                        "Are you sure you want to permanently delete \"${target.name}\" from Google Drive? This cannot be undone."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !driveBusy,
+                    onClick = {
+                        driveBusy = true
+                        scope.launch {
+                            val res = GoogleDriveManager.deleteFile(target.id)
+                            driveBusy = false
+                            pendingDeleteDriveFile = null
+                            res.onSuccess {
+                                driveIsError = false
+                                driveMessage = if (isHindi) "\"${target.name}\" हटाई गई।" else "Deleted \"${target.name}\" from Drive."
+                            }.onFailure { err ->
+                                driveIsError = true
+                                driveMessage = err.message ?: "Delete failed."
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isHindi) "हटाएं" else "Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !driveBusy, onClick = { pendingDeleteDriveFile = null }) {
+                    Text(strings.cancelLabel)
+                }
+            }
+        )
     }
 
     if (showResetSessionConfirm) {
@@ -276,56 +429,256 @@ fun GuideScreen(
                                 }
                             }
                         }
-                        // Honest Google Drive status indicator (Android APK uses Firebase Auth only, no Drive OAuth scopes)
+                        // Real Google Drive Manager Card
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isDriveConnected) Color(0xFF0E9F58).copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("settings_google_drive_status")
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isHindi) "Google Drive" else "Google Drive",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDriveConnected) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                                        contentDescription = null,
+                                        tint = if (isDriveConnected) Color(0xFF0E9F58) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp)
                                     )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Google Drive (${GoogleDriveManager.DRIVE_FOLDER_NAME})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (isDriveConnected) {
+                                                if (isHindi) "PDF, DOCX, Excel और SVG/PNG सीधे Drive में सहेजें।" else "Back up PDF, DOCX, Excel, and SVG/PNG directly to Drive."
+                                            } else {
+                                                if (isHindi) "Drive फ़ोल्डर से जुड़ने के लिए अनुमति दें।" else "Authorize access to create & sync your \"${GoogleDriveManager.DRIVE_FOLDER_NAME}\" folder."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (isDriveConnected) Color(0xFFD1FAE5) else Color(0xFFFEF3C7)
+                                    ) {
+                                        Text(
+                                            text = if (isDriveConnected) {
+                                                if (isHindi) "कनेक्ट है" else "Connected"
+                                            } else {
+                                                if (isHindi) "कनेक्ट नहीं" else "Not connected"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isDriveConnected) Color(0xFF065F46) else Color(0xFF92400E),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!isDriveConnected) {
+                                        Button(
+                                            enabled = !driveBusy,
+                                            onClick = {
+                                                val act = context.findGuideActivity() ?: return@Button
+                                                driveBusy = true
+                                                driveMessage = null
+                                                driveIsError = false
+                                                scope.launch {
+                                                    when (val outcome = GoogleDriveManager.requestAuthorization(act)) {
+                                                        is DriveAuthOutcome.Authorized -> {
+                                                            driveIsError = false
+                                                            refreshDriveList()
+                                                        }
+                                                        is DriveAuthOutcome.NeedsResolution -> {
+                                                            driveAuthLauncher.launch(outcome.intentSenderRequest)
+                                                        }
+                                                        is DriveAuthOutcome.Error -> {
+                                                            driveBusy = false
+                                                            driveIsError = true
+                                                            driveMessage = outcome.message
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier.testTag("settings_connect_drive_btn")
+                                        ) {
+                                            Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.size(6.dp))
+                                            Text(if (isHindi) "Drive कनेक्ट करें" else "Connect Drive", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    } else {
+                                        Button(
+                                            enabled = !driveBusy,
+                                            onClick = {
+                                                driveUploadPicker.launch(
+                                                    arrayOf(
+                                                        "application/pdf",
+                                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                        "image/*",
+                                                        "text/plain",
+                                                        "text/csv"
+                                                    )
+                                                )
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.size(6.dp))
+                                            Text(if (isHindi) "अपलोड" else "Upload", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        OutlinedButton(
+                                            enabled = !driveBusy,
+                                            onClick = { refreshDriveList() },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.size(4.dp))
+                                            Text(if (isHindi) "रिफ़्रेश" else "Refresh", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://drive.google.com/drive/my-drive"))
+                                                    )
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.size(4.dp))
+                                            Text(if (isHindi) "खोलें" else "Open", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        OutlinedButton(
+                                            enabled = !driveBusy,
+                                            onClick = {
+                                                GoogleDriveManager.clearToken()
+                                                driveIsError = false
+                                                driveMessage = if (isHindi) "Drive डिस्कनेक्ट किया गया।" else "Drive disconnected."
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(if (isHindi) "हटाएं" else "Disconnect", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+
+                                if (driveBusy) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                                        Text(
+                                            if (isHindi) "Google Drive सिंक हो रहा है..." else "Communicating with Google Drive...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                driveMessage?.let { msg ->
                                     Text(
-                                        text = if (isHindi) {
-                                            "Android APK में केवल Firebase साइन-इन है। Drive लिंक सिंक करने के लिए वेब ऐप में Drive कनेक्ट करें।"
-                                        } else {
-                                            "Android APK uses Firebase Sign-In only. Connect Drive in the web app to sync Drive files."
-                                        },
+                                        text = msg,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (driveIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = Color(0xFFFEF3C7)
-                                ) {
-                                    Text(
-                                        text = if (isHindi) "कनेक्ट नहीं" else "Not connected",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF92400E),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+
+                                if (isDriveConnected && driveFiles.isNotEmpty()) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        driveFiles.take(12).forEach { file ->
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.Description,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = file.name,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = GoogleDriveManager.formatBytes(file.sizeBytes),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    if (!file.webViewLink.isNullOrBlank()) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                runCatching {
+                                                                    context.startActivity(
+                                                                        Intent(Intent.ACTION_VIEW, Uri.parse(file.webViewLink))
+                                                                    )
+                                                                }
+                                                            },
+                                                            modifier = Modifier.size(28.dp)
+                                                        ) {
+                                                            Icon(
+                                                                Icons.AutoMirrored.Filled.OpenInNew,
+                                                                contentDescription = "Open ${file.name}",
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    IconButton(
+                                                        onClick = { pendingDeleteDriveFile = file },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.Delete,
+                                                            contentDescription = "Delete ${file.name}",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

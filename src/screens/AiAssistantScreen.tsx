@@ -2564,6 +2564,7 @@ export function AiAssistantScreen({
             reducedMotion={reducedMotion}
             onChangeCharacterMode={handleChangeCharacterMode}
             onToggleReducedMotion={handleToggleReducedMotion}
+            onNotify={onNotify}
           />
           <div className="flex flex-wrap gap-1.5">
             {(['all', 'navigation', 'portal', 'nakal', 'vault', 'calculator', 'guide', 'preferences'] as const).map(

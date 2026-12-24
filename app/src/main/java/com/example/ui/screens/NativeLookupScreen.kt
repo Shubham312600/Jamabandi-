@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.TableChart
@@ -81,6 +82,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +101,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.PlotPresetEntity
+import com.example.auth.GoogleDriveManager
+import com.example.data.portal.NakalDocumentExporter
+import com.example.data.portal.PortalPdfEngine
 import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.FetchMode
 import com.example.data.portal.FormRadioGroup
@@ -1445,6 +1451,65 @@ fun NativeLookupScreen(
                                             Spacer(modifier = Modifier.width(5.dp))
                                             Text(
                                                 text = "Share",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        val driveScope = rememberCoroutineScope()
+                                        var driveSaving by remember { mutableStateOf(false) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (!GoogleDriveManager.isConnected()) {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "Connect Google Drive in Settings first.",
+                                                        android.widget.Toast.LENGTH_LONG
+                                                    ).show()
+                                                    return@OutlinedButton
+                                                }
+                                                driveSaving = true
+                                                driveScope.launch {
+                                                    val res = runCatching {
+                                                        val title = page.pageTitle.ifBlank { "Jamabandi_Nakal" }
+                                                        val bytes = NakalDocumentExporter.buildDocxBytes(
+                                                            title = title,
+                                                            sourceUrl = page.currentUrl,
+                                                            metadataLine = "Saved from Smart Fetch",
+                                                            serverNotice = page.serverNotice,
+                                                            tables = page.tables
+                                                        )
+                                                        val safeName = "${PortalPdfEngine.sanitizeFileName(title)}.docx"
+                                                        GoogleDriveManager.uploadBytes(
+                                                            bytes = bytes,
+                                                            displayName = safeName,
+                                                            mimeType = NakalDocumentExporter.DOCX_MIME
+                                                        ).getOrThrow()
+                                                    }
+                                                    driveSaving = false
+                                                    val msg = res.fold(
+                                                        onSuccess = { "Saved \"${it.name}\" to Google Drive!" },
+                                                        onFailure = { it.message ?: "Drive upload failed." }
+                                                    )
+                                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                                }
+                                            },
+                                            enabled = !driveSaving && !isExportingPdf,
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 36.dp)
+                                                .testTag("lookup_save_drive_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CloudUpload,
+                                                contentDescription = "Save to Google Drive",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = if (driveSaving) "Saving..." else "Drive",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1

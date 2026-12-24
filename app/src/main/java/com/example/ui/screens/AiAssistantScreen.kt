@@ -175,6 +175,7 @@ import com.example.data.portal.NakalDocumentExporter
 import com.example.data.portal.ParsedResultTable
 import com.example.ui.components.AiRobotAvatar
 import com.example.ui.components.FloatingPillToast
+import com.example.ui.components.AiBuilderStudioCard
 import com.example.ui.components.GoogleGMark
 import com.example.ui.components.NamasteShimmerSweep
 import com.example.ui.components.OnlineStatusPill
@@ -2054,6 +2055,20 @@ fun AiAssistantScreen(
                                         }
                                     }
                                 }
+                            }
+                            item(key = "tools_ai_builder_studio") {
+                                AiBuilderStudioCard(
+                                    aiRepository = aiRepository,
+                                    isHindi = isHindi,
+                                    isDark = isDark,
+                                    primaryInk = primaryInk,
+                                    mutedInk = mutedInk,
+                                    cardBg = cardBg,
+                                    cardBorder = cardBorder,
+                                    onNotice = { msg ->
+                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                )
                             }
                             item(key = "tools_memory_shortcut") {
                                 Surface(

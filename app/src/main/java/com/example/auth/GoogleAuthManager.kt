@@ -289,6 +289,7 @@ object GoogleAuthManager {
     }
 
     suspend fun signOut(context: Context) {
+        GoogleDriveManager.clearToken()
         if (ensureInitialized(context)) {
             runCatching { FirebaseAuth.getInstance().signOut() }
         }

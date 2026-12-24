@@ -303,7 +303,7 @@ export function GoogleAccountDriveCard({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="application/pdf,image/png,image/jpeg"
+                accept=".pdf,.docx,.xlsx,.svg,.png,.jpg,.jpeg,.txt,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/svg+xml,image/png,image/jpeg,text/plain,text/csv"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -339,8 +339,8 @@ export function GoogleAccountDriveCard({
                     ? 'अपलोड हो रहा है...'
                     : 'Uploading...'
                   : isHi
-                    ? 'PDF अपलोड करें'
-                    : 'Upload PDF to Drive'}
+                    ? 'फ़ाइल अपलोड करें'
+                    : 'Upload to Drive'}
               </button>
               <button
                 type="button"

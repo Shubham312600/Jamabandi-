@@ -16,6 +16,36 @@ import java.util.concurrent.TimeUnit
  * 2. Optional Custom Companion HTTPS Backend mode (calls a public companion server without browser cookie gates).
  * NEVER embeds any API key in the APK.
  */
+data class GeneratedVisualResult(
+    val title: String,
+    val svg: String,
+    val width: Int,
+    val height: Int,
+    val model: String
+)
+
+data class BuiltDocSection(
+    val heading: String,
+    val paragraphs: List<String>,
+    val bullets: List<String>
+)
+
+data class BuiltDocTable(
+    val title: String,
+    val headers: List<String>,
+    val rows: List<List<String>>
+)
+
+data class BuiltDocumentResult(
+    val title: String,
+    val subtitle: String,
+    val docType: String,
+    val metadataLine: String,
+    val sections: List<BuiltDocSection>,
+    val tables: List<BuiltDocTable>,
+    val footerNote: String,
+    val model: String
+)
 class AiRepository(
     private val baseUrlProvider: () -> String,
     private val connectionModeProvider: () -> AiConnectionMode = { AiConnectionMode.DIRECT_GEMINI },
@@ -536,14 +566,15 @@ class AiRepository(
             "\nUser notes:\n" + memoryNotes.take(10).joinToString("\n") { "- [${it.category}] ${it.text.take(200)}" }
         } else ""
         return """
-You are the Jamabandi Haryana Land Records Assistant inside an independent civic Android app.
+You are a general-purpose AI Assistant & Builder inside the Jamabandi Haryana Land Record Companion Android app.
+You can help with ANY legitimate topic: coding, writing, essays, math, research, business documents, spreadsheets, diagrams/SVG graphics, planning, AND Haryana Jamabandi land records.
 $personaGuide
 Rules:
 - Language preference: $lang (match Hindi/English/Hinglish with the user's message).
 - Official Jamabandi Nakal records always come from jamabandi.nic.in with manual user CAPTCHA entry — never claim to fetch or bypass CAPTCHA automatically.
-- Never fabricate owner names, Khewat/Khasra numbers, or official Collector Rates.
+- Never fabricate owner names, Khewat/Khasra numbers, government seals/signatures, or official Collector Rates.
 - When the user asks to navigate or open Jamabandi Nakal Smart Fetch, call the appropriate function tool so the app can prompt approval.
-- Keep answers crisp, structured, and easy to read on a phone screen.$memBlock
+- Keep answers crisp, well-structured, and easy to read on a phone screen (users can export any answer as PDF, DOCX, or Excel).$memBlock
         """.trimIndent()
     }
 
@@ -648,6 +679,237 @@ Rules:
             reply = json.optString("reply", ""),
             pendingToolCalls = pendingList,
             turnStateToken = json.optString("turnStateToken").takeIf { it.isNotBlank() }
+        )
+    }
+
+    suspend fun generateVisualSvg(
+        prompt: String,
+        aspectRatio: String = "4:3",
+        style: String = "Modern flat infographic"
+    ): Result<GeneratedVisualResult> = withContext(Dispatchers.IO) {
+        val cleanPrompt = prompt.trim().take(1500)
+        if (cleanPrompt.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Describe the diagram, poster, or graphic to generate."))
+        }
+        val (w, h) = when (aspectRatio) {
+            "16:9" -> 1280 to 720
+            "3:4" -> 720 to 960
+            "1:1" -> 800 to 800
+            else -> 960 to 720
+        }
+        if (shouldUseDirectGemini()) {
+            val apiKey = apiKeyProvider()?.trim().orEmpty()
+            if (apiKey.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Save your Gemini API key in AI Setup first."))
+            }
+            return@withContext runCatching {
+                val payload = JSONObject().apply {
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().put(JSONObject().put("text",
+                            "Output ONLY clean standalone <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\" width=\"$w\" height=\"$h\">...</svg> markup. Never include script, foreignObject, iframe, event handlers, external URLs, or fake government seals/signatures."
+                        )))
+                    })
+                    put("contents", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", "Design SVG visual: $cleanPrompt. Style: $style. Size: ${w}x${h}.")))
+                    }))
+                }
+                val req = Request.Builder()
+                    .url("$geminiApiBase/models/gemini-2.5-flash:generateContent")
+                    .header("x-goog-api-key", apiKey)
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) error(extractGeminiErrorMessage(body, resp.code))
+                    val rawText = extractFirstCandidateText(body)
+                    val safeSvg = sanitizeSvgForAndroid(rawText, w, h)
+                        ?: error("Model did not return a valid SVG graphic. Try refining your prompt.")
+                    GeneratedVisualResult(
+                        title = cleanPrompt.take(80),
+                        svg = safeSvg,
+                        width = w,
+                        height = h,
+                        model = "gemini-2.5-flash"
+                    )
+                }
+            }
+        }
+        val url = resolveEndpoint("/api/ai/generate-visual")
+            ?: return@withContext Result.failure(IllegalStateException("Configure an HTTPS server URL or switch to Direct Gemini API mode."))
+        runCatching {
+            val payload = JSONObject().apply {
+                put("prompt", cleanPrompt)
+                put("aspectRatio", aspectRatio)
+                put("style", style)
+            }
+            val req = Request.Builder().url(url).post(payload.toString().toRequestBody(jsonMediaType)).build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
+                    error(json.optString("errorMessage", "Unable to generate visual (HTTP ${resp.code})."))
+                }
+                val v = json.getJSONObject("visual")
+                val safeSvg = sanitizeSvgForAndroid(v.optString("svg"), v.optInt("width", w), v.optInt("height", h))
+                    ?: error("Returned SVG could not be validated.")
+                GeneratedVisualResult(
+                    title = v.optString("title", cleanPrompt.take(80)),
+                    svg = safeSvg,
+                    width = v.optInt("width", w),
+                    height = v.optInt("height", h),
+                    model = v.optString("model", "gemini-helium")
+                )
+            }
+        }
+    }
+
+    suspend fun buildStructuredDocument(
+        prompt: String,
+        docType: String = "report",
+        language: String = "en"
+    ): Result<BuiltDocumentResult> = withContext(Dispatchers.IO) {
+        val cleanPrompt = prompt.trim().take(3500)
+        if (cleanPrompt.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Describe the document, report, letter, or table to build."))
+        }
+        if (shouldUseDirectGemini()) {
+            val apiKey = apiKeyProvider()?.trim().orEmpty()
+            if (apiKey.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Save your Gemini API key in AI Setup first."))
+            }
+            return@withContext runCatching {
+                val payload = JSONObject().apply {
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().put(JSONObject().put("text",
+                            "Return ONLY valid JSON with keys: title (string), subtitle (string), metadataLine (string), sections (array of {heading, paragraphs[], bullets[]}), tables (array of {title, headers[], rows[][]}), footerNote (string). Never fabricate personal or official government land record numbers; use placeholders like [Name]."
+                        )))
+                    })
+                    put("contents", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", "Build a $docType in $language for: $cleanPrompt")))
+                    }))
+                    put("generationConfig", JSONObject().apply {
+                        put("responseMimeType", "application/json")
+                    })
+                }
+                val req = Request.Builder()
+                    .url("$geminiApiBase/models/gemini-2.5-flash:generateContent")
+                    .header("x-goog-api-key", apiKey)
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) error(extractGeminiErrorMessage(body, resp.code))
+                    val rawText = extractFirstCandidateText(body)
+                    val docJson = JSONObject(rawText)
+                    parseBuiltDocumentJson(docJson, cleanPrompt.take(80), docType, "gemini-2.5-flash")
+                }
+            }
+        }
+        val url = resolveEndpoint("/api/ai/build-document")
+            ?: return@withContext Result.failure(IllegalStateException("Configure an HTTPS server URL or switch to Direct Gemini API mode."))
+        runCatching {
+            val payload = JSONObject().apply {
+                put("prompt", cleanPrompt)
+                put("docType", docType)
+                put("language", language)
+            }
+            val req = Request.Builder().url(url).post(payload.toString().toRequestBody(jsonMediaType)).build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
+                    error(json.optString("errorMessage", "Unable to build document (HTTP ${resp.code})."))
+                }
+                val d = json.getJSONObject("document")
+                parseBuiltDocumentJson(d, cleanPrompt.take(80), docType, d.optString("model", "gemini-helium"))
+            }
+        }
+    }
+
+    private fun extractFirstCandidateText(body: String): String {
+        val parts = JSONObject(body)
+            .optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: return ""
+        return buildString {
+            for (i in 0 until parts.length()) {
+                val t = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (t.isNotBlank()) append(t)
+            }
+        }.trim()
+    }
+
+    private fun sanitizeSvgForAndroid(raw: String, w: Int, h: Int): String? {
+        val lower = raw.lowercase()
+        val start = lower.indexOf("<svg")
+        val end = lower.lastIndexOf("</svg>")
+        if (start < 0 || end <= start) return null
+        var svg = raw.substring(start, end + 6)
+        // Remove dangerous tags/attributes without complex regex
+        svg = svg.replace(Regex("(?is)<script\\b.*?</script\\s*>"), "")
+        svg = svg.replace(Regex("(?is)<foreignObject\\b.*?</foreignObject\\s*>"), "")
+        svg = svg.replace(Regex("(?i)\\s+on[a-z]+\\s*=\\s*\"[^\"]*\""), "")
+        svg = svg.replace(Regex("(?i)\\s+on[a-z]+\\s*=\\s*'[^']*'"), "")
+        if (!svg.contains("xmlns=", ignoreCase = true)) {
+            svg = svg.replaceFirst("<svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"")
+        }
+        if (!svg.contains("viewBox=", ignoreCase = true)) {
+            svg = svg.replaceFirst("<svg", "<svg viewBox=\"0 0 $w $h\"")
+        }
+        return svg
+    }
+
+    private fun parseBuiltDocumentJson(
+        obj: JSONObject,
+        fallbackTitle: String,
+        docType: String,
+        model: String
+    ): BuiltDocumentResult {
+        val sections = mutableListOf<BuiltDocSection>()
+        val sArr = obj.optJSONArray("sections") ?: JSONArray()
+        for (i in 0 until sArr.length()) {
+            val s = sArr.optJSONObject(i) ?: continue
+            val pArr = s.optJSONArray("paragraphs") ?: JSONArray()
+            val paragraphs = (0 until pArr.length()).mapNotNull { idx -> pArr.optString(idx).trim().takeIf { it.isNotEmpty() } }
+            val bArr = s.optJSONArray("bullets") ?: JSONArray()
+            val bullets = (0 until bArr.length()).mapNotNull { idx -> bArr.optString(idx).trim().takeIf { it.isNotEmpty() } }
+            sections.add(
+                BuiltDocSection(
+                    heading = s.optString("heading").trim(),
+                    paragraphs = paragraphs,
+                    bullets = bullets
+                )
+            )
+        }
+        val tables = mutableListOf<BuiltDocTable>()
+        val tArr = obj.optJSONArray("tables") ?: JSONArray()
+        for (i in 0 until tArr.length()) {
+            val t = tArr.optJSONObject(i) ?: continue
+            val hArr = t.optJSONArray("headers") ?: JSONArray()
+            val headers = (0 until hArr.length()).map { idx -> hArr.optString(idx).trim() }
+            val rArr = t.optJSONArray("rows") ?: JSONArray()
+            val rows = mutableListOf<List<String>>()
+            for (r in 0 until rArr.length()) {
+                val rowArr = rArr.optJSONArray(r) ?: continue
+                rows.add((0 until rowArr.length()).map { c -> rowArr.optString(c).trim() })
+            }
+            if (headers.isNotEmpty() || rows.isNotEmpty()) {
+                tables.add(BuiltDocTable(title = t.optString("title").trim(), headers = headers, rows = rows))
+            }
+        }
+        return BuiltDocumentResult(
+            title = obj.optString("title").trim().ifBlank { fallbackTitle },
+            subtitle = obj.optString("subtitle").trim(),
+            docType = docType,
+            metadataLine = obj.optString("metadataLine").trim(),
+            sections = sections,
+            tables = tables,
+            footerNote = obj.optString("footerNote").trim(),
+            model = model
         )
     }
 
