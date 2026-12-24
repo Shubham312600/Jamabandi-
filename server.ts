@@ -920,8 +920,11 @@ app.get('/api/ai/capabilities', aiStatusRateLimiter, (_req, res) => {
   res.json({
     ok: true,
     text: {
-      available: aiStatus.configured,
-      models: aiStatus.models.map((m) => ({ id: m.id, label: m.label })),
+      available: aiStatus.available,
+      models: (aiStatus.availableModels ?? [{ id: aiStatus.model, label: aiStatus.model }]).map((m) => ({
+        id: m.id,
+        label: m.label,
+      })),
     },
     imageGeneration: {
       configured: false,
