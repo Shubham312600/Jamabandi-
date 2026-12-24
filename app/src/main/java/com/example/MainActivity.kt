@@ -11,6 +11,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.auth.GoogleAuthManager
 import com.example.data.preferences.AppThemeMode
 import com.example.ui.JamabandiApp
 import com.example.ui.JamabandiViewModel
@@ -19,6 +20,7 @@ import com.example.ui.theme.JamabandiTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching { GoogleAuthManager.ensureInitialized(applicationContext) }
         runCatching { WebView.enableSlowWholeDocumentDraw() }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
