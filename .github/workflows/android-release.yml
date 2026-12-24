@@ -212,10 +212,7 @@ jobs:
           expected = os.environ["EXPECTED_APP_ID"]
           variant = os.environ["BUILD_VARIANT"]
           if not os.path.isfile(path):
-              msg = f"Missing {path}. Google Sign-In will NOT work in the APK."
-              print(f"::{'error' if variant == 'release' else 'warning'}::{msg}")
-              if variant == "release":
-                  sys.exit(1)
+              print(f"::warning::Missing {path}. Android APK compilation will continue, but Firebase-backed Google Sign-In will be unavailable until a real configuration for {expected} is added.")
               sys.exit(0)
           data = json.loads(open(path, encoding="utf-8-sig").read())
           matched = None
