@@ -22,6 +22,7 @@ import com.example.data.portal.FormRadioOption
 import com.example.data.portal.FormSelectField
 import com.example.data.portal.FormSubmitButton
 import com.example.data.portal.ImportedDocumentResult
+import com.example.data.portal.NakalDocumentExporter
 import com.example.data.portal.NakalReportParser
 import com.example.data.portal.NativePortalPage
 import com.example.data.portal.ParsedActionLink
@@ -1287,6 +1288,100 @@ class JamabandiViewModel(
                     },
                     onFailure = {
                         _events.emit(UiEvent.ShowMessage(errorMessage, openVaultAction = false))
+                    }
+                )
+            } finally {
+                _isCapturingPdf.value = false
+            }
+        }
+    }
+
+    /**
+     * Exports the active Smart Fetch Nakal tables as a real OOXML Word (.docx) or Excel (.xlsx) file,
+     * saves a copy into Vault records + public Downloads/Jamabandi, and optionally launches the
+     * Android Direct Share sheet (Bluetooth, WhatsApp, Quick Share, Gmail, etc.).
+     */
+    fun exportNativeTablesAsDocument(
+        context: Context,
+        format: String,
+        shareImmediately: Boolean = false
+    ) {
+        val current = _nativeLookupState.value
+        val page = current.page ?: return
+        if (page.tables.isEmpty() || _isCapturingPdf.value) return
+        val normalizedExt = if (format.equals("xlsx", ignoreCase = true)) "xlsx" else "docx"
+        val mime = if (normalizedExt == "xlsx") {
+            NakalDocumentExporter.XLSX_MIME
+        } else {
+            NakalDocumentExporter.DOCX_MIME
+        }
+        viewModelScope.launch {
+            _isCapturingPdf.value = true
+            try {
+                val hints = buildLookupMetadataHints(page, current.selectValues)
+                val title = page.pageTitle.ifBlank { "Jamabandi ${current.section.name}" }
+                val metadataLine = hints.entries.joinToString(" | ") { "${it.key}: ${it.value}" }.takeIf { it.isNotBlank() }
+                val bytes = if (normalizedExt == "xlsx") {
+                    NakalDocumentExporter.buildXlsxBytes(
+                        title = title,
+                        sourceUrl = page.currentUrl.ifBlank { "https://jamabandi.nic.in/" },
+                        metadataLine = metadataLine,
+                        serverNotice = page.serverNotice,
+                        tables = page.tables
+                    )
+                } else {
+                    NakalDocumentExporter.buildDocxBytes(
+                        title = title,
+                        sourceUrl = page.currentUrl.ifBlank { "https://jamabandi.nic.in/" },
+                        metadataLine = metadataLine,
+                        serverNotice = page.serverNotice,
+                        tables = page.tables
+                    )
+                }
+                val fileResult = NakalDocumentExporter.saveExportFile(
+                    context = context,
+                    bytes = bytes,
+                    titleHint = title,
+                    ext = normalizedExt
+                )
+                fileResult.fold(
+                    onSuccess = { file ->
+                        val publicExport = PortalPdfEngine.exportFileToPublicStorage(
+                            context = context,
+                            sourceFile = file,
+                            displayFileName = file.name,
+                            mimeType = mime,
+                            customTreeUriString = saveFolderUri.value
+                        )
+                        val label = normalizedExt.uppercase()
+                        if (shareImmediately) {
+                            val shared = NakalDocumentExporter.shareDocumentFile(
+                                context = context,
+                                file = file,
+                                mimeType = mime,
+                                title = "$title ($label)"
+                            )
+                            _events.emit(
+                                UiEvent.ShowMessage(
+                                    message = if (shared) "Opening share sheet for ${file.name}" else "Saved ${file.name}",
+                                    openVaultAction = false
+                                )
+                            )
+                        } else {
+                            val msg = publicExport.fold(
+                                onSuccess = { "Saved $label to ${it.displayPath}" },
+                                onFailure = { "Saved $label copy: ${file.name}" }
+                            )
+                            _events.emit(UiEvent.ShowMessage(message = msg, openVaultAction = false))
+                        }
+                    },
+                    onFailure = { err ->
+                        _events.emit(
+                            UiEvent.ShowMessage(
+                                message = "Could not export ${normalizedExt.uppercase()}: ${err.message ?: "unknown error"}",
+                                openVaultAction = false
+                            )
+                        )
                     }
                 )
             } finally {

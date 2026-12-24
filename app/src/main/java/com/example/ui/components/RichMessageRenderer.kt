@@ -71,7 +71,11 @@ fun RichMessageContent(
     parsedOverride: RichParsedResponse? = null,
     modifier: Modifier = Modifier
 ) {
-    val parsed = parsedOverride ?: remember(rawText) { RichResponseParser.parse(rawText) }
+    val parsed = parsedOverride ?: remember(rawText) {
+        runCatching { RichResponseParser.parse(rawText) }.getOrElse {
+            RichParsedResponse(blocks = listOf(RichBlock.FallbackText(rawText)))
+        }
+    }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 

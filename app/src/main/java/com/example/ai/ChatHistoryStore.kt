@@ -24,17 +24,27 @@ class ChatHistoryStore(context: Context) {
         return runCatching {
             val array = JSONArray(raw)
             val result = mutableListOf<PersistedChatSession>()
+            val seenSessionIds = mutableSetOf<String>()
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
-                val id = obj.optString("id").trim()
+                var id = obj.optString("id").trim()
                 if (id.isEmpty()) continue
+                if (!seenSessionIds.add(id)) {
+                    id = "${id}_$i"
+                    seenSessionIds.add(id)
+                }
                 val title = obj.optString("title").ifBlank { "Land Record Chat" }
                 val updatedAt = obj.optLong("updatedAtMillis", System.currentTimeMillis())
                 val msgArr = obj.optJSONArray("messages") ?: JSONArray()
                 val msgs = mutableListOf<AiChatMessage>()
+                val seenMsgIds = mutableSetOf<String>()
                 for (j in 0 until msgArr.length()) {
                     val m = msgArr.optJSONObject(j) ?: continue
-                    val msgId = m.optString("id").ifBlank { "m_${i}_$j" }
+                    var msgId = m.optString("id").ifBlank { "m_${i}_$j" }
+                    if (!seenMsgIds.add(msgId)) {
+                        msgId = "${msgId}_$j"
+                        seenMsgIds.add(msgId)
+                    }
                     val isUser = m.optBoolean("isUser", false)
                     val text = m.optString("text")
                     val createdAt = m.optLong("createdAtMillis", updatedAt)

@@ -748,6 +748,27 @@ fun JamabandiApp(viewModel: JamabandiViewModel) {
                                         chooseFolderHintSuffix = strings.saveFolderFallbackHintSuffix
                                     )
                                 },
+                                onExportDocx = {
+                                    viewModel.exportNativeTablesAsDocument(
+                                        context = context,
+                                        format = "docx",
+                                        shareImmediately = false
+                                    )
+                                },
+                                onExportXlsx = {
+                                    viewModel.exportNativeTablesAsDocument(
+                                        context = context,
+                                        format = "xlsx",
+                                        shareImmediately = false
+                                    )
+                                },
+                                onShareDocument = { format ->
+                                    viewModel.exportNativeTablesAsDocument(
+                                        context = context,
+                                        format = format,
+                                        shareImmediately = true
+                                    )
+                                },
                                 onOpenInWebView = { url, section ->
                                     val safeUrl = PortalUrlPolicy.validatePortalUrl(url)
                                     if (safeUrl != null) {

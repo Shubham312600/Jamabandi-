@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -92,6 +93,8 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -168,6 +171,8 @@ import com.example.ai.RichResponseParser
 import com.example.ai.ToolApprovalPolicy
 import com.example.ai.ToolExecutionResult
 import com.example.data.local.SavedRecordEntity
+import com.example.data.portal.NakalDocumentExporter
+import com.example.data.portal.ParsedResultTable
 import com.example.ui.components.AiRobotAvatar
 import com.example.ui.components.FloatingPillToast
 import com.example.ui.components.GoogleGMark
@@ -388,6 +393,85 @@ private fun exportMessageToInformationalPdf(
     }
 }
 
+private fun buildMessageExportTables(message: AiChatMessage, rows: List<StructuredRow>): List<ParsedResultTable> {
+    return if (rows.isNotEmpty()) {
+        listOf(
+            ParsedResultTable(
+                title = "Structured Summary",
+                headers = listOf("Field", "Value"),
+                rows = rows.map { listOf(it.label, it.value) }
+            )
+        )
+    } else {
+        val cleanText = runCatching { RichResponseParser.toPlainExportText(message.text) }.getOrDefault(message.text)
+        listOf(
+            ParsedResultTable(
+                title = "AI Response Summary",
+                headers = listOf("Detail"),
+                rows = cleanText.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(80).map { listOf(it) }
+            )
+        )
+    }
+}
+
+private fun exportMessageAsDocument(
+    context: Context,
+    message: AiChatMessage,
+    rows: List<StructuredRow>,
+    format: String,
+    shareImmediately: Boolean,
+    onResult: (String) -> Unit
+) {
+    runCatching {
+        val ext = if (format.equals("xlsx", ignoreCase = true)) "xlsx" else "docx"
+        val mime = if (ext == "xlsx") NakalDocumentExporter.XLSX_MIME else NakalDocumentExporter.DOCX_MIME
+        val cleanBody = runCatching { RichResponseParser.toPlainExportText(message.text) }.getOrDefault(message.text)
+        val stamped = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(message.createdAtMillis))
+        val tables = buildMessageExportTables(message, rows)
+        val bytes = if (ext == "xlsx") {
+            NakalDocumentExporter.buildXlsxBytes(
+                title = "Jamabandi AI Summary (Informational Only)",
+                sourceUrl = "https://jamabandi.nic.in/",
+                metadataLine = "Generated: $stamped",
+                serverNotice = "Informational AI summary only. Verify official records at jamabandi.nic.in.",
+                bodyText = cleanBody,
+                tables = tables
+            )
+        } else {
+            NakalDocumentExporter.buildDocxBytes(
+                title = "Jamabandi AI Summary (Informational Only)",
+                sourceUrl = "https://jamabandi.nic.in/",
+                metadataLine = "Generated: $stamped",
+                serverNotice = "Informational AI summary only. Verify official records at jamabandi.nic.in.",
+                bodyText = cleanBody,
+                tables = tables
+            )
+        }
+        val recordsDir = File(context.filesDir, "records").apply { mkdirs() }
+        val outFile = File(recordsDir, "jamabandi_ai_summary_${System.currentTimeMillis()}.$ext")
+        FileOutputStream(outFile).use { it.write(bytes) }
+        if (shareImmediately) {
+            val ok = NakalDocumentExporter.shareDocumentFile(
+                context = context,
+                file = outFile,
+                mimeType = mime,
+                title = "Jamabandi AI Summary (${ext.uppercase()})"
+            )
+            onResult(if (ok) "${ext.uppercase()} share sheet ready." else "Saved ${outFile.name}")
+        } else {
+            val ok = NakalDocumentExporter.shareDocumentFile(
+                context = context,
+                file = outFile,
+                mimeType = mime,
+                title = "Save or Share Jamabandi ${ext.uppercase()}"
+            )
+            onResult(if (ok) "${ext.uppercase()} ready to save or share." else "Saved ${outFile.name}")
+        }
+    }.onFailure { err ->
+        onResult("Could not export ${format.uppercase()}: ${err.message ?: "unknown error"}")
+    }
+}
+
 @Composable
 fun AiAssistantScreen(
     aiRepository: AiRepository,
@@ -488,6 +572,11 @@ fun AiAssistantScreen(
         }
     }
     var activeSessionId by remember { mutableStateOf("sess_${System.currentTimeMillis()}") }
+    var msgSeq by remember { mutableLongStateOf(0L) }
+    val nextMsgId: (String) -> String = { prefix ->
+        msgSeq += 1L
+        "${prefix}_${System.currentTimeMillis()}_$msgSeq"
+    }
     val attachments = remember { mutableStateListOf<AiAttachmentMeta>() }
     val memoryNotes = remember { mutableStateListOf<AiMemoryNote>() }
     var activeTurnToken by remember { mutableStateOf<String?>(null) }
@@ -609,39 +698,43 @@ fun AiAssistantScreen(
     }
 
     fun flushSessionsToDisk() {
-        historyStore.saveSessions(
-            chatSessions.map { sess ->
-                PersistedChatSession(
-                    id = sess.id,
-                    title = sess.title,
-                    updatedAtMillis = sess.updatedAtMillis,
-                    messages = sess.messages
-                )
-            }
-        )
+        runCatching {
+            historyStore.saveSessions(
+                chatSessions.map { sess ->
+                    PersistedChatSession(
+                        id = sess.id,
+                        title = sess.title,
+                        updatedAtMillis = sess.updatedAtMillis,
+                        messages = sess.messages
+                    )
+                }
+            )
+        }
     }
 
     fun persistCurrentSessionIfNeeded() {
-        if (messages.isEmpty()) return
-        val firstUser = messages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
-        val title = if (firstUser.isNotBlank()) firstUser.take(44) else "Land Record Chat"
-        val updated = ChatSessionRecord(
-            id = activeSessionId,
-            title = title,
-            updatedAtMillis = messages.lastOrNull()?.createdAtMillis ?: System.currentTimeMillis(),
-            messages = messages.toList()
-        )
-        val idx = chatSessions.indexOfFirst { it.id == activeSessionId }
-        if (idx >= 0) {
-            chatSessions[idx] = updated
-            if (idx > 0) {
-                chatSessions.removeAt(idx)
+        runCatching {
+            if (messages.isEmpty()) return
+            val firstUser = messages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
+            val title = if (firstUser.isNotBlank()) firstUser.take(44) else "Land Record Chat"
+            val updated = ChatSessionRecord(
+                id = activeSessionId,
+                title = title,
+                updatedAtMillis = messages.lastOrNull()?.createdAtMillis ?: System.currentTimeMillis(),
+                messages = messages.toList()
+            )
+            val idx = chatSessions.indexOfFirst { it.id == activeSessionId }
+            if (idx >= 0) {
+                chatSessions[idx] = updated
+                if (idx > 0) {
+                    chatSessions.removeAt(idx)
+                    chatSessions.add(0, updated)
+                }
+            } else {
                 chatSessions.add(0, updated)
             }
-        } else {
-            chatSessions.add(0, updated)
+            flushSessionsToDisk()
         }
-        flushSessionsToDisk()
     }
 
     fun startNewChatSession() {
@@ -679,7 +772,7 @@ fun AiAssistantScreen(
         }
         messages.add(
             AiChatMessage(
-                id = "u_${System.currentTimeMillis()}",
+                id = nextMsgId("u"),
                 isUser = true,
                 text = text.ifBlank { "Inspect attached document(s)." }
             )
@@ -687,7 +780,7 @@ fun AiAssistantScreen(
         persistCurrentSessionIfNeeded()
         characterExpression = AiCharacterExpression.THINKING
         scope.launch {
-            runCatching { listState.animateScrollToItem((messages.size).coerceAtLeast(0)) }
+            runCatching { listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0)) }
         }
         val outgoingAttachments = attachments.toList()
         attachments.clear()
@@ -717,7 +810,7 @@ fun AiAssistantScreen(
                 characterExpression = AiCharacterExpression.ERROR
                 messages.add(
                     AiChatMessage(
-                        id = "e_${System.currentTimeMillis()}",
+                        id = nextMsgId("e"),
                         isUser = false,
                         text = reply.errorMessage ?: "AI backend unavailable right now.",
                         errorCode = reply.errorCode
@@ -730,7 +823,7 @@ fun AiAssistantScreen(
             characterExpression = AiCharacterExpression.EXPLAINING
             messages.add(
                 AiChatMessage(
-                    id = "a_${System.currentTimeMillis()}",
+                    id = nextMsgId("a"),
                     isUser = false,
                     text = reply.reply.orEmpty(),
                     pendingToolCalls = reply.pendingToolCalls,
@@ -749,7 +842,7 @@ fun AiAssistantScreen(
         val res = coordinator.executeApprovedCall(call)
         messages.add(
             AiChatMessage(
-                id = "t_${System.currentTimeMillis()}",
+                id = nextMsgId("t"),
                 isUser = false,
                 text = "${if (res.ok) "✓" else "✕"} ${res.summary}",
                 toolResults = listOf(res)
@@ -778,7 +871,7 @@ fun AiAssistantScreen(
                 characterExpression = AiCharacterExpression.SUCCESS
                 messages.add(
                     AiChatMessage(
-                        id = "ac_${System.currentTimeMillis()}",
+                        id = nextMsgId("ac"),
                         isUser = false,
                         text = cont.reply,
                         pendingToolCalls = cont.pendingToolCalls
@@ -1469,7 +1562,7 @@ fun AiAssistantScreen(
                                 }
 
                                 // Chat messages stream (exact Soft Blue bubbles & cards)
-                                items(messages, key = { it.id }) { msg ->
+                                itemsIndexed(messages, key = { idx, msg -> "${msg.id}_$idx" }) { _, msg ->
                                     if (msg.isUser) {
                                         UserChatBubble(
                                             msg = msg,
@@ -1483,7 +1576,9 @@ fun AiAssistantScreen(
                                             isCopied = copiedMsgId == msg.id,
                                             onRobotTap = { handleRobotTap() },
                                             onCopy = {
-                                                val clean = RichResponseParser.toPlainExportText(msg.text).ifBlank { msg.text }
+                                                val clean = runCatching {
+                                                    RichResponseParser.toPlainExportText(msg.text)
+                                                }.getOrDefault(msg.text).ifBlank { msg.text }
                                                 clipboard.setText(AnnotatedString(clean))
                                                 copiedMsgId = msg.id
                                                 onShowMessage(if (isHindi) "कॉपी किया गया" else "Copied to clipboard")
@@ -1491,6 +1586,24 @@ fun AiAssistantScreen(
                                             onDownloadPdf = {
                                                 val rows = extractStructuredRows(msg)
                                                 exportMessageToInformationalPdf(context, msg, rows) { status ->
+                                                    onShowMessage(status)
+                                                }
+                                            },
+                                            onDownloadDocx = {
+                                                val rows = extractStructuredRows(msg)
+                                                exportMessageAsDocument(context, msg, rows, "docx", shareImmediately = false) { status ->
+                                                    onShowMessage(status)
+                                                }
+                                            },
+                                            onDownloadXlsx = {
+                                                val rows = extractStructuredRows(msg)
+                                                exportMessageAsDocument(context, msg, rows, "xlsx", shareImmediately = false) { status ->
+                                                    onShowMessage(status)
+                                                }
+                                            },
+                                            onShare = {
+                                                val rows = extractStructuredRows(msg)
+                                                exportMessageAsDocument(context, msg, rows, "docx", shareImmediately = true) { status ->
                                                     onShowMessage(status)
                                                 }
                                             },
@@ -2628,12 +2741,21 @@ private fun AssistantChatCard(
     onRobotTap: () -> Unit,
     onCopy: () -> Unit,
     onDownloadPdf: () -> Unit,
+    onDownloadDocx: () -> Unit = {},
+    onDownloadXlsx: () -> Unit = {},
+    onShare: () -> Unit = {},
     onViewDetails: () -> Unit,
     onApproveTool: (PendingToolCall) -> Unit,
     onDenyTool: (PendingToolCall) -> Unit
 ) {
     val structuredRows = remember(msg.id, msg.toolResults) { extractStructuredRows(msg) }
-    val parsedRich = remember(msg.id, msg.text) { RichResponseParser.parse(msg.text) }
+    val parsedRich = remember(msg.id, msg.text) {
+        runCatching { RichResponseParser.parse(msg.text) }.getOrElse {
+            com.example.ai.RichParsedResponse(
+                blocks = listOf(com.example.ai.RichBlock.FallbackText(msg.text))
+            )
+        }
+    }
     val isRichCard = parsedRich.isRichLayout || structuredRows.isNotEmpty() || msg.pendingToolCalls.isNotEmpty() || msg.errorCode != null
     var visible by remember(msg.id) { mutableStateOf(false) }
     LaunchedEffect(msg.id) { visible = true }
@@ -2703,7 +2825,9 @@ private fun AssistantChatCard(
                     )
                 }
                 Row(
-                    modifier = Modifier.padding(start = 46.dp),
+                    modifier = Modifier
+                        .padding(start = 46.dp)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2719,6 +2843,24 @@ private fun AssistantChatCard(
                         label = "PDF",
                         isDark = isDark,
                         onClick = onDownloadPdf
+                    )
+                    CardActionPill(
+                        icon = Icons.Filled.Description,
+                        label = "DOCX",
+                        isDark = isDark,
+                        onClick = onDownloadDocx
+                    )
+                    CardActionPill(
+                        icon = Icons.Filled.TableChart,
+                        label = "Excel",
+                        isDark = isDark,
+                        onClick = onDownloadXlsx
+                    )
+                    CardActionPill(
+                        icon = Icons.Filled.Share,
+                        label = if (isHindi) "शेयर" else "Share",
+                        isDark = isDark,
+                        onClick = onShare
                     )
                     CardActionPill(
                         icon = Icons.Filled.Search,
@@ -2887,9 +3029,11 @@ private fun AssistantChatCard(
                         modifier = Modifier.align(Alignment.End)
                     )
 
-                    // Single-row compact outlined pill action buttons (Copy | Download PDF | View Details)
+                    // Single-row scrollable compact outlined pill action buttons (Copy | PDF | DOCX | Excel | Share | Details)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2906,13 +3050,31 @@ private fun AssistantChatCard(
                         )
                         CardActionPill(
                             icon = Icons.Filled.Download,
-                            label = if (isHindi) "PDF" else "Download PDF",
+                            label = "PDF",
                             isDark = isDark,
                             onClick = onDownloadPdf
                         )
                         CardActionPill(
+                            icon = Icons.Filled.Description,
+                            label = "DOCX",
+                            isDark = isDark,
+                            onClick = onDownloadDocx
+                        )
+                        CardActionPill(
+                            icon = Icons.Filled.TableChart,
+                            label = "Excel",
+                            isDark = isDark,
+                            onClick = onDownloadXlsx
+                        )
+                        CardActionPill(
+                            icon = Icons.Filled.Share,
+                            label = if (isHindi) "शेयर" else "Share",
+                            isDark = isDark,
+                            onClick = onShare
+                        )
+                        CardActionPill(
                             icon = Icons.Filled.Search,
-                            label = if (isHindi) "विवरण" else "View Details",
+                            label = if (isHindi) "विवरण" else "Details",
                             isDark = isDark,
                             onClick = onViewDetails
                         )

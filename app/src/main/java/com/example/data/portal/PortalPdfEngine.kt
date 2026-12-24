@@ -454,6 +454,8 @@ object PortalPdfEngine {
 
     fun mimeTypeForFile(file: File): String = when {
         file.extension.equals("pdf", ignoreCase = true) -> "application/pdf"
+        file.extension.equals("docx", ignoreCase = true) -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        file.extension.equals("xlsx", ignoreCase = true) -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         file.extension.equals("png", ignoreCase = true) -> "image/png"
         file.extension.equals("jpg", ignoreCase = true) ||
             file.extension.equals("jpeg", ignoreCase = true) -> "image/jpeg"

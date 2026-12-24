@@ -18,6 +18,7 @@ import type { PickedDriveFile } from '../utils/cloudValidation.ts';
 import {
   DRIVE_FOLDER_NAME,
   formatDriveBytes,
+  getInMemoryDriveToken,
   type DriveFileItem,
 } from '../services/googleAuthDrive.ts';
 
@@ -118,6 +119,7 @@ export function GoogleAccountDriveCard({
   onSyncCloudNow,
 }: GoogleAccountDriveCardProps) {
   const isHi = language === 'hi';
+  const isDriveConnected = Boolean(user && getInMemoryDriveToken());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DriveFileItem | null>(null);
   const [confirmRemovePicked, setConfirmRemovePicked] = useState<PickedDriveFile | null>(null);
@@ -275,9 +277,27 @@ export function GoogleAccountDriveCard({
 
           {/* Drive Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-on-surface)]">
-              <FolderOpen className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
-              <span>{DRIVE_FOLDER_NAME}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-on-surface)]">
+                <FolderOpen className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+                <span>{DRIVE_FOLDER_NAME}</span>
+              </div>
+              <span
+                data-testid="google-drive-status-badge"
+                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                  isDriveConnected
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}
+              >
+                {isDriveConnected
+                  ? isHi
+                    ? 'Drive कनेक्ट है'
+                    : 'Drive Connected'
+                  : isHi
+                    ? 'Drive कनेक्ट नहीं'
+                    : 'Drive Not Connected'}
+              </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <input

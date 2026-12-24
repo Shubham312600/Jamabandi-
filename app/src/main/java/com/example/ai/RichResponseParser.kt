@@ -113,12 +113,12 @@ object RichResponseParser {
     private val TABLE_SEP_REGEX = Regex("^\\|?\\s*:?-{2,}:?(\\s*\\|\\s*:?-{2,}:?)+\\s*\\|?$")
     private val DIVIDER_REGEX = Regex("^\\s*(-{3,}|\\*{3,}|_{3,})\\s*$")
     private val INLINE_TOKEN_REGEX = Regex(
-        "(\\[([^\\]]+)]\\((https://[^\\s)]+)\\)|\\*\\*([^*]+)\\*\\*|__([^_]+)__|~~([^~]+)~~|`([^`]+)`|\\*([^*\\n]+)\\*)"
+        "(\\[([^\\]]+)\\]\\((https://[^\\s)]+)\\)|\\*\\*([^*]+)\\*\\*|__([^_]+)__|~~([^~]+)~~|`([^`]+)`|\\*([^*\\n]+)\\*)"
     )
 
     fun isSafeHttpsUrl(raw: String?): Boolean {
         val trimmed = raw?.trim().orEmpty()
-        return trimmed.isNotEmpty() && SAFE_URL_REGEX.matches(trimmed)
+        return trimmed.isNotEmpty() && runCatching { SAFE_URL_REGEX.matches(trimmed) }.getOrDefault(false)
     }
 
     fun parse(rawText: String): RichParsedResponse {
@@ -127,26 +127,42 @@ object RichResponseParser {
             return RichParsedResponse(emptyList())
         }
 
-        // 1. Try structured JSON response contract (raw or fenced ```json)
-        val jsonCandidate = extractJsonCandidate(cleaned)
-        if (jsonCandidate != null) {
-            val parsedJson = parseStructuredJson(jsonCandidate)
-            if (parsedJson != null && parsedJson.blocks.isNotEmpty()) {
-                return parsedJson
+        return runCatching {
+            // 1. Try structured JSON response contract (raw or fenced ```json)
+            val jsonCandidate = extractJsonCandidate(cleaned)
+            if (jsonCandidate != null) {
+                val parsedJson = parseStructuredJson(jsonCandidate)
+                if (parsedJson != null && parsedJson.blocks.isNotEmpty()) {
+                    return@runCatching parsedJson
+                }
             }
-        }
 
-        // 2. Otherwise parse standard Markdown cleanly into typed native blocks
-        return parseMarkdown(cleaned)
+            // 2. Otherwise parse standard Markdown cleanly into typed native blocks
+            parseMarkdown(cleaned)
+        }.getOrElse {
+            RichParsedResponse(
+                blocks = listOf(RichBlock.FallbackText(cleaned.take(MAX_TEXT_LENGTH))),
+                isRichLayout = false
+            )
+        }
     }
 
     private fun extractJsonCandidate(text: String): String? {
         if (text.startsWith("{") && text.endsWith("}")) {
             return text
         }
-        val fenced = Regex("^```(?:json)?\\s*(\\{[\\s\\S]*})\\s*```$", RegexOption.IGNORE_CASE)
-            .find(text)?.groupValues?.getOrNull(1)
-        if (fenced != null) return fenced
+        // Safe substring extraction (avoids ICU regex issues with unescaped braces)
+        if (text.startsWith("```") && text.endsWith("```") && text.length > 6) {
+            val inner = text.removePrefix("```").removeSuffix("```").trim()
+            val withoutLang = if (inner.startsWith("json", ignoreCase = true)) {
+                inner.substring(4).trim()
+            } else {
+                inner
+            }
+            if (withoutLang.startsWith("{") && withoutLang.endsWith("}")) {
+                return withoutLang
+            }
+        }
         return null
     }
 
@@ -500,8 +516,8 @@ object RichResponseParser {
             if (BULLET_REGEX.matches(line)) {
                 val items = mutableListOf<List<RichTextSpan>>()
                 while (i < lines.size && BULLET_REGEX.matches(lines[i])) {
-                    val content = BULLET_REGEX.matchEntire(lines[i])!!.groupValues[1].trim()
-                    items.add(parseInlineSpans(content))
+                    val content = BULLET_REGEX.matchEntire(lines[i])?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                    if (content.isNotEmpty()) items.add(parseInlineSpans(content))
                     i += 1
                 }
                 if (items.isNotEmpty()) blocks.add(RichBlock.BulletList(items))
@@ -512,8 +528,8 @@ object RichResponseParser {
             if (NUMBERED_REGEX.matches(line)) {
                 val items = mutableListOf<List<RichTextSpan>>()
                 while (i < lines.size && NUMBERED_REGEX.matches(lines[i])) {
-                    val content = NUMBERED_REGEX.matchEntire(lines[i])!!.groupValues[1].trim()
-                    items.add(parseInlineSpans(content))
+                    val content = NUMBERED_REGEX.matchEntire(lines[i])?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                    if (content.isNotEmpty()) items.add(parseInlineSpans(content))
                     i += 1
                 }
                 if (items.isNotEmpty()) blocks.add(RichBlock.NumberedList(items))
@@ -579,47 +595,54 @@ object RichResponseParser {
     }
 
     fun parseInlineSpans(text: String): List<RichTextSpan> {
-        val spans = mutableListOf<RichTextSpan>()
-        var cursor = 0
-        for (match in INLINE_TOKEN_REGEX.findAll(text)) {
-            if (match.range.first > cursor) {
-                spans.add(RichTextSpan(text.substring(cursor, match.range.first)))
-            }
-            val g = match.groupValues
-            when {
-                g[2].isNotEmpty() && g[3].isNotEmpty() -> {
-                    val url = g[3].takeIf { isSafeHttpsUrl(it) }
-                    spans.add(RichTextSpan(g[2], href = url))
+        return runCatching {
+            val spans = mutableListOf<RichTextSpan>()
+            var cursor = 0
+            for (match in INLINE_TOKEN_REGEX.findAll(text)) {
+                if (match.range.first > cursor) {
+                    spans.add(RichTextSpan(text.substring(cursor, match.range.first)))
                 }
-                g[4].isNotEmpty() -> spans.add(RichTextSpan(g[4], bold = true))
-                g[5].isNotEmpty() -> spans.add(RichTextSpan(g[5], bold = true))
-                g[6].isNotEmpty() -> spans.add(RichTextSpan(g[6], strike = true))
-                g[7].isNotEmpty() -> spans.add(RichTextSpan(g[7], code = true))
-                g[8].isNotEmpty() -> spans.add(RichTextSpan(g[8], italic = true))
-                else -> spans.add(RichTextSpan(match.value))
+                val g = match.groupValues
+                when {
+                    g.getOrNull(2).orEmpty().isNotEmpty() && g.getOrNull(3).orEmpty().isNotEmpty() -> {
+                        val url = g[3].takeIf { isSafeHttpsUrl(it) }
+                        spans.add(RichTextSpan(g[2], href = url))
+                    }
+                    g.getOrNull(4).orEmpty().isNotEmpty() -> spans.add(RichTextSpan(g[4], bold = true))
+                    g.getOrNull(5).orEmpty().isNotEmpty() -> spans.add(RichTextSpan(g[5], bold = true))
+                    g.getOrNull(6).orEmpty().isNotEmpty() -> spans.add(RichTextSpan(g[6], strike = true))
+                    g.getOrNull(7).orEmpty().isNotEmpty() -> spans.add(RichTextSpan(g[7], code = true))
+                    g.getOrNull(8).orEmpty().isNotEmpty() -> spans.add(RichTextSpan(g[8], italic = true))
+                    else -> spans.add(RichTextSpan(match.value))
+                }
+                cursor = match.range.last + 1
             }
-            cursor = match.range.last + 1
+            if (cursor < text.length) {
+                spans.add(RichTextSpan(text.substring(cursor)))
+            }
+            if (spans.isEmpty()) listOf(RichTextSpan(stripInlineMarkers(text))) else spans
+        }.getOrElse {
+            listOf(RichTextSpan(text))
         }
-        if (cursor < text.length) {
-            spans.add(RichTextSpan(text.substring(cursor)))
-        }
-        return if (spans.isEmpty()) listOf(RichTextSpan(stripInlineMarkers(text))) else spans
     }
 
     fun stripInlineMarkers(text: String): String {
-        return text
-            .replace(Regex("\\[([^\\]]+)]\\(([^)]+)\\)"), "$1")
-            .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
-            .replace(Regex("__([^_]+)__"), "$1")
-            .replace(Regex("~~([^~]+)~~"), "$1")
-            .replace(Regex("`([^`]+)`"), "$1")
-            .replace(Regex("(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)"), "$1")
-            .replace(Regex("^#{1,4}\\s+"), "")
-            .trim()
+        return runCatching {
+            text
+                .replace(Regex("\\[([^\\]]+)\\]\\(([^)]+)\\)"), "$1")
+                .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+                .replace(Regex("__([^_]+)__"), "$1")
+                .replace(Regex("~~([^~]+)~~"), "$1")
+                .replace(Regex("`([^`]+)`"), "$1")
+                .replace(Regex("(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)"), "$1")
+                .replace(Regex("^#{1,4}\\s+"), "")
+                .trim()
+        }.getOrDefault(text.trim())
     }
 
     fun toPlainExportText(rawText: String): String {
-        val parsed = parse(rawText)
+        return runCatching {
+            val parsed = parse(rawText)
         val out = mutableListOf<String>()
         parsed.blocks.forEach { block ->
             when (block) {
@@ -658,7 +681,8 @@ object RichResponseParser {
                 is RichBlock.FallbackText -> out.add(block.text)
             }
         }
-        return out.joinToString("\n")
+            out.joinToString("\n")
+        }.getOrDefault(rawText)
     }
 
     private fun splitTableRow(line: String): List<String> {

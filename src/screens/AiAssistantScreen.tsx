@@ -13,6 +13,7 @@ import {
   Copy,
   Download,
   FileSearch,
+  FileSpreadsheet,
   FileText,
   GitCompare,
   History,
@@ -30,6 +31,7 @@ import {
   Ruler,
   Search,
   Send,
+  Share2,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -45,6 +47,16 @@ import {
   SoftBlueBackgroundCurve,
 } from '../components/JamabandiHomeArtwork.tsx';
 import { downloadDataUrlAsPdf, generatePdfDataUrlFromTables } from '../utils/storage.ts';
+import {
+  dataUrlToBytes,
+  DOCX_MIME,
+  downloadBytesAsFile,
+  generateDocxBytes,
+  generateXlsxBytes,
+  sanitizeExportFileName,
+  shareFileDirectly,
+  XLSX_MIME,
+} from '../utils/documentExport.ts';
 import type {
   AiAppContextSnapshot,
   AiAttachment,
@@ -1184,6 +1196,113 @@ export function AiAssistantScreen({
     );
   };
 
+  const buildMessageExportPayload = (msg: AiChatMessage) => {
+    const structured = extractStructuredRows(msg);
+    const tables =
+      structured.length > 0
+        ? [
+            {
+              title: 'Structured Summary',
+              headers: ['Field', 'Value'],
+              rows: structured.map((row) => [row.label, row.value]),
+            },
+          ]
+        : [
+            {
+              title: 'AI Response Summary',
+              headers: ['Detail'],
+              rows: msg.text
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .slice(0, 60)
+                .map((line) => [line]),
+            },
+          ];
+    return {
+      title: 'Jamabandi AI Summary (Informational Only)',
+      sourceUrl: 'https://jamabandi.nic.in/',
+      tables,
+      bodyText: msg.text,
+      serverNotice:
+        msg.provenanceNote ||
+        'Informational AI response only. Verify official records on jamabandi.nic.in.',
+      metadataLine: `Generated: ${new Date(msg.createdAtMillis).toLocaleString('en-IN')}  |  Model: ${msg.modelUsed || selectedModel}`,
+    };
+  };
+
+  const handleDownloadMessageDocx = (msg: AiChatMessage) => {
+    const payload = buildMessageExportPayload(msg);
+    const bytes = generateDocxBytes(payload);
+    const filename = sanitizeExportFileName(`jamabandi_ai_${msg.id}`, 'docx');
+    const ok = downloadBytesAsFile(bytes, filename, DOCX_MIME);
+    onNotify(
+      ok
+        ? isHindi
+          ? `DOCX डाउनलोड हो गई (${filename})`
+          : `Downloaded ${filename}`
+        : isHindi
+          ? 'DOCX डाउनलोड विफल रहा।'
+          : 'Unable to download DOCX.',
+    );
+  };
+
+  const handleDownloadMessageXlsx = (msg: AiChatMessage) => {
+    const payload = buildMessageExportPayload(msg);
+    const bytes = generateXlsxBytes(payload);
+    const filename = sanitizeExportFileName(`jamabandi_ai_${msg.id}`, 'xlsx');
+    const ok = downloadBytesAsFile(bytes, filename, XLSX_MIME);
+    onNotify(
+      ok
+        ? isHindi
+          ? `Excel डाउनलोड हो गई (${filename})`
+          : `Downloaded ${filename}`
+        : isHindi
+          ? 'Excel डाउनलोड विफल रहा।'
+          : 'Unable to download Excel.',
+    );
+  };
+
+  const handleShareMessage = (msg: AiChatMessage, format: 'pdf' | 'docx' | 'xlsx' = 'docx') => {
+    const payload = buildMessageExportPayload(msg);
+    void (async () => {
+      let bytes: Uint8Array | null;
+      let mime = 'application/pdf';
+      if (format === 'docx') {
+        bytes = generateDocxBytes(payload);
+        mime = DOCX_MIME;
+      } else if (format === 'xlsx') {
+        bytes = generateXlsxBytes(payload);
+        mime = XLSX_MIME;
+      } else {
+        const { dataUrl } = generatePdfDataUrlFromTables(payload);
+        bytes = dataUrlToBytes(dataUrl);
+      }
+      if (!bytes) {
+        onNotify(isHindi ? 'फ़ाइल साझा नहीं हो सकी।' : 'Unable to prepare file to share.');
+        return;
+      }
+      const filename = sanitizeExportFileName(`jamabandi_ai_${msg.id}`, format);
+      const status = await shareFileDirectly({
+        bytes,
+        filename,
+        mimeType: mime,
+        title: payload.title,
+      });
+      if (status === 'shared') {
+        onNotify(isHindi ? `साझा किया गया: ${filename}` : `Shared ${filename}`);
+      } else if (status === 'downloaded') {
+        onNotify(
+          isHindi
+            ? `सीधा शेयर उपलब्ध नहीं — ${filename} डाउनलोड हुई।`
+            : `Direct share unavailable — downloaded ${filename}`,
+        );
+      } else if (status === 'failed') {
+        onNotify(isHindi ? 'फ़ाइल साझा नहीं हो सकी।' : 'Unable to share file.');
+      }
+    })();
+  };
+
   const aiStatusState: 'checking' | 'online' | 'offline' = isCheckingStatus
     ? 'checking'
     : status?.available
@@ -1767,7 +1886,37 @@ export function AiAssistantScreen({
                             className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
                           >
                             <Download className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
-                            <span>{isHindi ? 'PDF डाउनलोड' : 'Download PDF'}</span>
+                            <span>{isHindi ? 'PDF' : 'PDF'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="ai-action-docx"
+                            onClick={() => handleDownloadMessageDocx(msg)}
+                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                          >
+                            <FileText className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                            <span>DOCX</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="ai-action-xlsx"
+                            onClick={() => handleDownloadMessageXlsx(msg)}
+                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BCEBD0] bg-[#ECFDF5] px-2.5 py-1 text-[10.5px] font-semibold text-[#065F46] hover:bg-[#D1FAE5] dark:border-[#1E6E4F] dark:bg-[#0D2E23] dark:text-[#A7F3D0]"
+                          >
+                            <FileSpreadsheet className="h-3 w-3" aria-hidden="true" />
+                            <span>Excel</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="ai-action-share"
+                            onClick={() => handleShareMessage(msg, 'docx')}
+                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#BFE2F6] bg-white px-2.5 py-1 text-[10.5px] font-semibold text-[#003C71] hover:bg-[#F1F9FF] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                          >
+                            <Share2 className="h-3 w-3 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                            <span>{isHindi ? 'शेयर' : 'Share'}</span>
                           </button>
 
                           <button
@@ -2797,7 +2946,31 @@ export function AiAssistantScreen({
                   className="btn-press inline-flex items-center gap-1 rounded-full border border-[#BFE2F6] bg-white px-3 py-1.5 text-xs font-semibold text-[#003C71] hover:bg-[#EFF8FE] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
                 >
                   <Download className="h-3.5 w-3.5 text-[#007CE0]" />
-                  <span>{isHindi ? 'PDF डाउनलोड' : 'Download PDF'}</span>
+                  <span>PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadMessageDocx(detailModalMsg)}
+                  className="btn-press inline-flex items-center gap-1 rounded-full border border-[#BFE2F6] bg-white px-3 py-1.5 text-xs font-semibold text-[#003C71] hover:bg-[#EFF8FE] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                >
+                  <FileText className="h-3.5 w-3.5 text-[#007CE0]" />
+                  <span>DOCX</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadMessageXlsx(detailModalMsg)}
+                  className="btn-press inline-flex items-center gap-1 rounded-full border border-[#BCEBD0] bg-[#ECFDF5] px-3 py-1.5 text-xs font-semibold text-[#065F46] hover:bg-[#D1FAE5] dark:border-[#1E6E4F] dark:bg-[#0D2E23] dark:text-[#A7F3D0]"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleShareMessage(detailModalMsg, 'docx')}
+                  className="btn-press inline-flex items-center gap-1 rounded-full border border-[#BFE2F6] bg-white px-3 py-1.5 text-xs font-semibold text-[#003C71] hover:bg-[#EFF8FE] dark:border-[#29517D] dark:bg-[#102747] dark:text-white"
+                >
+                  <Share2 className="h-3.5 w-3.5 text-[#007CE0]" />
+                  <span>{isHindi ? 'शेयर' : 'Share'}</span>
                 </button>
                 <button
                   type="button"

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Home
@@ -51,7 +52,9 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -142,6 +145,9 @@ fun NativeLookupScreen(
     onClearDropdownCache: () -> Unit,
     onSubmitForm: (FormSubmitButton) -> Unit,
     onExportPdf: () -> Unit,
+    onExportDocx: () -> Unit = {},
+    onExportXlsx: () -> Unit = {},
+    onShareDocument: (String) -> Unit = {},
     onOpenInWebView: (String, PortalSection) -> Unit,
     onOpenActionLink: (ParsedActionLink) -> Unit,
     onSelectFetchMode: (FetchMode) -> Unit,
@@ -1312,15 +1318,14 @@ fun NativeLookupScreen(
                                     .padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.BarChart,
@@ -1337,36 +1342,114 @@ fun NativeLookupScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    OutlinedButton(
-                                        onClick = onExportPdf,
-                                        enabled = !isExportingPdf,
-                                        shape = RoundedCornerShape(50),
-                                        border = BorderStroke(1.dp, if (isDarkRes) DarkTurquoiseSecondary else Color(0xFF1683D8)),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    Row(
                                         modifier = Modifier
-                                            .heightIn(min = 38.dp)
-                                            .testTag("lookup_export_pdf_button")
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (isExportingPdf) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(15.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Filled.Download,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
+                                        OutlinedButton(
+                                            onClick = onExportPdf,
+                                            enabled = !isExportingPdf,
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, if (isDarkRes) DarkTurquoiseSecondary else Color(0xFF1683D8)),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 36.dp)
+                                                .testTag("lookup_export_pdf_button")
+                                        ) {
+                                            if (isExportingPdf) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Download,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "PDF",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = strings.lookupExportPdfCta,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
+                                        OutlinedButton(
+                                            onClick = onExportDocx,
+                                            enabled = !isExportingPdf,
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, if (isDarkRes) DarkTurquoiseSecondary else Color(0xFF1683D8)),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 36.dp)
+                                                .testTag("lookup_export_docx_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Description,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "DOCX",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = onExportXlsx,
+                                            enabled = !isExportingPdf,
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, Color(0xFF0E9F58)),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 36.dp)
+                                                .testTag("lookup_export_xlsx_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.TableChart,
+                                                contentDescription = null,
+                                                tint = Color(0xFF0E9F58),
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "Excel",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isDarkRes) Color(0xFF6EE7B7) else Color(0xFF065F46),
+                                                maxLines = 1
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onShareDocument("docx") },
+                                            enabled = !isExportingPdf,
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 36.dp)
+                                                .testTag("lookup_share_record_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Share,
+                                                contentDescription = "Direct Share via WhatsApp, Bluetooth, Quick Share",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "Share",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
 

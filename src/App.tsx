@@ -59,6 +59,16 @@ import type {
 import type { AiAppContextSnapshot } from './shared/aiTypes.ts';
 import { parseImportedOfficialDocument } from './utils/documentImport.ts';
 import {
+  dataUrlToBytes,
+  DOCX_MIME,
+  downloadBytesAsFile,
+  generateDocxBytes,
+  generateXlsxBytes,
+  sanitizeExportFileName,
+  shareFileDirectly,
+  XLSX_MIME,
+} from './utils/documentExport.ts';
+import {
   DEFAULT_PREFERENCES,
   downloadDataUrlAsPdf,
   generatePdfDataUrlFromTables,
@@ -1148,6 +1158,151 @@ export function App() {
     );
   };
 
+  const buildLookupExportPayload = () => {
+    if (!lookupPage || lookupPage.tables.length === 0) return null;
+    const title = lookupPage.pageTitle || `Jamabandi ${lookupSection}`;
+    const selectedSummary = lookupPage.selectFields
+      .map((f) => {
+        const val = selectValues[f.name] ?? f.selectedValue;
+        const opt = f.options.find((o) => o.value === val);
+        return opt && val && val !== '-1' && val !== '0' ? `${f.label}: ${opt.label}` : null;
+      })
+      .filter((x): x is string => Boolean(x))
+      .join('  |  ');
+    const sourceLabel = lookupPage.currentUrl || PORTAL_HOME_URL;
+    return {
+      title,
+      sourceUrl: sourceLabel,
+      tables: lookupPage.tables,
+      serverNotice: lookupPage.serverNotice,
+      metadataLine: selectedSummary
+        ? `${selectedSummary}  |  Source: ${sourceLabel}`
+        : undefined,
+    };
+  };
+
+  const handleExportLookupDocx = () => {
+    const payload = buildLookupExportPayload();
+    if (!payload) return;
+    const bytes = generateDocxBytes(payload);
+    const filename = sanitizeExportFileName(payload.title, 'docx');
+    const ok = downloadBytesAsFile(bytes, filename, DOCX_MIME);
+    showToast(ok ? `Downloaded ${filename}` : 'Unable to trigger DOCX download in this browser.');
+  };
+
+  const handleExportLookupXlsx = () => {
+    const payload = buildLookupExportPayload();
+    if (!payload) return;
+    const bytes = generateXlsxBytes(payload);
+    const filename = sanitizeExportFileName(payload.title, 'xlsx');
+    const ok = downloadBytesAsFile(bytes, filename, XLSX_MIME);
+    showToast(ok ? `Downloaded ${filename}` : 'Unable to trigger Excel download in this browser.');
+  };
+
+  const handleShareLookupRecord = (format: 'pdf' | 'docx' | 'xlsx') => {
+    const payload = buildLookupExportPayload();
+    if (!payload) return;
+    void (async () => {
+      let bytes: Uint8Array | null;
+      let mime = 'application/pdf';
+      if (format === 'docx') {
+        bytes = generateDocxBytes(payload);
+        mime = DOCX_MIME;
+      } else if (format === 'xlsx') {
+        bytes = generateXlsxBytes(payload);
+        mime = XLSX_MIME;
+      } else {
+        const { dataUrl } = generatePdfDataUrlFromTables(payload);
+        bytes = dataUrlToBytes(dataUrl);
+      }
+      if (!bytes) {
+        showToast('Unable to prepare file for sharing.');
+        return;
+      }
+      const filename = sanitizeExportFileName(payload.title, format);
+      const status = await shareFileDirectly({
+        bytes,
+        filename,
+        mimeType: mime,
+        title: payload.title,
+      });
+      if (status === 'shared') {
+        showToast(`Shared ${filename}`);
+      } else if (status === 'downloaded') {
+        showToast(`Direct share unavailable here — downloaded ${filename}`);
+      } else if (status === 'failed') {
+        showToast('Unable to share file on this device.');
+      }
+    })();
+  };
+
+  const handleExportImportedDocx = useCallback(() => {
+    if (!importedDoc || importedDoc.tables.length === 0) return;
+    const bytes = generateDocxBytes({
+      title: importedDoc.title,
+      sourceUrl: PORTAL_HOME_URL,
+      tables: importedDoc.tables,
+      serverNotice: `Imported locally from ${importedDoc.fileName}`,
+      metadataLine: `Source: Local Import (${importedDoc.fileName})  |  Imported: ${new Date(importedDoc.importedAtMillis).toLocaleString('en-IN')}`,
+    });
+    const filename = sanitizeExportFileName(importedDoc.title, 'docx');
+    const ok = downloadBytesAsFile(bytes, filename, DOCX_MIME);
+    showToast(ok ? `Downloaded ${filename}` : 'Unable to trigger DOCX download in this browser.');
+  }, [importedDoc, showToast]);
+
+  const handleExportImportedXlsx = useCallback(() => {
+    if (!importedDoc || importedDoc.tables.length === 0) return;
+    const bytes = generateXlsxBytes({
+      title: importedDoc.title,
+      sourceUrl: PORTAL_HOME_URL,
+      tables: importedDoc.tables,
+      serverNotice: `Imported locally from ${importedDoc.fileName}`,
+      metadataLine: `Source: Local Import (${importedDoc.fileName})  |  Imported: ${new Date(importedDoc.importedAtMillis).toLocaleString('en-IN')}`,
+    });
+    const filename = sanitizeExportFileName(importedDoc.title, 'xlsx');
+    const ok = downloadBytesAsFile(bytes, filename, XLSX_MIME);
+    showToast(ok ? `Downloaded ${filename}` : 'Unable to trigger Excel download in this browser.');
+  }, [importedDoc, showToast]);
+
+  const handleShareImportedDoc = useCallback((format: 'pdf' | 'docx' | 'xlsx') => {
+    if (!importedDoc || importedDoc.tables.length === 0) return;
+    const payload = {
+      title: importedDoc.title,
+      sourceUrl: PORTAL_HOME_URL,
+      tables: importedDoc.tables,
+      serverNotice: `Imported locally from ${importedDoc.fileName}`,
+      metadataLine: `Source: Local Import (${importedDoc.fileName})  |  Imported: ${new Date(importedDoc.importedAtMillis).toLocaleString('en-IN')}`,
+    };
+    void (async () => {
+      let bytes: Uint8Array | null;
+      let mime = 'application/pdf';
+      if (format === 'docx') {
+        bytes = generateDocxBytes(payload);
+        mime = DOCX_MIME;
+      } else if (format === 'xlsx') {
+        bytes = generateXlsxBytes(payload);
+        mime = XLSX_MIME;
+      } else {
+        const { dataUrl } = generatePdfDataUrlFromTables(payload);
+        bytes = dataUrlToBytes(dataUrl);
+      }
+      if (!bytes) {
+        showToast('Unable to prepare file for sharing.');
+        return;
+      }
+      const filename = sanitizeExportFileName(importedDoc.title, format);
+      const status = await shareFileDirectly({
+        bytes,
+        filename,
+        mimeType: mime,
+        title: importedDoc.title,
+      });
+      if (status === 'shared') showToast(`Shared ${filename}`);
+      else if (status === 'downloaded') showToast(`Direct share unavailable here — downloaded ${filename}`);
+      else if (status === 'failed') showToast('Unable to share file on this device.');
+    })();
+  }, [importedDoc, showToast]);
+
   const handleApplyPreset = (preset: (typeof presets)[number]) => {
     const token = preset.khasraNumber || preset.khewatNumber || preset.ownerName || preset.village;
     if (token) {
@@ -1737,6 +1892,9 @@ export function App() {
               setImportError(null);
             }}
             onExportImportedPdf={handleExportImportedPdf}
+            onExportImportedDocx={handleExportImportedDocx}
+            onExportImportedXlsx={handleExportImportedXlsx}
+            onShareImportedDoc={handleShareImportedDoc}
             onQueueAutoRetry={() => queueAutoRetryFor(lookupSection)}
             onRetryQueueNow={() => {
               if (retryItem) void probeRetryQueueItem(retryItem);
@@ -1764,6 +1922,9 @@ export function App() {
             onResetSessionToken={() => void handleResetSessionToken()}
             onSubmitForm={(btn) => void handleSubmitLookupForm(btn)}
             onExportPdf={handleExportLookupPdf}
+            onExportDocx={handleExportLookupDocx}
+            onExportXlsx={handleExportLookupXlsx}
+            onShareRecord={handleShareLookupRecord}
             onSavePdfToDrive={() => void handleSaveLookupPdfToDrive()}
             isSavingToDrive={isSavingToDrive}
             onOpenInWebPortal={handleOpenInWebPortal}

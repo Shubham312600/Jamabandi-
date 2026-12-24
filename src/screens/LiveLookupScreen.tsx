@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   FileUp,
   FolderOpen,
@@ -26,6 +27,7 @@ import {
   RefreshCw,
   Scale,
   Search,
+  Share2,
   Shield,
   ShieldCheck,
   Sprout,
@@ -99,6 +101,9 @@ interface LiveLookupScreenProps {
   onImportFile: (file: File) => void;
   onClearImport: () => void;
   onExportImportedPdf: () => void;
+  onExportImportedDocx?: () => void;
+  onExportImportedXlsx?: () => void;
+  onShareImportedDoc?: (format: 'pdf' | 'docx' | 'xlsx') => void;
   onQueueAutoRetry: () => void;
   onRetryQueueNow: () => void;
   onToggleRetryPause: () => void;
@@ -110,6 +115,9 @@ interface LiveLookupScreenProps {
   onResetSessionToken: () => void;
   onSubmitForm: (button: FormSubmitButton) => void;
   onExportPdf: () => void;
+  onExportDocx?: () => void;
+  onExportXlsx?: () => void;
+  onShareRecord?: (format: 'pdf' | 'docx' | 'xlsx') => void;
   onSavePdfToDrive?: () => void;
   isSavingToDrive?: boolean;
   onOpenInWebPortal: (url: string, section: PortalSectionId) => void;
@@ -154,6 +162,9 @@ export function LiveLookupScreen({
   onImportFile,
   onClearImport,
   onExportImportedPdf,
+  onExportImportedDocx,
+  onExportImportedXlsx,
+  onShareImportedDoc,
   onQueueAutoRetry,
   onRetryQueueNow,
   onToggleRetryPause,
@@ -165,6 +176,9 @@ export function LiveLookupScreen({
   onResetSessionToken,
   onSubmitForm,
   onExportPdf,
+  onExportDocx,
+  onExportXlsx,
+  onShareRecord,
   onSavePdfToDrive,
   isSavingToDrive = false,
   onOpenInWebPortal,
@@ -493,14 +507,46 @@ export function LiveLookupScreen({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {importedDoc.tables.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={onExportImportedPdf}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-primary)]"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{strings.lookupExportPdfCta}</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={onExportImportedPdf}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-primary)]"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{strings.lookupExportPdfCta}</span>
+                      </button>
+                      {onExportImportedDocx && (
+                        <button
+                          type="button"
+                          onClick={onExportImportedDocx}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)]"
+                        >
+                          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>DOCX</span>
+                        </button>
+                      )}
+                      {onExportImportedXlsx && (
+                        <button
+                          type="button"
+                          onClick={onExportImportedXlsx}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)]"
+                        >
+                          <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Excel</span>
+                        </button>
+                      )}
+                      {onShareImportedDoc && (
+                        <button
+                          type="button"
+                          onClick={() => onShareImportedDoc('docx')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)]"
+                        >
+                          <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Share</span>
+                        </button>
+                      )}
+                    </>
                   )}
                   <button
                     type="button"
@@ -1258,6 +1304,40 @@ export function LiveLookupScreen({
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{strings.lookupExportPdfCta}</span>
               </button>
+              {onExportDocx && (
+                <button
+                  type="button"
+                  data-testid="lookup-export-docx-btn"
+                  onClick={onExportDocx}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#1683D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#063B83] hover:bg-[#EAF3FE] dark:border-[#20C7C2] dark:bg-[#102747] dark:text-[#C8F7F5]"
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>DOCX</span>
+                </button>
+              )}
+              {onExportXlsx && (
+                <button
+                  type="button"
+                  data-testid="lookup-export-xlsx-btn"
+                  onClick={onExportXlsx}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#0E9F58] bg-[#ECFDF5] px-3 py-1.5 text-xs font-semibold text-[#065F46] hover:bg-[#D1FAE5] dark:border-[#10B981] dark:bg-[#0A2E24] dark:text-[#A7F3D0]"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Excel</span>
+                </button>
+              )}
+              {onShareRecord && (
+                <button
+                  type="button"
+                  data-testid="lookup-share-record-btn"
+                  onClick={() => onShareRecord('pdf')}
+                  title="Share directly via WhatsApp, Bluetooth, Quick Share, Gmail"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-surface)] hover:bg-[var(--color-surface-variant)]"
+                >
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Share</span>
+                </button>
+              )}
               {onSavePdfToDrive && (
                 <button
                   type="button"
