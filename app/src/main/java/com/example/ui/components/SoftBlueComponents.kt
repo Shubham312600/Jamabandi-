@@ -940,7 +940,7 @@ fun NamasteShimmerSweep(
 }
 
 /**
- * Floating pill toast used for Easter eggs ("Namaste!", "v3.0.2").
+ * Floating pill toast used for Easter eggs ("Namaste!", "v3.0.3").
  */
 @Composable
 fun FloatingPillToast(

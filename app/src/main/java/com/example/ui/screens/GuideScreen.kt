@@ -345,13 +345,13 @@ fun GuideScreen(
                                 )
                             }
                         }
-                        if (!isSignInConfigured) {
+                        if (!isSignInConfigured && authMessage.isNullOrBlank()) {
                             val diag = remember(context) { GoogleAuthManager.diagnostics(context) }
                             Text(
                                 text = if (isHindi) {
-                                    "इस APK में Google Sign-In कॉन्फ़िगरेशन जांचें: ${diag ?: "app/google-services.json और SHA-1 जोड़कर दोबारा बिल्ड करें।"}"
+                                    "Google Sign-In के लिए GitHub में app/google-services.json जोड़ें या GOOGLE_SERVICES_JSON Secret सेट करके दोबारा बिल्ड करें।"
                                 } else {
-                                    diag ?: "Setup required for APK builds: rebuild from the commit that includes app/google-services.json and register this app's SHA-1 fingerprint in Firebase Console."
+                                    "To enable Google Sign-In in APK builds, commit app/google-services.json to GitHub or add it as the GOOGLE_SERVICES_JSON GitHub Secret and rebuild. ${diag ?: ""}".trim()
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

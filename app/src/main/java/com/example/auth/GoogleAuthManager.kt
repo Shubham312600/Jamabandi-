@@ -196,7 +196,7 @@ object GoogleAuthManager {
             val detail = lastInitError ?: "missing google-services.json resources"
             return Result.failure(
                 IllegalStateException(
-                    "Google Sign-In is not configured in this APK build ($detail). Rebuild from the latest commit that includes app/google-services.json for ${context.packageName}."
+                    "Google Sign-In is disabled in this APK because app/google-services.json was not present during the GitHub build ($detail). Upload app/google-services.json to your GitHub repo or save its contents in the GOOGLE_SERVICES_JSON GitHub Secret, then rebuild."
                 )
             )
         }

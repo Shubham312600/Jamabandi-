@@ -209,13 +209,32 @@ jobs:
           if [ -f app/google-services.json ]; then
             echo "Using repository app/google-services.json."
           elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            python3 - <<'PY'
+          import base64, json, os, pathlib, re, sys
+          raw_b64 = re.sub(r"\s+", "", os.environ["GOOGLE_SERVICES_JSON_BASE64"])
+          try:
+              decoded = base64.b64decode(raw_b64, validate=True).decode("utf-8-sig")
+              json.loads(decoded)
+          except Exception as exc:
+              print(f"::error::GOOGLE_SERVICES_JSON_BASE64 secret is invalid: {exc}")
+              sys.exit(1)
+          pathlib.Path("app/google-services.json").write_text(decoded, encoding="utf-8")
+          print("Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret.")
+          PY
           elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            python3 - <<'PY'
+          import json, os, pathlib, sys
+          raw = os.environ["GOOGLE_SERVICES_JSON"].lstrip("\ufeff").strip()
+          try:
+              json.loads(raw)
+          except Exception as exc:
+              print(f"::error::GOOGLE_SERVICES_JSON secret is not valid JSON: {exc}")
+              sys.exit(1)
+          pathlib.Path("app/google-services.json").write_text(raw + "\n", encoding="utf-8")
+          print("Restored app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          PY
           else
-            echo "::warning::No app/google-services.json found in repository or GitHub Secrets (GOOGLE_SERVICES_JSON / GOOGLE_SERVICES_JSON_BASE64)."
+            echo "::warning::No app/google-services.json found in repository or GitHub Secrets (GOOGLE_SERVICES_JSON / GOOGLE_SERVICES_JSON_BASE64). Google Sign-In will be disabled in this APK."
           fi
 
       - name: Validate Firebase google-services.json for Google Sign-In
@@ -430,6 +449,11 @@ jobs:
             echo "- **APK:** \`${{ steps.meta.outputs.apk_name }}\` (${SIZE})"
             echo "- **SHA-256:** \`${SHA256}\`"
             echo "- **Signer SHA-256:** \`${CERT_SHA256}\`"
+            if [ -f app/google-services.json ]; then
+              echo "- **Google Sign-In:** Enabled (\`app/google-services.json\` bundled)"
+            else
+              echo "- **Google Sign-In:** Disabled (\`app/google-services.json\` missing — commit it to GitHub or add the \`GOOGLE_SERVICES_JSON\` repository secret and rebuild)"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Print failing test summary
