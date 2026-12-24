@@ -10,6 +10,12 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+googleServices {
+  // Allow CI APK compilation without private Firebase configuration.
+  // Google Sign-In remains unavailable until a real matching config is supplied.
+  missingGoogleServicesStrategy = MissingGoogleServicesStrategy.IGNORE
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
