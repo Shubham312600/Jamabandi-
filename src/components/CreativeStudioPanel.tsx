@@ -28,6 +28,7 @@ import { downloadDataUrlAsPdf, generatePdfDataUrlFromTables } from '../utils/sto
 import {
   DRIVE_FOLDER_NAME,
   getInMemoryDriveToken,
+  getVerifiedAuthHeaders,
   uploadFileToJamabandiDrive,
 } from '../services/googleAuthDrive.ts';
 import type { AiGeneratedVisual, AiBuiltDocument } from '../server/aiBuilder.ts';
@@ -231,7 +232,7 @@ export function CreativeStudioPanel({
     try {
       const res = await fetch('/api/ai/generate-visual', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getVerifiedAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           prompt: trimmed,
           aspectRatio,
@@ -271,7 +272,7 @@ export function CreativeStudioPanel({
     try {
       const res = await fetch('/api/ai/build-document', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getVerifiedAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           prompt: trimmed,
           docType,

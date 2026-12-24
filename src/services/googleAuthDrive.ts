@@ -95,6 +95,28 @@ export async function signOutGoogleAccount(): Promise<void> {
   await signOut(auth);
 }
 
+/**
+ * Returns a Headers instance with a fresh Firebase ID token when a user is signed in.
+ * Intentionally sends the Firebase ID token (not the Google Drive OAuth access token)
+ * so the backend can cryptographically verify the caller's Firebase UID.
+ */
+export async function getVerifiedAuthHeaders(baseHeaders?: HeadersInit): Promise<Headers> {
+  const headers = new Headers(baseHeaders);
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    try {
+      const idToken = await currentUser.getIdToken();
+      if (idToken) {
+        headers.set('Authorization', `Bearer ${idToken}`);
+      }
+    } catch {
+      // Proceed without Authorization header if token refresh fails transiently;
+      // strict-mode servers will return 401 so the UI can prompt re-authentication.
+    }
+  }
+  return headers;
+}
+
 async function driveFetch(url: string, accessToken: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${accessToken}`);

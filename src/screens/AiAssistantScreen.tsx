@@ -47,6 +47,7 @@ import {
   SoftBlueBackgroundCurve,
 } from '../components/JamabandiHomeArtwork.tsx';
 import { downloadDataUrlAsPdf, generatePdfDataUrlFromTables } from '../utils/storage.ts';
+import { getVerifiedAuthHeaders } from '../services/googleAuthDrive.ts';
 import {
   dataUrlToBytes,
   DOCX_MIME,
@@ -692,7 +693,7 @@ export function AiAssistantScreen({
       try {
         const res = await fetch('/api/ai/continue', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await getVerifiedAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             turnStateToken: turnToken,
             toolResults: mergedToolResults,
@@ -795,7 +796,7 @@ export function AiAssistantScreen({
       }));
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getVerifiedAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           message: text,
           persona,
@@ -987,7 +988,7 @@ export function AiAssistantScreen({
       const base64Data = await fileToBase64(file);
       const res = await fetch('/api/ai/extract-nakal', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getVerifiedAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           model: selectedModel,
           attachment: {

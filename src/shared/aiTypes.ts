@@ -178,7 +178,7 @@ export interface AiStatusResponse {
   available: boolean;
   keyConfigured: boolean;
   authRequired: boolean;
-  accessMode?: 'public_anonymous' | 'bearer_protected';
+  accessMode?: 'public_anonymous' | 'bearer_protected' | 'firebase_required';
   model: string;
   availableModels?: AiModelOption[];
   toolCount: number;
@@ -188,8 +188,11 @@ export interface AiStatusResponse {
   limits?: {
     perMinutePerIp: number;
     perDayPerIp: number;
+    perMonthPerUser?: number;
+    maxConcurrentPerUser?: number;
     globalDaily: number;
     maxConcurrent: number;
+    killSwitchEnabled?: boolean;
   };
   note: string;
 }

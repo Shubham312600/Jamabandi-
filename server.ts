@@ -18,7 +18,16 @@ import {
   securityHeadersMiddleware,
 } from './src/server/securityHeaders.ts';
 import {
+  anonymizeActorForLogs,
+  extractBearerToken,
+  isStrictUserAuthRequired,
+  stripUntrustedIdentityFields,
+  verifyFirebaseIdToken,
+  type VerifiedFirebaseUser,
+} from './src/server/auth.ts';
+import {
   buildTokenState,
+  buildTruthfulPortalStatusSnapshot,
   deriveSessionStatus,
   fetchCaptchaImageAsDataUrl,
   fetchLiveEmbedFrame,
@@ -42,6 +51,7 @@ import {
   continueAiToolTurn,
   extractNakalDocument,
   getAiStatus,
+  isAiAuthRequired,
   isAiKeyConfigured,
   runAiBuildDocument,
   runAiChatTurn,
@@ -164,17 +174,101 @@ function readSessionToken(req: express.Request): string | undefined {
   return undefined;
 }
 
+function getVerifiedUser(res: express.Response): VerifiedFirebaseUser | null {
+  const user = res.locals.verifiedUser as VerifiedFirebaseUser | undefined;
+  return user ?? null;
+}
+
+function getActorKey(req: express.Request, res: express.Response): string {
+  const user = getVerifiedUser(res);
+  if (user) return `uid:${user.uid}`;
+  return `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+}
+
+function logAiAuditEvent(entry: {
+  correlationId: string;
+  route: string;
+  actorKey: string;
+  status: number;
+  durationMs: number;
+  errorCode?: string | null;
+}): void {
+  console.info(
+    '[ai-audit]',
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      cid: entry.correlationId,
+      actor: anonymizeActorForLogs(entry.actorKey),
+      route: entry.route,
+      status: entry.status,
+      ms: entry.durationMs,
+      code: entry.errorCode ?? null,
+    }),
+  );
+}
+
+/**
+ * Verifies any presented Bearer token strictly as a Firebase ID token (never downgrading
+ * a bad/expired/forged token to anonymous), strips untrusted ownership/identity body fields,
+ * and rejects unauthenticated requests when REQUIRE_USER_AUTH=true.
+ */
+async function resolveRequestPrincipal(
+  req: express.Request,
+  res: express.Response,
+  options: { allowLegacyOpsToken?: boolean; requireAuth?: boolean },
+): Promise<boolean> {
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    req.body = stripUntrustedIdentityFields(req.body);
+  }
+  const authHeader = req.header('authorization');
+  const bearer = extractBearerToken(authHeader);
+
+  if (bearer) {
+    if (options.allowLegacyOpsToken && isAiAuthRequired() && verifyAiAuthHeader(authHeader)) {
+      res.locals.opsTokenAuthorized = true;
+      return true;
+    }
+    const verified = await verifyFirebaseIdToken(bearer);
+    if (!verified.ok || !verified.user) {
+      res.status(401).json({
+        ok: false,
+        reachable: false,
+        correlationId: createCorrelationId(),
+        errorCode: verified.errorCode ?? 'AUTH_INVALID_SIGNATURE',
+        errorMessage: verified.errorMessage ?? 'Invalid authentication token.',
+      });
+      return false;
+    }
+    res.locals.verifiedUser = verified.user;
+    return true;
+  }
+
+  if (options.requireAuth) {
+    res.status(401).json({
+      ok: false,
+      reachable: false,
+      correlationId: createCorrelationId(),
+      errorCode: 'AUTH_MISSING',
+      errorMessage: 'Sign in required. Missing authentication token.',
+    });
+    return false;
+  }
+
+  return true;
+}
+
 function resolveAuthorizedSession(
   req: express.Request,
   res: express.Response,
   sessionId?: string,
 ) {
-  const result = getOrCreateSession(sessionId, readSessionToken(req));
+  const user = getVerifiedUser(res);
+  const result = getOrCreateSession(sessionId, readSessionToken(req), user?.uid ?? null);
   if (result.forbidden) {
     res.status(403).json({
       reachable: false,
       errorCode: 'HTTP_ACCESS_DENIED',
-      errorMessage: 'Session token mismatch. Reset session to start a new isolated session.',
+      errorMessage: 'Session ownership mismatch. Reset session to start a new isolated session.',
     });
     return null;
   }
@@ -245,6 +339,25 @@ app.use('/api/portal', (req, res, next) => {
   next();
 });
 
+// Resolve verified Firebase ID token for private /api/portal JSON endpoints
+app.use('/api/portal', (req, res, next) => {
+  const isPublicPortalRoute =
+    req.path === '/health' ||
+    req.path === '/status' ||
+    req.path === '/menu' ||
+    req.path === '/frame' ||
+    req.path === '/asset';
+  if (isPublicPortalRoute) {
+    next();
+    return;
+  }
+  void resolveRequestPrincipal(req, res, {
+    requireAuth: isStrictUserAuthRequired(),
+  }).then((allowed) => {
+    if (allowed) next();
+  });
+});
+
 // Traffic resilience & circuit breaker status endpoint
 app.get('/api/portal/status', (_req, res) => {
   res.json(getPortalResilienceStatus());
@@ -292,6 +405,7 @@ app.get('/api/portal/session', (req, res) => {
     sessionId: auth.id,
     ...(auth.sessionToken ? { sessionToken: auth.sessionToken } : {}),
     sessionStatus: deriveSessionStatus(auth.session),
+    portalStatus: buildTruthfulPortalStatusSnapshot(auth.session),
     fetchMode: 'backend_integration',
     tokenState: buildTokenState(auth.session),
     lastLiveSuccessAtMillis: auth.session.lastLiveSuccessAtMillis,
@@ -374,6 +488,12 @@ app.post('/api/portal/page', async (req, res) => {
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: result.sessionStatus,
+      portalStatus: buildTruthfulPortalStatusSnapshot(session, {
+        reachable: result.reachable,
+        page: result.page,
+        sourceUrl: safeUrl,
+        errorCode: result.errorCode ?? null,
+      }),
       captchaState: result.page?.captchaState ?? session.captchaState,
       fetchMode: 'backend_integration',
       page: result.page,
@@ -401,6 +521,11 @@ app.post('/api/portal/page', async (req, res) => {
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: deriveSessionStatus(session),
+      portalStatus: buildTruthfulPortalStatusSnapshot(session, {
+        reachable: false,
+        sourceUrl: safeUrl,
+        errorCode: classified.code,
+      }),
       captchaState: session.captchaState,
       fetchMode: 'backend_integration',
       page: null,
@@ -443,6 +568,11 @@ app.post('/api/portal/resync', async (req, res) => {
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: deriveSessionStatus(session, page),
+      portalStatus: buildTruthfulPortalStatusSnapshot(session, {
+        reachable: true,
+        page,
+        sourceUrl: safeUrl,
+      }),
       fetchMode: 'backend_integration',
       page,
       tokenState,
@@ -458,6 +588,11 @@ app.post('/api/portal/resync', async (req, res) => {
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: deriveSessionStatus(session),
+      portalStatus: buildTruthfulPortalStatusSnapshot(session, {
+        reachable: false,
+        sourceUrl: safeUrl,
+        errorCode: classified.code,
+      }),
       fetchMode: 'backend_integration',
       page: null,
       tokenState: buildTokenState(session),
@@ -530,6 +665,11 @@ app.post('/api/portal/postback', async (req, res) => {
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: deriveSessionStatus(session, updated),
+      portalStatus: buildTruthfulPortalStatusSnapshot(session, {
+        reachable: true,
+        page: updated,
+        sourceUrl: updated.currentUrl,
+      }),
       fetchMode: 'backend_integration',
       page: updated,
       tokenState: buildTokenState(session),
@@ -543,6 +683,11 @@ app.post('/api/portal/postback', async (req, res) => {
       sessionId: id,
       ...(sessionToken ? { sessionToken } : {}),
       sessionStatus: classified.code === 'SESSION_EXPIRED' ? 'expired' : deriveSessionStatus(session),
+      portalStatus: buildTruthfulPortalStatusSnapshot(session, {
+        reachable: false,
+        sourceUrl: page.currentUrl,
+        errorCode: classified.code,
+      }),
       fetchMode: 'backend_integration',
       page: null,
       tokenState: buildTokenState(session),
@@ -877,8 +1022,8 @@ app.get('/api/portal/asset', async (req, res) => {
 });
 
 // ---- Server-side Gemini AI Assistant & Nakal Intelligence endpoints ----
-// Public anonymous access is enabled by default (AI_REQUIRE_AUTH != 'true') with
-// per-IP minute/daily quotas, a global daily budget cap, and concurrency limits.
+// Supports verified Firebase multi-user auth (REQUIRE_USER_AUTH=true or whenever Bearer ID token is sent),
+// legacy ops token (AI_REQUIRE_AUTH=true), and per-user/per-IP quotas + kill switch.
 app.use('/api/ai', (req, res, next) => {
   const isStateChanging =
     req.method === 'POST' ||
@@ -900,15 +1045,25 @@ app.use('/api/ai', (req, res, next) => {
       return;
     }
   }
-  if (!verifyAiAuthHeader(req.header('authorization'))) {
-    res.status(401).json({
-      ok: false,
-      errorCode: 'AI_UNAUTHORIZED',
-      errorMessage: 'Valid bearer authorization token is required.',
-    });
-    return;
-  }
-  next();
+  const isPublicStatusRoute = req.method === 'GET' && (req.path === '/status' || req.path === '/capabilities');
+  const strictAuth = isStrictUserAuthRequired();
+  const bearerMode = isAiAuthRequired();
+
+  void resolveRequestPrincipal(req, res, {
+    allowLegacyOpsToken: true,
+    requireAuth: !isPublicStatusRoute && (strictAuth || bearerMode),
+  }).then((allowed) => {
+    if (!allowed) return;
+    if (!isPublicStatusRoute && bearerMode && !strictAuth && !res.locals.opsTokenAuthorized && !res.locals.verifiedUser) {
+      res.status(401).json({
+        ok: false,
+        errorCode: 'AI_UNAUTHORIZED',
+        errorMessage: 'Valid bearer authorization token is required.',
+      });
+      return;
+    }
+    next();
+  });
 });
 
 app.get('/api/ai/status', aiStatusRateLimiter, (_req, res) => {
@@ -965,22 +1120,31 @@ app.get('/api/ai/capabilities', aiStatusRateLimiter, (_req, res) => {
   });
 });
 
-// Abuse-protection quota gate for all state-changing AI model endpoints
+// Abuse-protection & fairness quota gate for all state-changing AI model endpoints
 app.use('/api/ai', (req, res, next) => {
   if (req.method !== 'POST') {
     next();
     return;
   }
-  const clientKey = req.ip || req.socket.remoteAddress || 'unknown';
+  const actorKey = getActorKey(req, res);
   const cost = req.path === '/extract-nakal' ? 2 : 1;
-  const reservation = aiQuotaGuard.acquire(clientKey, cost);
+  const reservation = aiQuotaGuard.acquire(actorKey, cost);
   if (!reservation.allowed) {
     if (reservation.retryAfterSeconds) {
       res.set('Retry-After', String(reservation.retryAfterSeconds));
     }
-    res.status(429).json({
+    const status = reservation.reason === 'KILL_SWITCH_ACTIVE' ? 503 : 429;
+    logAiAuditEvent({
+      correlationId: createCorrelationId(),
+      route: req.path,
+      actorKey,
+      status,
+      durationMs: 0,
+      errorCode: reservation.reason ?? 'AI_RATE_LIMITED',
+    });
+    res.status(status).json({
       ok: false,
-      errorCode: 'AI_RATE_LIMITED',
+      errorCode: reservation.reason === 'KILL_SWITCH_ACTIVE' ? 'AI_TEMPORARILY_DISABLED' : 'AI_RATE_LIMITED',
       errorMessage: reservation.message || 'AI request limit reached. Please retry shortly.',
     });
     return;
@@ -1002,12 +1166,21 @@ app.post('/api/ai/test', async (_req, res) => {
   const result = await runAiChatTurn({
     message: 'Reply with one short sentence confirming you are ready to assist with Haryana land records.',
     persona: 'simple_citizen',
+    ownerUserId: getVerifiedUser(res)?.uid ?? 'anon',
   });
   res.status(result.ok ? 200 : 502).json(result);
 });
 
 app.post('/api/ai/chat', async (req, res) => {
+  const startedAt = Date.now();
+  const correlationId = createCorrelationId();
+  const actorKey = getActorKey(req, res);
   const body = (req.body || {}) as Record<string, unknown>;
+  const abortController = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) abortController.abort();
+  };
+  res.once('close', onClose);
   const result = await runAiChatTurn({
     message: body.message,
     persona: body.persona,
@@ -1016,7 +1189,10 @@ app.post('/api/ai/chat', async (req, res) => {
     appContext: body.appContext,
     attachments: body.attachments,
     memoryNotes: body.memoryNotes,
+    ownerUserId: getVerifiedUser(res)?.uid ?? actorKey,
+    abortSignal: abortController.signal,
   });
+  res.removeListener('close', onClose);
   const status = result.ok
     ? 200
     : result.errorCode === 'INVALID_INPUT' || result.errorCode === 'INVALID_ATTACHMENT'
@@ -1026,11 +1202,27 @@ app.post('/api/ai/chat', async (req, res) => {
         : result.errorCode === 'AI_RATE_LIMITED'
           ? 429
           : 502;
+  logAiAuditEvent({
+    correlationId,
+    route: '/chat',
+    actorKey,
+    status,
+    durationMs: Math.max(1, Date.now() - startedAt),
+    errorCode: result.errorCode ?? null,
+  });
   res.status(status).json(result);
 });
 
 app.post('/api/ai/continue', async (req, res) => {
+  const startedAt = Date.now();
+  const correlationId = createCorrelationId();
+  const actorKey = getActorKey(req, res);
   const body = (req.body || {}) as Record<string, unknown>;
+  const abortController = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) abortController.abort();
+  };
+  res.once('close', onClose);
   const result = await continueAiToolTurn({
     turnStateToken: body.turnStateToken,
     toolResults: body.toolResults,
@@ -1038,18 +1230,31 @@ app.post('/api/ai/continue', async (req, res) => {
     model: body.model,
     appContext: body.appContext,
     memoryNotes: body.memoryNotes,
+    ownerUserId: getVerifiedUser(res)?.uid ?? actorKey,
+    abortSignal: abortController.signal,
   });
+  res.removeListener('close', onClose);
   const status = result.ok
     ? 200
-    : result.errorCode === 'INVALID_CALL_ID' ||
-        result.errorCode === 'REPLAYED_CALL_ID' ||
-        result.errorCode === 'INVALID_TOOL_RESULTS'
-      ? 400
-      : result.errorCode === 'TURN_STATE_EXPIRED'
-        ? 409
-        : result.errorCode === 'AI_KEY_MISSING'
-          ? 503
-          : 502;
+    : result.errorCode === 'TURN_NOT_FOUND'
+      ? 404
+      : result.errorCode === 'INVALID_CALL_ID' ||
+          result.errorCode === 'REPLAYED_CALL_ID' ||
+          result.errorCode === 'INVALID_TOOL_RESULTS'
+        ? 400
+        : result.errorCode === 'TURN_STATE_EXPIRED'
+          ? 409
+          : result.errorCode === 'AI_KEY_MISSING'
+            ? 503
+            : 502;
+  logAiAuditEvent({
+    correlationId,
+    route: '/continue',
+    actorKey,
+    status,
+    durationMs: Math.max(1, Date.now() - startedAt),
+    errorCode: result.errorCode ?? null,
+  });
   res.status(status).json(result);
 });
 

@@ -27,6 +27,7 @@ import {
   validateToolArguments,
 } from './aiTools.ts';
 import { getAiQuotaConfigFromEnv, resolveAiAccessMode } from './aiQuota.ts';
+import { isStrictUserAuthRequired } from './auth.ts';
 import {
   normalizeBuiltDocumentPayload,
   normalizeBuiltDocumentType,
@@ -110,6 +111,7 @@ export interface InteractionsClientLike {
 
 interface StoredTurnState {
   token: string;
+  ownerUserId: string;
   createdAt: number;
   persona: AiPersonaId;
   model: AiModelId;
@@ -162,11 +164,17 @@ export function verifyAiAuthHeader(authHeader: string | undefined): boolean {
 
 export function getAiStatus(): AiStatusResponse {
   const keyConfigured = isAiKeyConfigured();
-  const accessMode = resolveAiAccessMode();
-  const authRequired = accessMode === 'bearer_protected';
+  const firebaseRequired = isStrictUserAuthRequired();
+  const bearerMode = resolveAiAccessMode() === 'bearer_protected';
+  const accessMode = firebaseRequired
+    ? 'firebase_required'
+    : bearerMode
+      ? 'bearer_protected'
+      : 'public_anonymous';
+  const authRequired = firebaseRequired || bearerMode;
   const cfg = getAiQuotaConfigFromEnv();
   return {
-    available: keyConfigured,
+    available: keyConfigured && !cfg.killSwitchEnabled,
     keyConfigured,
     authRequired,
     accessMode,
@@ -179,14 +187,21 @@ export function getAiStatus(): AiStatusResponse {
     limits: {
       perMinutePerIp: cfg.perMinutePerIp,
       perDayPerIp: cfg.perDayPerIp,
+      perMonthPerUser: cfg.perMonthPerUser ?? 1200,
+      maxConcurrentPerUser: cfg.maxConcurrentPerUser ?? 2,
       globalDaily: cfg.globalDaily,
       maxConcurrent: cfg.maxConcurrent,
+      killSwitchEnabled: Boolean(cfg.killSwitchEnabled),
     },
-    note: keyConfigured
-      ? authRequired
-        ? 'AI Assistant is protected by server bearer token authentication. All official land records remain sourced from jamabandi.nic.in with manual CAPTCHA entry.'
-        : `Public anonymous AI access is enabled with abuse protection (${cfg.perMinutePerIp}/min, ${cfg.perDayPerIp}/day per connection, ${cfg.globalDaily}/day global cap). Official land records still require jamabandi.nic.in and manual CAPTCHA entry.`
-      : 'Server GEMINI_API_KEY is not configured yet. Deterministic calculators, glossary lookup, and manual Jamabandi workflows remain fully usable offline.',
+    note: cfg.killSwitchEnabled
+      ? 'AI Assistant is temporarily paused by server maintenance switch. Offline calculators and manual Jamabandi tools remain available.'
+      : keyConfigured
+        ? firebaseRequired
+          ? 'AI Assistant requires verified Firebase sign-in. Each user has isolated history, portal sessions, and usage quotas.'
+          : authRequired
+            ? 'AI Assistant is protected by server bearer token authentication. All official land records remain sourced from jamabandi.nic.in with manual CAPTCHA entry.'
+            : `Public multi-user beta enabled (${cfg.perMinutePerIp}/min, ${cfg.perDayPerIp}/day, ${cfg.perMonthPerUser ?? 1200}/month per user, ${cfg.globalDaily}/day global cap). Sign in for isolated per-account quotas.`
+        : 'Server GEMINI_API_KEY is not configured yet. Deterministic calculators, glossary lookup, and manual Jamabandi workflows remain fully usable offline.',
   };
 }
 
@@ -323,16 +338,34 @@ function mapAiError(err: unknown): { errorCode: string; errorMessage: string } {
   };
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('AI request timeout')), timeoutMs);
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('AI request cancelled'), { name: 'AbortError' }));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('AI request cancelled'), { name: 'AbortError' }));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(new Error('AI request timeout'));
+    }, timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (value) => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
         resolve(value);
       },
       (err) => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
         reject(err);
       },
     );
@@ -449,6 +482,8 @@ export async function runAiChatTurn(
     appContext?: unknown;
     attachments?: unknown;
     memoryNotes?: unknown;
+    ownerUserId?: string;
+    abortSignal?: AbortSignal;
   },
   clientOverride?: InteractionsClientLike,
 ): Promise<AiChatApiResponse> {
@@ -501,6 +536,7 @@ export async function runAiChatTurn(
         store: false,
       }),
       AI_REQUEST_TIMEOUT_MS,
+      params.abortSignal,
     );
 
     const steps = Array.isArray(response.steps) ? response.steps : [];
@@ -516,6 +552,7 @@ export async function runAiChatTurn(
       turnStateToken = crypto.randomBytes(24).toString('hex');
       pendingTurns.set(turnStateToken, {
         token: turnStateToken,
+        ownerUserId: params.ownerUserId?.trim() || 'anon',
         createdAt: Date.now(),
         persona,
         model,
@@ -564,10 +601,13 @@ export async function continueAiToolTurn(
     model?: unknown;
     appContext?: unknown;
     memoryNotes?: unknown;
+    ownerUserId?: string;
+    abortSignal?: AbortSignal;
   },
   clientOverride?: InteractionsClientLike,
 ): Promise<AiChatApiResponse> {
   prunePendingTurns();
+  const requesterOwner = params.ownerUserId?.trim() || 'anon';
   const token = typeof params.turnStateToken === 'string' ? params.turnStateToken.trim() : '';
   const stored = token ? pendingTurns.get(token) : undefined;
   if (!stored) {
@@ -575,6 +615,14 @@ export async function continueAiToolTurn(
       ok: false,
       errorCode: 'TURN_STATE_EXPIRED',
       errorMessage: 'This pending tool turn has expired or was already completed. Please ask again.',
+    };
+  }
+  // Enforce strict owner isolation without consuming or disclosing another user's turn state
+  if (stored.ownerUserId !== requesterOwner) {
+    return {
+      ok: false,
+      errorCode: 'TURN_NOT_FOUND',
+      errorMessage: 'Pending tool turn not found.',
     };
   }
 
@@ -665,6 +713,7 @@ export async function continueAiToolTurn(
         store: false,
       }),
       AI_REQUEST_TIMEOUT_MS,
+      params.abortSignal,
     );
 
     const steps = Array.isArray(response.steps) ? response.steps : [];
@@ -675,6 +724,7 @@ export async function continueAiToolTurn(
       nextTurnToken = crypto.randomBytes(24).toString('hex');
       pendingTurns.set(nextTurnToken, {
         token: nextTurnToken,
+        ownerUserId: stored.ownerUserId,
         createdAt: Date.now(),
         persona,
         model,

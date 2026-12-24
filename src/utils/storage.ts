@@ -132,6 +132,21 @@ export function loadOrCreateSessionId(): string {
   return `sess_${Date.now()}`;
 }
 
+export function rotateSessionId(): string {
+  const fresh =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(STORAGE_KEYS.SESSION_ID, fresh);
+    }
+  } catch {
+    // Ignore storage write errors in private contexts
+  }
+  return fresh;
+}
+
 export function generatePdfDataUrlFromTables(params: {
   title: string;
   sourceUrl: string;

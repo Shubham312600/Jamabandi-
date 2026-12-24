@@ -13,6 +13,7 @@ import {
   DRIVE_FOLDER_NAME,
   DriveAuthExpiredError,
   getInMemoryDriveToken,
+  getVerifiedAuthHeaders,
   initGoogleAuth,
   listJamabandiDriveFiles,
   signInWithGoogleForDrive,
@@ -76,6 +77,7 @@ import {
   loadPlotPresets,
   loadPreferences,
   loadVaultRecords,
+  rotateSessionId,
   savePreferences,
   saveVaultRecords,
   type AppPreferences,
@@ -112,7 +114,7 @@ export function App() {
     openAttachmentPicker?: boolean;
     focusSection?: 'extract' | 'compare';
   } | null>(null);
-  const [sessionId] = useState<string>(() => loadOrCreateSessionId());
+  const [sessionId, setSessionId] = useState<string>(() => loadOrCreateSessionId());
   const [presets] = useState(() => loadPlotPresets());
   const [vaultRecords, setVaultRecords] = useState<SavedRecord[]>(() => loadVaultRecords());
   const [selectedVaultRecordId, setSelectedVaultRecordId] = useState<string | null>(null);
@@ -176,17 +178,42 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [notifications, setNotifications] = useState<WebNotificationItem[]>([]);
   const sessionTokenRef = useRef<string | null>(null);
+  const lastAuthUidRef = useRef<string | null>(null);
   const timerAnchorRef = useRef<number>(0);
   const requestSeqRef = useRef(0);
   const isBusyRef = useRef(false);
   const retryItemRef = useRef<RetryQueueItem | null>(retryItem);
 
-  const buildPortalHeaders = useCallback((extra?: Record<string, string>) => {
-    const headers: Record<string, string> = { ...(extra || {}) };
+  const buildPortalHeaders = useCallback(async (extra?: Record<string, string>) => {
+    const headers = await getVerifiedAuthHeaders(extra);
     if (sessionTokenRef.current) {
-      headers['X-Session-Token'] = sessionTokenRef.current;
+      headers.set('X-Session-Token', sessionTokenRef.current);
     }
     return headers;
+  }, []);
+
+  const resetLocalPortalSession = useCallback(() => {
+    requestSeqRef.current += 1;
+    sessionTokenRef.current = null;
+    setSessionStatus('uninitialized');
+    setLastLiveSuccessAtMillis(null);
+    setLookupPage(null);
+    setLookupResilience(null);
+    setLookupError(null);
+    setLookupErrorCode(null);
+    setLookupErrorStage(null);
+    setDiagnosticsReport(null);
+    setSelectValues({});
+    setRadioValues({});
+    setTextValues({});
+    setTokenState({
+      captchaState: 'not_requested',
+      challengePresent: false,
+      refreshCount: 0,
+      lastRefreshedAtMillis: 0,
+      hasActiveSessionCookie: false,
+    });
+    setSessionId(rotateSessionId());
   }, []);
 
   const [syncTokenRemainingSeconds, setSyncTokenRemainingSeconds] = useState<number | null>(
@@ -257,24 +284,25 @@ export function App() {
         if (!cancelled) setBackendReachable(false);
       });
 
-    fetch(`/api/portal/session?sessionId=${encodeURIComponent(sessionId)}`, {
-      headers: buildPortalHeaders(),
-    })
-      .then(async (res) => {
+    void (async () => {
+      try {
+        const headers = await buildPortalHeaders();
+        if (cancelled) return;
+        const res = await fetch(`/api/portal/session?sessionId=${encodeURIComponent(sessionId)}`, {
+          headers,
+        });
         if (res.status === 403) {
           sessionTokenRef.current = null;
-          throw new Error('HTTP 403');
+          return;
         }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
           sessionId: string;
           sessionToken?: string;
           sessionStatus?: SessionStatus;
           lastLiveSuccessAtMillis?: number | null;
           tokenState: CaptchaTokenState;
         };
-      })
-      .then((data) => {
         if (cancelled) return;
         if (data.sessionToken) sessionTokenRef.current = data.sessionToken;
         if (data.sessionStatus) setSessionStatus(data.sessionStatus);
@@ -284,10 +312,10 @@ export function App() {
         if (data.tokenState) {
           setTokenState(data.tokenState);
         }
-      })
-      .catch(() => {
+      } catch {
         // Keep placeholder until first user-triggered portal action
-      });
+      }
+    })();
 
     fetch('/api/portal/menu')
       .then(async (res) => {
@@ -419,7 +447,7 @@ export function App() {
       try {
         const res = await fetch('/api/portal/page', {
           method: 'POST',
-          headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+          headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             url: targetUrl,
             moduleId: sectionId,
@@ -575,7 +603,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/resync', {
         method: 'POST',
-        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ url: targetUrl, moduleId: lookupSection, sessionId }),
       });
       setBackendReachable(true);
@@ -645,7 +673,7 @@ export function App() {
       try {
         const res = await fetch('/api/portal/page', {
           method: 'POST',
-          headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+          headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             url: item.url,
             moduleId: item.sectionId,
@@ -798,7 +826,7 @@ export function App() {
       const { eventTarget, eventArgument } = resolveSelectPostBackEvent(field);
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
-        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           // Send updatedPage so cleared dependent selects never post stale old Khasra/Year values
@@ -844,7 +872,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
-        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           page: lookupPage,
@@ -879,7 +907,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/captcha', {
         method: 'POST',
-        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           imageUrl: activeTab === 'lookup' ? lookupPage?.captchaImageUrl : undefined,
@@ -957,7 +985,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/reset-session', {
         method: 'POST',
-        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ sessionId }),
       });
       if (res.status === 403) {
@@ -1012,7 +1040,7 @@ export function App() {
     try {
       const res = await fetch('/api/portal/postback', {
         method: 'POST',
-        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           sessionId,
           page: lookupPage,
@@ -1061,7 +1089,7 @@ export function App() {
 
       const res = await fetch('/api/portal/diagnostics', {
         method: 'POST',
-        headers: buildPortalHeaders({ 'Content-Type': 'application/json' }),
+        headers: await buildPortalHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ url: targetUrl, moduleId: activeModule }),
       });
       if (!res.ok) {
@@ -1520,6 +1548,10 @@ export function App() {
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
       (user, accessToken) => {
+        if (lastAuthUidRef.current && lastAuthUidRef.current !== user.uid) {
+          resetLocalPortalSession();
+        }
+        lastAuthUidRef.current = user.uid;
         setAuthUser(user);
         setIsCheckingAuth(false);
         setAuthNotice(null);
@@ -1527,6 +1559,10 @@ export function App() {
         void syncWithCloud(user.uid, false);
       },
       () => {
+        if (lastAuthUidRef.current !== null) {
+          resetLocalPortalSession();
+          lastAuthUidRef.current = null;
+        }
         setAuthUser(null);
         setDriveFiles([]);
         setPickedDriveFiles([]);
@@ -1537,7 +1573,7 @@ export function App() {
       },
     );
     return unsubscribe;
-  }, [refreshDriveFiles, syncWithCloud]);
+  }, [refreshDriveFiles, resetLocalPortalSession, syncWithCloud]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setIsSigningIn(true);
@@ -1546,6 +1582,10 @@ export function App() {
     setCloudSyncError(null);
     try {
       const { user, accessToken } = await signInWithGoogleForDrive();
+      if (lastAuthUidRef.current && lastAuthUidRef.current !== user.uid) {
+        resetLocalPortalSession();
+      }
+      lastAuthUidRef.current = user.uid;
       setAuthUser(user);
       showToast(`Signed in as ${user.email ?? 'Google account'}`);
       await Promise.all([refreshDriveFiles(accessToken), syncWithCloud(user.uid, true)]);
@@ -1561,11 +1601,13 @@ export function App() {
     } finally {
       setIsSigningIn(false);
     }
-  }, [refreshDriveFiles, showToast, syncWithCloud]);
+  }, [refreshDriveFiles, resetLocalPortalSession, showToast, syncWithCloud]);
 
   const handleGoogleSignOut = useCallback(async () => {
     try {
       await signOutGoogleAccount();
+      lastAuthUidRef.current = null;
+      resetLocalPortalSession();
       setAuthUser(null);
       setDriveFiles([]);
       setPickedDriveFiles([]);
@@ -1577,7 +1619,7 @@ export function App() {
     } catch (err) {
       setAuthNotice(err instanceof Error ? err.message : 'Unable to sign out right now.');
     }
-  }, [showToast]);
+  }, [resetLocalPortalSession, showToast]);
 
   const handleRefreshDriveFiles = useCallback(async () => {
     await refreshDriveFiles();

@@ -70,6 +70,7 @@ const MAX_HTML_BYTES = 12 * 1024 * 1024;
 
 export interface SessionRecord {
   id: string;
+  ownerUserId: string | null;
   cookies: StoredCookie[];
   ownerTokenHash: string;
   preferredHost?: string | null;
@@ -85,6 +86,26 @@ export interface SessionRecord {
   warmNakalPage?: { fetchedAt: number; page: NativePortalPage } | null;
   warmNakalInFlight?: Promise<NativePortalPage> | null;
   activeControllers: Set<AbortController>;
+}
+
+export interface TruthfulPortalStatus {
+  implementationStatus: 'implemented' | 'partial' | 'not_implemented';
+  networkStatus: 'reachable' | 'unreachable' | 'unknown';
+  sessionStatus: 'active' | 'expired' | 'not_started' | 'unknown';
+  captchaStatus:
+    | 'not_required'
+    | 'required'
+    | 'user_input_required'
+    | 'submitted'
+    | 'accepted'
+    | 'rejected'
+    | 'expired'
+    | 'unknown';
+  lastCheckedAt: number | null;
+  lastSuccessfulFetchAt: number | null;
+  lastErrorCode: PortalErrorCode | null;
+  sourceUrl: string | null;
+  requiresManualUserAction: boolean;
 }
 
 export const UNCERTAIN_POST_MESSAGE =
@@ -275,14 +296,25 @@ export function deriveCaptchaState(
 export function getOrCreateSession(
   sessionId?: string,
   ownerToken?: string,
+  ownerUserId?: string | null,
 ): { id: string; session: SessionRecord; sessionToken?: string; forbidden?: boolean } {
   const now = Date.now();
   sessions.evictExpired(SESSION_TTL_MS, now);
 
+  const cleanOwner =
+    typeof ownerUserId === 'string' && ownerUserId.trim().length > 0 ? ownerUserId.trim() : null;
   const cleanId =
     sessionId && /^[a-zA-Z0-9_-]{8,64}$/.test(sessionId) ? sessionId : crypto.randomUUID();
   const existing = sessions.get(cleanId);
   if (existing) {
+    // Hard cross-user boundary: a session bound to a verified user ID can NEVER be
+    // read, mutated, or hijacked by a different user or anonymous caller even with a stolen token.
+    if (existing.ownerUserId !== null && existing.ownerUserId !== cleanOwner) {
+      return { id: cleanId, session: existing, forbidden: true };
+    }
+    if (existing.ownerUserId === null && cleanOwner !== null && existing.cookies.length > 0) {
+      return { id: cleanId, session: existing, forbidden: true };
+    }
     if (ownerToken && !safeHashEqual(existing.ownerTokenHash, hashOwnerToken(ownerToken))) {
       return { id: cleanId, session: existing, forbidden: true };
     }
@@ -294,6 +326,9 @@ export function getOrCreateSession(
       // Rotate a fresh ownership token only for empty, cookie-less sessions
       const freshToken = crypto.randomBytes(24).toString('base64url');
       existing.ownerTokenHash = hashOwnerToken(freshToken);
+      if (existing.ownerUserId === null && cleanOwner !== null) {
+        existing.ownerUserId = cleanOwner;
+      }
       existing.updatedAt = now;
       return { id: cleanId, session: existing, sessionToken: freshToken };
     }
@@ -304,6 +339,7 @@ export function getOrCreateSession(
   const issuedToken = crypto.randomBytes(24).toString('base64url');
   const session: SessionRecord = {
     id: cleanId,
+    ownerUserId: cleanOwner,
     cookies: [],
     ownerTokenHash: hashOwnerToken(issuedToken),
     refreshCount: 0,
@@ -341,6 +377,71 @@ export function deriveSessionStatus(session: SessionRecord, page?: NativePortalP
   if (session.sessionStatus === 'reset' && session.cookies.length === 0) return 'reset';
   if (session.cookies.length > 0) return 'active';
   return session.sessionStatus;
+}
+
+export function buildTruthfulPortalStatusSnapshot(
+  session: SessionRecord,
+  options?: {
+    reachable?: boolean | null;
+    page?: NativePortalPage | null;
+    sourceUrl?: string | null;
+    errorCode?: PortalErrorCode | null;
+  },
+): TruthfulPortalStatus {
+  const errCode = options?.errorCode ?? session.lastErrorCode ?? null;
+  const page = options?.page ?? null;
+  const networkStatus: TruthfulPortalStatus['networkStatus'] =
+    options?.reachable === true
+      ? 'reachable'
+      : options?.reachable === false
+        ? 'unreachable'
+        : session.lastLiveSuccessAtMillis !== null
+          ? 'reachable'
+          : 'unknown';
+
+  const derived = deriveSessionStatus(session, page);
+  const sessionStatus: TruthfulPortalStatus['sessionStatus'] =
+    derived === 'active' && session.lastLiveSuccessAtMillis !== null
+      ? 'active'
+      : derived === 'expired' || errCode === 'SESSION_EXPIRED'
+        ? 'expired'
+        : session.cookies.length === 0 && session.lastLiveSuccessAtMillis === null
+          ? 'not_started'
+          : 'unknown';
+
+  const captchaStatus: TruthfulPortalStatus['captchaStatus'] = (() => {
+    const cs = page?.captchaState ?? session.captchaState;
+    if (cs === 'not_requested') return 'not_required';
+    if (cs === 'challenge_available') return 'required';
+    if (
+      cs === 'user_input_required' ||
+      cs === 'submitted' ||
+      cs === 'accepted' ||
+      cs === 'rejected' ||
+      cs === 'expired'
+    ) {
+      return cs;
+    }
+    return 'unknown';
+  })();
+
+  const requiresManualUserAction =
+    captchaStatus === 'required' ||
+    captchaStatus === 'user_input_required' ||
+    captchaStatus === 'rejected' ||
+    sessionStatus === 'expired';
+
+  return {
+    implementationStatus: 'implemented',
+    networkStatus,
+    sessionStatus,
+    captchaStatus,
+    lastCheckedAt: session.updatedAt,
+    lastSuccessfulFetchAt: session.lastLiveSuccessAtMillis,
+    lastErrorCode: errCode,
+    sourceUrl: options?.sourceUrl ?? page?.currentUrl ?? null,
+    requiresManualUserAction,
+  };
 }
 
 export function recordSessionTokenRefresh(
