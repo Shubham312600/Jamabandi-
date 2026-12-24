@@ -24,8 +24,8 @@ android {
     applicationId = "com.aistudio.jamabandiharyana.mvrkpx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 68
-    versionName = "3.0.1"
+    versionCode = 69
+    versionName = "3.0.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -120,8 +120,6 @@ secrets {
   ignoreList.add("AI_GLOBAL_DAILY_LIMIT")
   ignoreList.add("AI_MAX_CONCURRENT")
 }
-
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

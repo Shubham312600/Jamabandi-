@@ -201,6 +201,23 @@ jobs:
           echo "artifact_name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
           echo "Resolved build: event=${GITHUB_EVENT_NAME}, appId=${APP_ID}, tag=${TAG}, versionName=${VER}, versionCode=${CODE}, variant=${VARIANT}, hasSecrets=${HAS_RELEASE_SECRETS}, sha=${SHORT_SHA}"
 
+      - name: Restore optional Firebase google-services.json from GitHub Secret
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          else
+            echo "::warning::No app/google-services.json found in repository or GitHub Secrets (GOOGLE_SERVICES_JSON / GOOGLE_SERVICES_JSON_BASE64)."
+          fi
+
       - name: Validate Firebase google-services.json for Google Sign-In
         env:
           EXPECTED_APP_ID: ${{ steps.meta.outputs.app_id }}
@@ -387,12 +404,16 @@ jobs:
           else:
               print("Verified: Release APK signer SHA-1 matches app/google-services.json.")
           '
-            GEN_RES=$(find app/build/generated/res -type f -name 'values.xml' 2>/dev/null || true)
-            if [ -z "$GEN_RES" ] || ! grep -q 'google_app_id' $GEN_RES 2>/dev/null || ! grep -q 'default_web_client_id' $GEN_RES 2>/dev/null; then
-              echo "::error::Generated Firebase resources (google_app_id / default_web_client_id) not found under app/build/generated/res!"
-              exit 1
+            if [ -f app/google-services.json ]; then
+              GEN_RES=$(find app/build/generated/res -type f -name 'values.xml' 2>/dev/null || true)
+              if [ -z "$GEN_RES" ] || ! grep -q 'google_app_id' $GEN_RES 2>/dev/null || ! grep -q 'default_web_client_id' $GEN_RES 2>/dev/null; then
+                echo "::error::Generated Firebase resources (google_app_id / default_web_client_id) not found under app/build/generated/res!"
+                exit 1
+              fi
+              echo "Verified: google_app_id and default_web_client_id generated in APK resources."
+            else
+              echo "::warning::Skipping Firebase generated-resource check because app/google-services.json is absent."
             fi
-            echo "Verified: google_app_id and default_web_client_id generated in APK resources."
           fi
 
           echo "dest_apk=${DEST_APK}" >> "$GITHUB_OUTPUT"
