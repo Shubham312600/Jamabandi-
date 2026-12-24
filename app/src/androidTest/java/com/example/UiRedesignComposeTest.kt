@@ -1,5 +1,7 @@
 package com.example
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Home
@@ -9,6 +11,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,7 +19,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import com.example.data.portal.CaptchaTokenState
+import com.example.data.portal.FormRadioGroup
+import com.example.data.portal.FormRadioOption
 import com.example.data.portal.FormSelectField
 import com.example.data.portal.FormSubmitButton
 import com.example.data.portal.FormTextField
@@ -194,16 +201,20 @@ class UiRedesignComposeTest {
         val strings = stringsFor(AppLanguage.ENGLISH)
         val samplePage = NativePortalPage(
             currentUrl = PortalSection.NAKAL.officialUrl,
+            formActionUrl = PortalSection.NAKAL.officialUrl,
             pageTitle = "Jamabandi Nakal",
+            hiddenFields = emptyMap(),
             selectFields = listOf(
                 FormSelectField(
                     name = "ctl00\$ddldname",
                     id = "ddldname",
                     label = "Select District",
-                    options = listOf(SelectOption("", "Choose District")),
-                    selectedValue = ""
+                    options = listOf(SelectOption("", "Choose District", selected = true)),
+                    selectedValue = "",
+                    triggersPostBack = false
                 )
             ),
+            radioGroups = emptyList(),
             textFields = listOf(
                 FormTextField(
                     name = "ctl00\$txtCaptcha",
@@ -217,12 +228,16 @@ class UiRedesignComposeTest {
             submitButtons = listOf(
                 FormSubmitButton(
                     name = "ctl00\$btnSearch",
-                    id = "btnSearch",
-                    label = "Search",
-                    value = "Search"
+                    value = "Search",
+                    label = "Search"
                 )
             ),
-            captchaTextPrompt = "TEST42"
+            captchaImageBytes = null,
+            captchaImageUrl = null,
+            captchaTextPrompt = "TEST42",
+            tables = emptyList(),
+            actionLinks = emptyList(),
+            serverNotice = null
         )
         composeRule.setContent {
             JamabandiTheme(darkTheme = false) {
@@ -262,12 +277,240 @@ class UiRedesignComposeTest {
 
         composeRule.onNodeWithTag("lookup_cascading_steps_hint").assertDoesNotExist()
         composeRule.onNodeWithText("Required steps", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("lookup_captcha_section").assertIsDisplayed()
+        composeRule.onNodeWithText("Official Portal").assertDoesNotExist()
+        composeRule.onNodeWithText("Local Import").assertDoesNotExist()
+        composeRule.onNodeWithText("No Physical visit", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 
     @Test
-    fun navigationDrawerShowsGroupedSectionsAndDispatchesAction() {
+    fun smartFetchFollowsMandatoryOrderAndHonestConnectionState() {
+        val strings = stringsFor(AppLanguage.ENGLISH)
+        val livePage = NativePortalPage(
+            currentUrl = PortalSection.NAKAL.officialUrl,
+            formActionUrl = PortalSection.NAKAL.officialUrl,
+            pageTitle = "Jamabandi Nakal",
+            hiddenFields = mapOf("__VIEWSTATE" to "mock_state_for_test"),
+            selectFields = listOf(
+                FormSelectField(
+                    name = "ctl00\$ddldname",
+                    id = "ddldname",
+                    label = "Select District",
+                    options = listOf(
+                        SelectOption("", "-- जिला चुने --", selected = true),
+                        SelectOption("01", "Ambala", selected = false)
+                    ),
+                    selectedValue = "",
+                    triggersPostBack = false
+                )
+            ),
+            radioGroups = listOf(
+                FormRadioGroup(
+                    name = "ctl00\$rblSearchBy",
+                    label = "Search By",
+                    options = listOf(
+                        FormRadioOption("khewat", "Khewat", checked = true, triggersPostBack = false),
+                        FormRadioOption("khatauni", "Khatauni", checked = false, triggersPostBack = false),
+                        FormRadioOption("khasra", "Khasra", checked = false, triggersPostBack = false)
+                    ),
+                    selectedValue = "khewat"
+                )
+            ),
+            textFields = emptyList(),
+            submitButtons = listOf(
+                FormSubmitButton(
+                    name = "ctl00\$btnSearch",
+                    value = "Search",
+                    label = "Search"
+                )
+            ),
+            captchaImageBytes = null,
+            captchaImageUrl = null,
+            tables = emptyList(),
+            actionLinks = emptyList(),
+            serverNotice = null
+        )
+        var selectedModule: PortalSection? = null
+
+        // Case 1: No active session cookie -> NEVER show "Connected" or "Session active"
+        composeRule.setContent {
+            JamabandiTheme(darkTheme = false) {
+                NativeLookupScreen(
+                    strings = strings,
+                    uiState = NativeLookupUiState(
+                        section = PortalSection.NAKAL,
+                        targetUrl = PortalSection.NAKAL.officialUrl,
+                        page = livePage
+                    ),
+                    captchaTokenState = CaptchaTokenState(hasActiveSessionCookie = false),
+                    syncTokenRemainingSeconds = null,
+                    presets = emptyList(),
+                    isExportingPdf = false,
+                    onEnsureLoaded = {},
+                    onSelectModule = { selectedModule = it },
+                    onReloadPage = {},
+                    onSelectDropdownOption = { _, _ -> },
+                    onSelectRadioOption = { _, _ -> },
+                    onTextValueChanged = { _, _ -> },
+                    onRefreshCaptcha = {},
+                    onResetSessionToken = {},
+                    onResyncApi = {},
+                    onClearDropdownCache = {},
+                    onSubmitForm = {},
+                    onExportPdf = {},
+                    onOpenInWebView = { _, _ -> },
+                    onOpenActionLink = {},
+                    onSelectFetchMode = {},
+                    onRunDiagnostics = {},
+                    onImportDocument = { _, _, _ -> },
+                    onClearImportedDocument = {},
+                    onShowMessage = {}
+                )
+            }
+        }
+
+        // Exact mandatory vertical section order
+        val portalTop = composeRule.onNodeWithTag("smart_fetch_portal_connection_card").fetchSemanticsNode().boundsInRoot.top
+        val moduleTop = composeRule.onNodeWithTag("smart_fetch_module_selector_card").fetchSemanticsNode().boundsInRoot.top
+        val paramsTop = composeRule.onNodeWithTag("smart_fetch_search_parameters_card").fetchSemanticsNode().boundsInRoot.top
+        val searchTop = composeRule.onNodeWithTag("smart_fetch_search_records_button").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Portal Connection ($portalTop) must be above Module Selector ($moduleTop)", portalTop < moduleTop)
+        assertTrue("Module Selector ($moduleTop) must be above Search Parameters ($paramsTop)", moduleTop < paramsTop)
+        assertTrue("Search Parameters ($paramsTop) must be above Search Records ($searchTop)", paramsTop < searchTop)
+
+        // Removed source buttons & banner must not exist
+        composeRule.onNodeWithText("Official Portal").assertDoesNotExist()
+        composeRule.onNodeWithText("Local Import").assertDoesNotExist()
+        composeRule.onNodeWithTag("fetch_mode_official").assertDoesNotExist()
+        composeRule.onNodeWithTag("fetch_mode_assisted").assertDoesNotExist()
+        composeRule.onNodeWithText("No Physical visit", substring = true, ignoreCase = true).assertDoesNotExist()
+
+        // Honest unconfirmed state must not claim Connected or Session active
+        composeRule.onNodeWithText("Connected").assertDoesNotExist()
+        composeRule.onNodeWithText("Session active and ready to fetch data").assertDoesNotExist()
+        composeRule.onNodeWithText("Not checked").assertIsDisplayed()
+        composeRule.onNodeWithText("WEB-HALRIS Haryana | Jamabandi.nic.in").assertIsDisplayed()
+
+        // All 4 core modules present and selectable
+        composeRule.onNodeWithText("Jamabandi Nakal").assertIsDisplayed()
+        composeRule.onNodeWithText("Nakal Verification").assertIsDisplayed()
+        composeRule.onNodeWithText("Khasra Girdawari").assertIsDisplayed()
+        composeRule.onNodeWithText("Mutation (Intkal)").assertIsDisplayed().performClick()
+        assertEquals(PortalSection.MUTATION, selectedModule)
+
+        // Search Parameters controls present
+        composeRule.onNodeWithText("Search Parameters").assertIsDisplayed()
+        composeRule.onNodeWithText("Select District").assertIsDisplayed()
+        composeRule.onNodeWithText("Khewat").assertIsDisplayed()
+        composeRule.onNodeWithText("Khatauni").assertIsDisplayed()
+        composeRule.onNodeWithText("Khasra").assertIsDisplayed()
+        composeRule.onNodeWithText("Search Records").assertIsDisplayed()
+    }
+
+    @Test
+    fun smartFetchShowsConnectedOnlyWhenConfirmedSessionActive() {
+        val strings = stringsFor(AppLanguage.ENGLISH)
+        val livePage = NativePortalPage(
+            currentUrl = PortalSection.NAKAL.officialUrl,
+            formActionUrl = PortalSection.NAKAL.officialUrl,
+            pageTitle = "Jamabandi Nakal",
+            hiddenFields = mapOf("__VIEWSTATE" to "live_state"),
+            selectFields = emptyList(),
+            radioGroups = emptyList(),
+            textFields = emptyList(),
+            submitButtons = emptyList(),
+            captchaImageBytes = null,
+            captchaImageUrl = null,
+            tables = emptyList(),
+            actionLinks = emptyList(),
+            serverNotice = null
+        )
+        composeRule.setContent {
+            JamabandiTheme(darkTheme = false) {
+                NativeLookupScreen(
+                    strings = strings,
+                    uiState = NativeLookupUiState(
+                        section = PortalSection.NAKAL,
+                        targetUrl = PortalSection.NAKAL.officialUrl,
+                        page = livePage
+                    ),
+                    captchaTokenState = CaptchaTokenState(hasActiveSessionCookie = true),
+                    syncTokenRemainingSeconds = null,
+                    presets = emptyList(),
+                    isExportingPdf = false,
+                    onEnsureLoaded = {},
+                    onSelectModule = {},
+                    onReloadPage = {},
+                    onSelectDropdownOption = { _, _ -> },
+                    onSelectRadioOption = { _, _ -> },
+                    onTextValueChanged = { _, _ -> },
+                    onRefreshCaptcha = {},
+                    onResetSessionToken = {},
+                    onResyncApi = {},
+                    onClearDropdownCache = {},
+                    onSubmitForm = {},
+                    onExportPdf = {},
+                    onOpenInWebView = { _, _ -> },
+                    onOpenActionLink = {},
+                    onSelectFetchMode = {},
+                    onRunDiagnostics = {},
+                    onImportDocument = { _, _, _ -> },
+                    onClearImportedDocument = {},
+                    onShowMessage = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Connected").assertIsDisplayed()
+        composeRule.onNodeWithText("Session active and ready to fetch data").assertIsDisplayed()
+    }
+
+    @Test
+    fun navigationDrawerUsesHalfScreenWidthShowsGroupedSectionsAndDispatchesAction() {
         val strings = stringsFor(AppLanguage.ENGLISH)
         var lastAction: DrawerAction? = null
+        var openState = true
+
+        composeRule.setContent {
+            JamabandiTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp)) {
+                    JamabandiSwipeDrawerOverlay(
+                        isOpen = openState,
+                        onOpenChange = { openState = it },
+                        strings = strings,
+                        currentRoute = "portal",
+                        currentSection = PortalSection.HOME,
+                        desktopViewport = true,
+                        isCapturingPdf = false,
+                        onAction = { lastAction = it }
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val rootBounds = composeRule.onNodeWithTag("drawer_scrim").fetchSemanticsNode().boundsInRoot
+        val panelBounds = composeRule.onNodeWithTag("navigation_drawer_panel").fetchSemanticsNode().boundsInRoot
+        assertTrue("Drawer must anchor to left edge", panelBounds.left <= 1f)
+        val widthRatio = panelBounds.width / rootBounds.width
+        assertTrue("Drawer width ratio ($widthRatio) should be compact half-screen", widthRatio in 0.48f..0.64f)
+
+        composeRule.onNodeWithTag("navigation_drawer_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Smart Fetch App").assertIsDisplayed()
+        composeRule.onNodeWithText("Access Haryana Land Records").assertIsDisplayed()
+        composeRule.onNodeWithText("Portal").assertIsDisplayed()
+        composeRule.onNodeWithText("Actions").assertIsDisplayed()
+        composeRule.onNodeWithText("App").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(strings.drawerFooterText).assertIsDisplayed()
+        composeRule.onNodeWithText(strings.drawerDesktopFitOnState).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("drawer_item_nakal").performScrollTo().performClick()
+        assertEquals(DrawerAction.NAKAL, lastAction)
+    }
+
+    @Test
+    fun navigationDrawerClosesViaCloseButton() {
+        val strings = stringsFor(AppLanguage.ENGLISH)
         var openState = true
 
         composeRule.setContent {
@@ -277,19 +520,42 @@ class UiRedesignComposeTest {
                     onOpenChange = { openState = it },
                     strings = strings,
                     currentRoute = "portal",
-                    currentSection = PortalSection.HOME,
+                    currentSection = PortalSection.NAKAL,
                     desktopViewport = false,
                     isCapturingPdf = false,
-                    onAction = { lastAction = it }
+                    onAction = {}
                 )
             }
         }
 
-        composeRule.onNodeWithTag("navigation_drawer_panel").assertIsDisplayed()
-        composeRule.onNodeWithText("PORTAL").assertIsDisplayed()
-        composeRule.onNodeWithText("ACTIONS").assertIsDisplayed()
-        composeRule.onNodeWithText("APP").assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_item_nakal").performClick()
-        assertEquals(DrawerAction.NAKAL, lastAction)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_close_button").assertIsDisplayed().performClick()
+        assertTrue("Close X button must dismiss drawer", !openState)
+    }
+
+    @Test
+    fun navigationDrawerClosesViaOutsideScrimAndShowsDesktopFitOff() {
+        val strings = stringsFor(AppLanguage.ENGLISH)
+        var openState = true
+
+        composeRule.setContent {
+            JamabandiTheme(darkTheme = false) {
+                JamabandiSwipeDrawerOverlay(
+                    isOpen = openState,
+                    onOpenChange = { openState = it },
+                    strings = strings,
+                    currentRoute = "portal",
+                    currentSection = PortalSection.NAKAL,
+                    desktopViewport = false,
+                    isCapturingPdf = false,
+                    onAction = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(strings.drawerDesktopFitOffState).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_scrim").performClick()
+        assertTrue("Outside scrim tap must dismiss drawer", !openState)
     }
 }
