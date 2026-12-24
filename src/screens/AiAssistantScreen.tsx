@@ -9,7 +9,6 @@ import {
   CheckCheck,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ClipboardList,
   Copy,
   Download,
@@ -20,9 +19,11 @@ import {
   Home,
   Info,
   MapPin,
+  Maximize2,
   MessageSquareText,
   Mic,
   MicOff,
+  Minimize2,
   Paperclip,
   PieChart,
   Plus,
@@ -426,6 +427,7 @@ export function AiAssistantScreen({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [detailModalMsg, setDetailModalMsg] = useState<AiChatMessage | null>(null);
   const [robotCelebrate, setRobotCelebrate] = useState(false);
+  const [isFullScreen, setIsFullScreen] = useState(false);
   const [sonarBurstId, setSonarBurstId] = useState(0);
   const [sendLaunchId, setSendLaunchId] = useState(0);
   const [namasteGlowId, setNamasteGlowId] = useState(0);
@@ -481,7 +483,9 @@ export function AiAssistantScreen({
   const extractFileInputRef = useRef<HTMLInputElement | null>(null);
   const extractConsentRef = useRef<HTMLInputElement | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const chatStreamRef = useRef<HTMLElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const pendingAutoRunResultsRef = useRef<Record<string, AiToolExecutionResult[]>>({});
 
@@ -577,7 +581,9 @@ export function AiAssistantScreen({
   }, [persona, memoryEnabled, selectedModel]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (isNearBottomRef.current) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [activeSession?.messages.length, isSending]);
 
   const fetchStatus = useCallback(async () => {
@@ -1277,8 +1283,15 @@ export function AiAssistantScreen({
           isChatView ? 'flex min-h-0 max-w-xl flex-1 flex-col' : 'max-w-5xl'
         }`}
       >
-        {/* 1. Jamabandi AI Assistant Identity Card */}
-        <div className="animate-card-enter relative mb-2 shrink-0 overflow-hidden rounded-[22px] border border-[#C6E4F5] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(14,82,135,0.08)] backdrop-blur-sm dark:border-[#1E3B63] dark:bg-[#0D2140]/95 sm:px-3.5 sm:py-2.5">
+        {/* 1. Jamabandi AI Assistant Identity Card (hidden in full-screen chat mode to expand conversation) */}
+        <div
+          data-testid="ai-assistant-identity-card"
+          aria-hidden={isFullScreen}
+          className={`shrink-0 overflow-hidden transition-[max-height,opacity,margin] duration-250 ease-out ${
+            isFullScreen ? 'pointer-events-none mb-0 max-h-0 opacity-0' : 'mb-2 max-h-40 opacity-100'
+          }`}
+        >
+        <div className="animate-card-enter relative overflow-hidden rounded-[22px] border border-[#C6E4F5] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(14,82,135,0.08)] backdrop-blur-sm dark:border-[#1E3B63] dark:bg-[#0D2140]/95 sm:px-3.5 sm:py-2.5">
           {namasteGlowId > 0 && (
             <div
               key={namasteGlowId}
@@ -1369,6 +1382,7 @@ export function AiAssistantScreen({
               {status.note}
             </p>
           )}
+        </div>
         </div>
 
         {/* 2. Compact 4-Pill Feature Tab Row: Chat | Nakal | AI Tools | Recent Activity */}
@@ -1506,23 +1520,73 @@ export function AiAssistantScreen({
                 )}
               </div>
 
-              <button
-                type="button"
-                data-testid="ai-chat-history-btn"
-                onClick={() => {
-                  setShowModelMenu(false);
-                  setShowSessions(true);
-                }}
-                className="btn-press inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12.5px] font-bold text-[#005BB5] transition-colors hover:bg-white/60 dark:text-[#66C4FF] dark:hover:bg-white/10"
-              >
-                <History className="h-[17px] w-[17px] text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
-                <span>{isHindi ? 'चैट इतिहास' : 'Chat History'}</span>
-                <ChevronRight className="h-4 w-4 text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="ai-chat-history-btn"
+                  onClick={() => {
+                    setShowModelMenu(false);
+                    setShowSessions(true);
+                  }}
+                  className="btn-press inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[12.5px] font-bold text-[#003C71] transition-colors hover:bg-white/60 dark:text-[#66C4FF] dark:hover:bg-white/10"
+                >
+                  <History className="h-[17px] w-[17px] text-[#007CE0] dark:text-[#55BEFF]" aria-hidden="true" />
+                  <span className="whitespace-nowrap">{isHindi ? 'चैट इतिहास' : 'Chat History'}</span>
+                </button>
+
+                <span
+                  aria-hidden="true"
+                  className="h-5 w-px bg-[#B7DBF2] dark:bg-[#244670]"
+                />
+
+                <button
+                  type="button"
+                  data-testid="ai-fullscreen-btn"
+                  aria-pressed={isFullScreen}
+                  aria-label={
+                    isFullScreen
+                      ? isHindi
+                        ? 'सामान्य दृश्य पर लौटें'
+                        : 'Exit full-screen chat'
+                      : isHindi
+                        ? 'पूर्ण स्क्रीन चैट'
+                        : 'Expand chat to full screen'
+                  }
+                  title={
+                    isFullScreen
+                      ? isHindi
+                        ? 'सामान्य दृश्य'
+                        : 'Exit Full Screen'
+                      : isHindi
+                        ? 'पूर्ण स्क्रीन'
+                        : 'Full Screen'
+                  }
+                  onClick={() => {
+                    setShowModelMenu(false);
+                    setIsFullScreen((v) => !v);
+                  }}
+                  className={`btn-press flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border shadow-[0_2px_8px_rgba(14,82,135,0.08)] transition-colors ${
+                    isFullScreen
+                      ? 'border-[#0070E0] bg-[#0074E0] text-white'
+                      : 'border-[#C8E5F4] bg-[#E3F3FD] text-[#0074E0] hover:bg-[#D4EDFC] dark:border-[#244670] dark:bg-[#133157] dark:text-[#55BEFF]'
+                  }`}
+                >
+                  {isFullScreen ? (
+                    <Minimize2 className="h-[17px] w-[17px]" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="h-[17px] w-[17px]" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* 4. Open Airy Soft Blue Conversation Area (no heavy outer box!) */}
             <section
+              ref={chatStreamRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+              }}
               aria-label={isHindi ? 'AI बातचीत' : 'AI conversation'}
               data-testid="chat-message-stream"
               className="no-scrollbar min-h-0 flex-1 space-y-3.5 overflow-y-auto px-0.5 py-2"
@@ -1911,7 +1975,7 @@ export function AiAssistantScreen({
                   <Paperclip className="h-[20px] w-[20px] -rotate-12" aria-hidden="true" />
                 </button>
 
-                <div className="flex h-[50px] min-w-0 flex-1 items-center rounded-full border border-[#BEE0F4] bg-white/95 pl-4 pr-1.5 shadow-[0_4px_18px_rgba(14,82,135,0.1)] focus-within:border-[#3AA4ED] dark:border-[#244670] dark:bg-[#102747]">
+                <div className="flex h-[50px] min-w-0 flex-1 items-center rounded-full border border-[#BEE0F4] bg-white/95 pl-4 pr-2 shadow-[0_4px_18px_rgba(14,82,135,0.1)] focus-within:border-[#3AA4ED] dark:border-[#244670] dark:bg-[#102747]">
                   <textarea
                     ref={chatInputRef}
                     rows={1}
@@ -1921,6 +1985,7 @@ export function AiAssistantScreen({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
+                        isNearBottomRef.current = true;
                         void handleSendMessage();
                       }
                     }}
@@ -1937,7 +2002,7 @@ export function AiAssistantScreen({
                     title="Voice dictation"
                     aria-label={isListening ? 'Stop voice dictation' : 'Voice dictation'}
                     onClick={handleVoiceToggle}
-                    className={`btn-press mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                    className={`btn-press flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
                       isListening
                         ? 'bg-red-500/15 text-red-500'
                         : 'text-[#54758A] hover:bg-[#EFF8FE] hover:text-[#007CE0] dark:text-[#A9C6E4]'
@@ -1945,22 +2010,25 @@ export function AiAssistantScreen({
                   >
                     {isListening ? <MicOff className="h-4 w-4" aria-hidden="true" /> : <Mic className="h-4 w-4" aria-hidden="true" />}
                   </button>
-
-                  <button
-                    type="button"
-                    data-testid="ai-send-btn"
-                    aria-label={isHindi ? 'AI को भेजें' : 'Send to AI'}
-                    disabled={isSending || (!draftInput.trim() && attachments.length === 0)}
-                    onClick={() => void handleSendMessage()}
-                    className="btn-press flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1B9BF7] to-[#0069D9] text-white shadow-[0_4px_12px_rgba(0,105,217,0.34)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-55"
-                  >
-                    <Send
-                      key={sendLaunchId}
-                      className={`h-[18px] w-[18px] -translate-x-[1px] ${sendLaunchId > 0 ? 'animate-send-launch' : ''}`}
-                      aria-hidden="true"
-                    />
-                  </button>
                 </div>
+
+                <button
+                  type="button"
+                  data-testid="ai-send-btn"
+                  aria-label={isHindi ? 'AI को भेजें' : 'Send to AI'}
+                  disabled={isSending || (!draftInput.trim() && attachments.length === 0)}
+                  onClick={() => {
+                    isNearBottomRef.current = true;
+                    void handleSendMessage();
+                  }}
+                  className="btn-press flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1895F6] to-[#0068D8] text-white shadow-[0_4px_14px_rgba(0,104,216,0.34)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65"
+                >
+                  <Send
+                    key={sendLaunchId}
+                    className={`h-[20px] w-[20px] -translate-x-[1px] ${sendLaunchId > 0 ? 'animate-send-launch' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
               </div>
             </div>
           </div>

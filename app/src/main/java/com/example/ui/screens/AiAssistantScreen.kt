@@ -20,9 +20,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
@@ -45,6 +47,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -70,6 +73,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -83,6 +87,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -104,6 +109,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -111,6 +117,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -437,6 +444,7 @@ fun AiAssistantScreen(
     var showSetupPanel by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var showHistoryModal by remember { mutableStateOf(false) }
+    var isFullScreen by rememberSaveable { mutableStateOf(false) }
     var keyDraft by remember { mutableStateOf("") }
     var urlDraft by remember(backendUrl) { mutableStateOf(backendUrl) }
     var isTestingKey by remember { mutableStateOf(false) }
@@ -490,8 +498,16 @@ fun AiAssistantScreen(
         }
     }
 
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount <= 2 || lastVisible >= info.totalItemsCount - 3
+        }
+    }
+
     LaunchedEffect(messages.size, isSending) {
-        if (subTab == AiSubTab.CHAT && (messages.isNotEmpty() || isSending)) {
+        if (subTab == AiSubTab.CHAT && (messages.isNotEmpty() || isSending) && isNearBottom) {
             val targetIndex = messages.size + (if (isSending) 1 else 0)
             runCatching { listState.animateScrollToItem(targetIndex.coerceAtLeast(0)) }
         }
@@ -622,6 +638,9 @@ fun AiAssistantScreen(
                 text = text.ifBlank { "Inspect attached document(s)." }
             )
         )
+        scope.launch {
+            runCatching { listState.animateScrollToItem((messages.size).coerceAtLeast(0)) }
+        }
         val outgoingAttachments = attachments.toList()
         attachments.clear()
         uploadConsent = false
@@ -753,18 +772,25 @@ fun AiAssistantScreen(
                     .fillMaxWidth()
                     .widthIn(max = 680.dp)
                     .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cardBg,
-                    border = BorderStroke(1.dp, cardBorder),
-                    shadowElevation = if (isDark) 0.dp else 4.dp,
-                    modifier = Modifier.fillMaxWidth()
+                AnimatedVisibility(
+                    visible = !isFullScreen,
+                    enter = fadeIn(tween(200)) + expandVertically(tween(240)),
+                    exit = fadeOut(tween(150)) + shrinkVertically(tween(200))
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        NamasteShimmerSweep(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            shadowElevation = if (isDark) 0.dp else 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_ai_identity_card")
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                NamasteShimmerSweep(
                             burstId = namasteGlowId,
                             modifier = Modifier.matchParentSize()
                         )
@@ -828,6 +854,9 @@ fun AiAssistantScreen(
                                 )
                             }
                         }
+                        }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
 
@@ -909,8 +938,9 @@ fun AiAssistantScreen(
                     }
                 }
 
-                // Utility row on Chat tab: G Gemini v (left)  |  Chat History > (right)
+                // Utility row on Chat tab: G Gemini v (left)  |  Chat History | Full Screen (far right)
                 if (subTab == AiSubTab.CHAT) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1004,34 +1034,95 @@ fun AiAssistantScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    persistCurrentSessionIfNeeded()
-                                    showHistoryModal = true
-                                }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                                .testTag("chat_history_button")
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.History,
-                                contentDescription = null,
-                                tint = accentInk,
-                                modifier = Modifier.size(16.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        persistCurrentSessionIfNeeded()
+                                        showHistoryModal = true
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 5.dp)
+                                    .testTag("chat_history_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = null,
+                                    tint = accentInk,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isHindi) "चैट इतिहास" else "Chat History",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = primaryInk,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(
+                                        if (isDark) Color(0xFF244670) else Color(0xFFB7DBF2)
+                                    )
                             )
-                            Text(
-                                text = if (isHindi) "चैट इतिहास" else "Chat History",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryInk
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = null,
-                                tint = accentInk,
-                                modifier = Modifier.size(17.dp)
-                            )
+
+                            val fsInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .pressScale(fsInteraction, 0.92f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isFullScreen) {
+                                            Color(0xFF0074E0)
+                                        } else if (isDark) {
+                                            Color(0xFF133157)
+                                        } else {
+                                            Color(0xFFE3F3FD)
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isFullScreen) Color(0xFF0070E0)
+                                        else if (isDark) Color(0xFF244670)
+                                        else Color(0xFFC8E5F4),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable(
+                                        interactionSource = fsInteraction,
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClickLabel = if (isFullScreen) "Exit full screen" else "Full screen"
+                                    ) {
+                                        showModelMenu = false
+                                        isFullScreen = !isFullScreen
+                                    }
+                                    .testTag("chat_fullscreen_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullScreen) {
+                                        Icons.Filled.CloseFullscreen
+                                    } else {
+                                        Icons.Filled.OpenInFull
+                                    },
+                                    contentDescription = if (isFullScreen) {
+                                        if (isHindi) "सामान्य दृश्य" else "Exit full screen"
+                                    } else {
+                                        if (isHindi) "पूर्ण स्क्रीन" else "Full screen"
+                                    },
+                                    tint = if (isFullScreen) Color.White else accentInk,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }

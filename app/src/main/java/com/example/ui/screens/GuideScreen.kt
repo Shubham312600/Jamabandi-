@@ -23,8 +23,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.FolderOpen
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,11 +75,14 @@ import com.example.BuildConfig
 import com.example.ai.AiConnectionMode
 import com.example.ai.AiRepository
 import com.example.ai.GeminiKeyStore
+import com.example.auth.GoogleAccountUser
+import com.example.auth.GoogleAuthManager
 import com.example.data.portal.CaptchaTokenState
 import com.example.data.portal.PortalSection
 import com.example.data.preferences.AppThemeMode
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
+import com.example.ui.components.GoogleGMark
 import kotlinx.coroutines.launch
 
 @Composable
@@ -106,6 +113,11 @@ fun GuideScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isHindi = language == AppLanguage.HINDI
+    var isSigningIn by remember { mutableStateOf(false) }
+    var authUser by remember { mutableStateOf<GoogleAccountUser?>(GoogleAuthManager.currentUser(context)) }
+    var authMessage by remember { mutableStateOf<String?>(null) }
+    var authIsError by remember { mutableStateOf(false) }
+    val isSignInConfigured = remember(context) { GoogleAuthManager.isGoogleSignInReady(context) }
     var geminiKeyDraft by remember { mutableStateOf("") }
     var hasGeminiKey by remember { mutableStateOf(geminiKeyStore.hasKey()) }
     var maskedGeminiKey by remember { mutableStateOf(geminiKeyStore.maskedPreview().orEmpty()) }
@@ -208,6 +220,150 @@ fun GuideScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            // 0. Google Account & Sign-In (mirrors Web AI Studio preview)
+            item {
+                SettingsGroupCard(
+                    icon = Icons.Filled.AccountCircle,
+                    title = if (isHindi) "Google खाता और साइन-इन" else "Google Account & Sign-In",
+                    subtitle = if (authUser != null) {
+                        if (isHindi) "आप Google खाते से साइन इन हैं।" else "Signed in with your Google account."
+                    } else {
+                        if (isHindi) "क्लाउड सिंक और खाते की पहचान के लिए साइन इन करें।" else "Sign in with Google to sync your account with the web app."
+                    }
+                ) {
+                    val user = authUser
+                    if (user != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF0E9F58),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = user.displayName ?: if (isHindi) "Google उपयोगकर्ता" else "Google Account",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!user.email.isNullOrBlank()) {
+                                        Text(
+                                            text = user.email,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    GoogleAuthManager.signOut(context)
+                                    authUser = null
+                                    authIsError = false
+                                    authMessage = if (isHindi) "साइन आउट किया गया।" else "Signed out."
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_google_sign_out_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(if (isHindi) "साइन आउट करें" else "Sign Out")
+                        }
+                    } else {
+                        OutlinedButton(
+                            enabled = !isSigningIn,
+                            onClick = {
+                                isSigningIn = true
+                                authMessage = null
+                                authIsError = false
+                                scope.launch {
+                                    val res = GoogleAuthManager.signInWithGoogle(context)
+                                    isSigningIn = false
+                                    res.fold(
+                                        onSuccess = { signedIn ->
+                                            authUser = signedIn
+                                            authIsError = false
+                                            authMessage = if (isHindi) {
+                                                "सफलतापूर्वक साइन इन हुआ।"
+                                            } else {
+                                                "Signed in as ${signedIn.email ?: signedIn.displayName ?: "Google user"}."
+                                            }
+                                        },
+                                        onFailure = { err ->
+                                            authIsError = true
+                                            authMessage = err.message ?: "Google Sign-In failed."
+                                        }
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("settings_google_sign_in_btn")
+                        ) {
+                            if (isSigningIn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(if (isHindi) "साइन इन हो रहा है..." else "Signing in...")
+                            } else {
+                                GoogleGMark(modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(10.dp))
+                                Text(
+                                    text = if (isHindi) "Google से साइन इन करें" else "Continue with Google",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (!isSignInConfigured) {
+                            Text(
+                                text = if (isHindi) {
+                                    "इस APK में Google Sign-In सक्षम करने के लिए Firebase Console में app/google-services.json और SHA-1 जोड़कर दोबारा बिल्ड करें।"
+                                } else {
+                                    "Setup required for APK builds: add app/google-services.json and register this app's SHA-1 fingerprint in Firebase Console to complete Google Sign-In."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    authMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (authIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
