@@ -208,6 +208,9 @@ jobs:
         run: |
           if [ -f app/google-services.json ]; then
             echo "Using repository app/google-services.json."
+          elif [ -f google-services.json ]; then
+            cp google-services.json app/google-services.json
+            echo "Copied repository root google-services.json to app/google-services.json."
           elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             python3 - <<'PY'
           import base64, json, os, pathlib, re, sys
@@ -431,16 +434,19 @@ jobs:
           else:
               print("Verified: Release APK signer SHA-1 matches app/google-services.json.")
           '
-            if [ -f app/google-services.json ]; then
-              GEN_RES=$(find app/build/generated/res -type f -name 'values.xml' 2>/dev/null || true)
-              if [ -z "$GEN_RES" ] || ! grep -q 'google_app_id' $GEN_RES 2>/dev/null || ! grep -q 'default_web_client_id' $GEN_RES 2>/dev/null; then
-                echo "::error::Generated Firebase resources (google_app_id / default_web_client_id) not found under app/build/generated/res!"
-                exit 1
-              fi
-              echo "Verified: google_app_id and default_web_client_id generated in APK resources."
-            else
-              echo "::warning::Skipping Firebase generated-resource check because app/google-services.json is absent."
+          fi
+
+          FIREBASE_RESOURCES_OK="false"
+          if [ -f app/google-services.json ]; then
+            GEN_RES=$(find app/build/generated/res -type f -name 'values.xml' 2>/dev/null || true)
+            if [ -z "$GEN_RES" ] || ! grep -q 'google_app_id' $GEN_RES 2>/dev/null || ! grep -q 'default_web_client_id' $GEN_RES 2>/dev/null; then
+              echo "::error::Generated Firebase resources (google_app_id / default_web_client_id) not found under app/build/generated/res!"
+              exit 1
             fi
+            FIREBASE_RESOURCES_OK="true"
+            echo "Verified: google_app_id and default_web_client_id generated in APK resources."
+          else
+            echo "::warning::Skipping Firebase generated-resource check because app/google-services.json is absent."
           fi
 
           echo "dest_apk=${DEST_APK}" >> "$GITHUB_OUTPUT"
@@ -457,10 +463,10 @@ jobs:
             echo "- **APK:** \`${{ steps.meta.outputs.apk_name }}\` (${SIZE})"
             echo "- **SHA-256:** \`${SHA256}\`"
             echo "- **Signer SHA-256:** \`${CERT_SHA256}\`"
-            if [ -f app/google-services.json ]; then
-              echo "- **Google Sign-In:** Enabled (\`app/google-services.json\` bundled)"
+            if [ "$FIREBASE_RESOURCES_OK" = "true" ]; then
+              echo "- **Google Sign-In:** Enabled (\`google_app_id\` and \`default_web_client_id\` verified in APK resources)"
             else
-              echo "- **Google Sign-In:** Disabled (\`app/google-services.json\` missing — commit it to GitHub or add the \`GOOGLE_SERVICES_JSON\` repository secret and rebuild)"
+              echo "- **Google Sign-In:** Disabled (\`app/google-services.json\` missing — save it permanently in the \`GOOGLE_SERVICES_JSON\` GitHub Secret so AI Studio sync cannot delete it)"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
